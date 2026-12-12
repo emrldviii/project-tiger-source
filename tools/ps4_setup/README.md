@@ -158,6 +158,24 @@ position fallback. This does not detect every death before the unit link changes
 python -u -I tools/ps4_setup/d1-walk.py --native-unit --memory-facing --route <private-route.json> --turn-sign 1 --turn-rate 2.26 --max-seconds 120
 ```
 
+Against a tester release build, set `D1_SHADPS4` to the release's `bin/shadPS4` folder so the
+eboot base comes from that emulator's own log. The release key map (`user/input_config/d1-pc.ini`)
+leaves look to the mouse, so the walker's J/L turns do nothing there: for a lab run, add
+`axis_right_x_minus = j` and `axis_right_x_plus = l` to the lab copy, press F8 to reload it, and
+restore the file afterwards. The keys go to the window owned by `shadPS4.exe`, whatever its title
+(a release build titles it "Destiny"). With these settings lab run agrsplit1 (12 December, tester
+release 0.1.16, hosted mission1) walked
+`enter_the_wall`, `breach`, `breach_platform` and `breach_rifle` in turn and reached the rifle spot.
+
+### Walking a tester route
+
+A tester's play trace can become a route file. `python -m tools.playtrace harvest <reports_dir>
+<corpus_dir>` collects the traces from report zips, `best <corpus_dir> --near X,Y,Z` finds the
+fastest human pass through an area, and `route <trace> --out <route.json> --segment <index>` (or
+`--from-t/--to-t` with the window `best` printed) writes the `[[x, y, z], ...]` file that
+`d1-walk.py --route` reads. It writes one file per sub-route when the trace jumps or loses position.
+Keep traces, the corpus and routes private; see `tools/playtrace/README.md`.
+
 No scanned `--tracked` file is required. `--scan` and `--retrack` are refused in
 this mode. With `--memory-facing`, heading comes from two agreeing native unit
 forward vectors, rather than vectors adjacent to heuristic position copies.
