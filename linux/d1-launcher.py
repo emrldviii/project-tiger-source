@@ -933,8 +933,24 @@ def version_text(v):
 
 
 def local_store_dir():
-    """The This PC servers' player store (d1-linux.sh items-env: D1_STORE_DIR, else ~/.d1reimagined/player-store)."""
-    return Path(os.environ.get("D1_STORE_DIR") or Path.home() / ".d1reimagined" / "player-store")
+    """The This PC servers' player store: D1_STORE_DIR if the launcher has it, else the one the newest local run set for itself (a profile
+    can: the full-game profile does; the run folder's server-environment.txt or profile/server.env, as d1-linux.sh items-env reads it, whoever
+    started the run), else the responder's default (~/.d1reimagined/player-store)."""
+    if os.environ.get("D1_STORE_DIR"):
+        return Path(os.environ["D1_STORE_DIR"])
+    try:
+        runs = sorted((x for x in (data_dir() / "runs").iterdir() if x.is_dir() and re.fullmatch(r"[0-9]{8}-[0-9]{6}", x.name)), reverse=True)
+    except OSError:
+        runs = []
+    for run in runs[:1]:
+        for name in ("server-environment.txt", "profile/server.env"):
+            try:
+                for line in (run / name).read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.startswith("D1_STORE_DIR=") and len(line) > len("D1_STORE_DIR="):
+                        return Path(line[len("D1_STORE_DIR="):].strip())
+            except OSError:
+                pass
+    return Path.home() / ".d1reimagined" / "player-store"
 
 
 def installed_version(root=None):
