@@ -932,6 +932,11 @@ def version_text(v):
     return ".".join(str(x) for x in v)
 
 
+def local_store_dir():
+    """The This PC servers' player store (d1-linux.sh items-env: D1_STORE_DIR, else ~/.d1reimagined/player-store)."""
+    return Path(os.environ.get("D1_STORE_DIR") or Path.home() / ".d1reimagined" / "player-store")
+
+
 def installed_version(root=None):
     root = root or REL
     try:
@@ -3244,6 +3249,16 @@ class Launcher(QMainWindow):
             sl.addWidget(b)
             sl.addStretch()
             label_row(form, "First story", sh, "The next Play starts A Guardian Rises again.")
+            self.f["D1_CREATE_GUARDIAN"] = PillChoice([("Ready-made Titan", ""), ("Create my own", "1")])
+            label_row(form, "Guardian on This PC", self.f["D1_CREATE_GUARDIAN"], "Create my own: the game's character creation at sign-in.")
+            lh = QWidget()
+            ll = QHBoxLayout(lh)
+            ll.setContentsMargins(0, 0, 0, 0)
+            b = QPushButton("Start over on This PC...")
+            b.clicked.connect(self.on_start_over_local)
+            ll.addWidget(b)
+            ll.addStretch()
+            label_row(form, "New Guardian (This PC)", lh, "Keeps the old Guardian aside; creation is offered again.")
             cl.addLayout(form)
 
         def advanced(cl):
@@ -4077,6 +4092,31 @@ class Launcher(QMainWindow):
         self.say("first story: marker cleared (Start over as a new Guardian)")
         self.set_banner("The next Play starts A Guardian Rises again.", "ok")
         self.update_card()
+
+    def on_start_over_local(self):
+        """Put the This PC Guardian (the responder's player store) aside, so the next This PC run starts with no Guardian: the game offers creation
+        again when "Create my own" is chosen (a new ready-made one otherwise). Nothing is deleted."""
+        if self.proc is not None or self.items_proc is not None:
+            QMessageBox.information(self, "Start over on This PC", "Stop the game and the item manager first.")
+            return
+        store = local_store_dir()
+        if not store.is_dir() or not any(store.iterdir()):
+            QMessageBox.information(self, "Start over on This PC", "No Guardian has been saved on This PC yet, so there is nothing to put aside.")
+            return
+        aside = store.with_name(f"{store.name}.{time.strftime('%Y%m%d-%H%M%S')}")
+        if QMessageBox.question(self, "Start over on This PC?",
+                                "Your This PC Guardian (gear and progress) is put aside in the folder\n" + str(aside) + "\nand the next Play on This PC starts with no Guardian"
+                                + (": the game's character creation opens." if self.f["D1_CREATE_GUARDIAN"].value() == "1"
+                                   else " (turn on \"Create my own\" to get the game's character creation). A new ready-made Guardian is made otherwise.")
+                                + "\nNothing is deleted; move the folder back to return to that Guardian.") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            store.rename(aside)
+        except OSError as e:
+            QMessageBox.warning(self, "Start over on This PC", f"The folder could not be moved: {e}")
+            return
+        self.say(f"This PC Guardian put aside: {aside.name}")
+        self.set_banner("Done. The next Play on This PC starts with no Guardian.", "ok")
 
     def retry_play(self, item):
         if self.proc is None and not self.stopping and self.full_retries and not self.queue:

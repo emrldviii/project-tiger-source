@@ -252,7 +252,10 @@ the emulator log shows the Tower), the "What works now" card (`tools/launcher/wh
   Keep game speed with its lowest frame rate, the frame counter, the 60 Hz option and the **F10 test teleport** (testing only: a Teleport forward
   button in the game's F10 panel, for getting past stuck doors while testing missions; it sets `D1_TELEPORT=1`). Controls: the PC layout, keyboard prompts, invert Y and the mouse
   sensitivities. Servers: Our servers or This PC, where Play starts (Automatic, Orbit, Mission 1, Tower), the tester key, your Guardian name and
-  **Start over as a new Guardian** (removes the marker). Advanced: the game and update folders and the developer options. There is no key-binding page on
+  **Start over as a new Guardian** (removes the marker). On This PC, **Guardian on This PC** chooses the ready-made Titan (default) or **Create my own**: the game's own character creation opens at
+  sign-in (race, gender, class: Titan, Hunter or Warlock, and the look), the Guardian is saved between sessions with its class's starting gear
+  (`D1_CREATE_GUARDIAN=1`, which sets the responder's `D1_CREATE_IF_NEW`). One Guardian is kept at a time: **Start over on This PC** puts the saved
+  Guardian aside (`~/.d1reimagined/player-store.<time>`, nothing is deleted) so creation is offered again, for another class. Advanced: the game and update folders and the developer options. There is no key-binding page on
   Linux yet.
 - **Setup** has the game folder, the tester key and the checks (tools, folders, servers, game files, network, emulator settings, ports, key), each
   with a Run button, and **Set up everything**.

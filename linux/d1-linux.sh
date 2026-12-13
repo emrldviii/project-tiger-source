@@ -41,6 +41,10 @@
 #                  passed on to the emulator when set (the launcher's Settings; D1_LINUX_EMU_ENV does the same by hand)
 #   D1_PLAYER_NAME the Guardian name a run signs in as (3 to 16 letters, digits, _ or -; default D1Guardian): users.json user 1000's
 #                  shadnet_npid is set to it at every start. The launcher passes the account's name for a hosted run
+#   D1_CREATE_GUARDIAN=1  on This PC the game's own character creation (race, gender, class: Titan, Hunter or Warlock, and the look) at
+#                  sign-in, until a Guardian has been created, instead of the ready-made Titan (D1_CREATE_IF_NEW of the responder's player
+#                  store; needs the profile's D1_STORE=1 and a character SOID, which the launch profiles have). The launcher's "Guardian
+#                  on This PC". The created Guardian is kept between sessions; "Start over on This PC" keeps it aside and offers creation again
 #   D1_FPS60=1     the 60 Hz engine clock client patch (ps4/patches/CUSA00219-56578-lab-orbit-60hz.xml) instead of the stock 30 Hz one: the
 #                  launcher's "Frame rate above 30 (experimental)". Off by default: above 30 the first mission's Breach -> Divide
 #                  transition has a confirmed crash (project issue 662)
@@ -509,6 +513,29 @@ EOF
         [[ -n "$kv" ]] || continue; k="${kv%%=*}"; v="${kv#*=}"
         if [[ -z "$v" ]]; then unset "$k"; else export "$k=$v"; fi
     done < "$out/profile/server.env"
+    # Equipping a subclass (item manager) rebuilds the peer card's abilities with item_manager/talent_node.py; without these the
+    # server logs "subclass abilities not rebuilt (D1_TALENT_NODE_TOOL is unset)" and the old subclass's abilities stay. Fedora has no
+    # plain `python`, and the helper reads the game's packages and the oracle like the item manager does.
+    if [[ -z "${D1_TALENT_NODE_TOOL:-}" && -f "$D1_SRC/tools/item_manager/talent_node.py" ]]; then
+        export D1_TALENT_NODE_TOOL="$D1_SRC/tools/item_manager/talent_node.py"
+    fi
+    export D1_PYTHON="${D1_PYTHON:-python3}"
+    [[ -z "${D1_ORACLE:-}" ]] && export D1_ORACLE="$(bin_dir)/d1-oracle"
+    if [[ -z "${D1_PKGDIR:-}" ]]; then
+        if [[ -d "$D1_UPDATE/packages" ]]; then export D1_PKGDIR="$D1_UPDATE/packages"
+        elif [[ -n "${D1_GAME:-}" && -d "$D1_GAME/packages" ]]; then export D1_PKGDIR="$D1_GAME/packages"; fi
+    fi
+    # The game's own character creation at sign-in (see the header): after the profile, so the profile's lines cannot turn it off
+    if [[ "${D1_CREATE_GUARDIAN:-}" == 1 ]]; then
+        export D1_CREATE_IF_NEW=1
+        # The Mission 1 session has no player store (the ready-made tutorial Guardian is served from files); creation needs the store, so
+        # that session gets the same store knobs as the Orbit session (ps4/profiles/full-game.env). Its tutorial files seed the store's
+        # first sign-on, then the created look and the class's starting kit are applied over them.
+        if [[ "$want" == mission1 ]]; then
+            export D1_STORE=1 D1_CREATION_FLAGS=content D1_STORE_CONTROL="$out/store-control.txt" D1_CHARACTER_USER_DATA=1
+            [[ -f "$D1_SRC/ps4/fixtures/56578/characters/starting-kit-retail.tsv" ]] && export D1_STARTING_KIT="$D1_SRC/ps4/fixtures/56578/characters/starting-kit-retail.tsv"
+        fi
+    fi
     env | grep -E '^D1_' | sort > "$out/server-environment.txt"
 
     install_traps
@@ -711,6 +738,12 @@ cmd_items_env() {
     need D1_SRC
     printf 'D1_STAGING=%s\nD1_ORACLE=%s\nD1_EBOOT=%s\n' "$D1_DATA/runs" "$(bin_dir)/d1-oracle" "$ELF"
     [[ -z "${D1_GAME:-}" ]] || printf 'D1_GAME=%s\n' "$D1_GAME"
+    # The oracle refuses to start without its build registry, and the item manager's talent-grid helper (a subclass's abilities, a weapon's
+    # perks) runs it: without these a subclass it gives has no talent grid ("the item has no talent grid"), so its abilities cannot follow.
+    printf 'D1_REPO=%s\nD1_BUILDS=%s\nD1_BUILD=later-56578\n' "$D1_SRC" "$D1_SRC/ps4/capture-rig/builds.json"
+    # The oracle reads the content from one packages folder: the update's (build 56578), else the game's.
+    if [[ -d "${D1_UPDATE:-}/packages" ]]; then printf 'D1_PKGDIR=%s\n' "$D1_UPDATE/packages"
+    elif [[ -n "${D1_GAME:-}" && -d "$D1_GAME/packages" ]]; then printf 'D1_PKGDIR=%s\n' "$D1_GAME/packages"; fi
     # A run that sets no D1_STORE_DIR saves Guardians where the responder defaults to on Linux (~/.d1reimagined/player-store), which is not
     # where the item manager looks without being told. A run that sets its own folder (the full-game profile) is found from its run folder.
     local newest set_dir=""
