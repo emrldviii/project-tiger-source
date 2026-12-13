@@ -2657,6 +2657,10 @@ fn build_roster_family_body(family: u32, root_soid: u64) -> Option<Vec<u8>> {
             continue;
         };
         warn!("      ⭐ roster {fam}/{ty}: {name} ({} B, instance {instance:#010x}, key {key:#018x})", raw.len());
+        if (fam, ty) == (0, 1) {
+            // What the served peer card puts on the Guardian: tells a stored card that is right from one the world overwrites.
+            warn!("      ⭐ served peer card wears: {}", player_store::peer_equipment_note(&raw));
+        }
         items.push((instance, key, raw));
     }
     if items.is_empty() {

@@ -3,7 +3,8 @@
 # subclass (or any talented) item and the peer view, and writes the results for the responder to
 # store and push. Run by hand (or by a responder hook that hands it the two objects).
 #
-#   python talent_node.py --element IN.bin --peer PEER.bin --node N --out-element OUT.bin --out-peer OUT.bin
+#   python talent_node.py --element IN.bin --peer PEER.bin --node N --out-element OUT.bin --out-peer OUT.bin [--grid G]
+#   --grid G: first give the element grid G with its default nodes (character creation: the new subclass).
 #
 # Element (0x80801732): +0x58 u16 grid index, +0x5A 36 node bytes (1 = active). The node joins the
 # active set and every other node in its exclusive set leaves it (each node's set: tools/ps4_setup/
@@ -50,6 +51,64 @@ def decode(tag, payload, name):
         return bytearray(f.read())
 
 
+ORNAMENT_SOCKET = 2420988197  # the one socket type a D1 talent node swaps a plug into: the armour and weapon ornaments
+_ORNAMENTS = None
+
+
+def _ornaments():
+    """({grid index: {node: plug item hash}}, {item hash: content index}): which nodes of which grids plug an
+    ornament, from the archived manifest's `socketReplacements` and the committed grid and item tables. ({}, {})
+    when the manifest is not downloaded."""
+    global _ORNAMENTS
+    if _ORNAMENTS is not None:
+        return _ORNAMENTS
+    import gzip
+    items_dir = os.path.join(m.REPO, "ps4", "fixtures", "56578", "items")
+    path = os.path.join(m.MANIFEST, "d1-manifest-base.json.gz")
+    by_grid, to_content = {}, {}
+    try:
+        index_of = {}
+        with open(os.path.join(items_dir, "talent-grid-index.tsv"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("#") or line.startswith("index"):
+                    continue
+                i, h = line.split()
+                index_of[int(h)] = int(i)
+        with open(os.path.join(items_dir, "item-content-index.tsv"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("#") or line.startswith("item_hash"):
+                    continue
+                h, c = line.split("\t")[:2]
+                to_content[int(h, 16)] = int(c)
+        with gzip.open(path) as f:
+            grids_ = json.load(f)["DestinyTalentGridDefinition"]
+        for gh, g in grids_.items():
+            nodes = {}
+            for n in g.get("nodes", []):
+                for st in n.get("steps", [])[:1]:
+                    for r in st.get("socketReplacements") or []:
+                        if r.get("socketTypeHash") == ORNAMENT_SOCKET:
+                            nodes[n["nodeIndex"]] = r.get("plugItemHash") or 0
+            if nodes and int(gh) in index_of:
+                by_grid[index_of[int(gh)]] = nodes
+    except (OSError, ValueError, KeyError):
+        by_grid, to_content = {}, {}
+    _ORNAMENTS = (by_grid, to_content)
+    return _ORNAMENTS
+
+
+def ornament_of(grid, active):
+    """{"has": the grid offers ornaments, "plug": the content index of the active ornament, or None}."""
+    by_grid, to_content = _ornaments()
+    nodes = by_grid.get(grid)
+    if not nodes:
+        return {"has": False, "plug": None}
+    for node, plug in nodes.items():
+        if node in active and plug:
+            return {"has": True, "plug": to_content.get(plug)}
+    return {"has": True, "plug": None}
+
+
 def sets_of(grid):
     try:
         with open(SETS_CACHE, encoding="utf-8") as f:
@@ -70,12 +129,21 @@ def main(argv=None):
     ap.add_argument("--element", required=True)
     ap.add_argument("--peer", required=True)
     ap.add_argument("--node", type=int, required=True)
+    ap.add_argument("--grid", type=int, default=None,
+                    help="first give the element this talent grid with its default nodes (a created Guardian's subclass, "
+                         "which starts as a copy of another subclass's element)")
     ap.add_argument("--out-element", required=True)
     ap.add_argument("--out-peer", required=True)
     a = ap.parse_args(argv)
     os.makedirs(m.WORK, exist_ok=True)
     with open(a.element, "rb") as f:
         el = decode(m.ITEM_TAG, f.read(), "talent-el")
+    if a.grid is not None:
+        g = grids._tool(a.grid)
+        if g["nodes"] > NODE_BYTES:
+            print(json.dumps({"ok": False, "error": f"grid {a.grid} has {g['nodes']} nodes; an element holds {NODE_BYTES}"}))
+            return 1
+        grids.apply(el, a.grid, g["active_nodes"])
     grid = struct.unpack_from("<H", el, GRID_AT)[0]
     if grid == 0xFFFF:
         print(json.dumps({"ok": False, "error": "the item has no talent grid"}))
@@ -94,6 +162,11 @@ def main(argv=None):
         nodes[a.node] = 1
         el[NODES_AT:NODES_AT + NODE_BYTES] = nodes
     active = [i for i in range(NODE_BYTES) if nodes[i] == 1]
+    # An ornament node plugs an ornament item with its own art; the item element lists the content to load
+    # at +0x26 (eight u16, 0xFFFF = none), and the responder points the Guardian's equipment at it.
+    ornament = ornament_of(grid, active)
+    if ornament["has"]:
+        struct.pack_into("<H", el, 0x26, ornament["plug"] if ornament["plug"] is not None else 0xFFFF)
     with open(a.out_element, "wb") as f:
         f.write(m.encode(m.ITEM_TAG, bytes(el), "talent-el"))
     # Only a subclass's nodes are abilities on the peer view. A weapon's or armour's node changes the
@@ -104,7 +177,8 @@ def main(argv=None):
     if not is_subclass:
         with open(a.peer, "rb") as f, open(a.out_peer, "wb") as g:
             g.write(f.read())
-        print(json.dumps({"ok": True, "grid": grid, "active": active, "changed": active != before, "subclass": False}))
+        print(json.dumps({"ok": True, "grid": grid, "active": active, "changed": active != before, "subclass": False,
+                          "ornament": ornament}))
         return 0
     # The peer view is rebuilt in this process (the fixup tool's own fix(), through the long-running
     # codec) rather than by a second Python and two codec processes: a node change took seconds.
