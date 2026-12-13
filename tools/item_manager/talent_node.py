@@ -102,11 +102,12 @@ def ornament_of(grid, active):
     by_grid, to_content = _ornaments()
     nodes = by_grid.get(grid)
     if not nodes:
-        return {"has": False, "plug": None}
+        return {"has": False, "plug": None, "plugs": []}
+    plugs = sorted({to_content[p] for p in nodes.values() if p in to_content})
     for node, plug in nodes.items():
         if node in active and plug:
-            return {"has": True, "plug": to_content.get(plug)}
-    return {"has": True, "plug": None}
+            return {"has": True, "plug": to_content.get(plug), "plugs": plugs}
+    return {"has": True, "plug": None, "plugs": plugs}
 
 
 def sets_of(grid):
@@ -134,6 +135,9 @@ def main(argv=None):
                          "which starts as a copy of another subclass's element)")
     ap.add_argument("--out-element", required=True)
     ap.add_argument("--out-peer", required=True)
+    ap.add_argument("--ornaments", action="store_true",
+                    help="also record the chosen ornament in the item element's first extra content index (+0x26), "
+                         "only where that slot is empty or already holds one of this grid's own ornaments")
     a = ap.parse_args(argv)
     os.makedirs(m.WORK, exist_ok=True)
     with open(a.element, "rb") as f:
@@ -163,10 +167,12 @@ def main(argv=None):
         el[NODES_AT:NODES_AT + NODE_BYTES] = nodes
     active = [i for i in range(NODE_BYTES) if nodes[i] == 1]
     # An ornament node plugs an ornament item with its own art; the item element lists the content to load
-    # at +0x26 (eight u16, 0xFFFF = none), and the responder points the Guardian's equipment at it.
+    # at +0x26 (eight u16, 0xFFFF = none; only with --ornaments), and the responder points the Guardian's equipment at it.
     ornament = ornament_of(grid, active)
-    if ornament["has"]:
-        struct.pack_into("<H", el, 0x26, ornament["plug"] if ornament["plug"] is not None else 0xFFFF)
+    if ornament["has"] and a.ornaments:
+        slot = struct.unpack_from("<H", el, 0x26)[0]
+        if slot == 0xFFFF or slot in ornament["plugs"]:  # never overwrite what the game put there
+            struct.pack_into("<H", el, 0x26, ornament["plug"] if ornament["plug"] is not None else 0xFFFF)
     with open(a.out_element, "wb") as f:
         f.write(m.encode(m.ITEM_TAG, bytes(el), "talent-el"))
     # Only a subclass's nodes are abilities on the peer view. A weapon's or armour's node changes the

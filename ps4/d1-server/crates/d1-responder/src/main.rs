@@ -2657,7 +2657,7 @@ fn build_roster_family_body(family: u32, root_soid: u64) -> Option<Vec<u8>> {
             continue;
         };
         warn!("      ⭐ roster {fam}/{ty}: {name} ({} B, instance {instance:#010x}, key {key:#018x})", raw.len());
-        if (fam, ty) == (0, 1) {
+        if (fam, ty) == (0, 1) && std::env::var("D1_LOG_PEER_EQUIPMENT").is_ok_and(|v| v.trim() == "1") {
             // What the served peer card puts on the Guardian: tells a stored card that is right from one the world overwrites.
             warn!("      ⭐ served peer card wears: {}", player_store::peer_equipment_note(&raw));
         }
@@ -2889,6 +2889,9 @@ const KNOBS: &[(&str, &str, &str)] = &[
     ("D1_ORACLE_WORKDIR", "<unset>", "Working folder for the d1-oracle calls a live equip makes (art arrangement, default dyes, weapon stats)"),
     ("D1_TALENT_NODE_TOOL", "<unset>", "tools/item_manager/talent_node.py: a talent node chosen in game (802) is applied and pushed; unset = logged only"),
     ("D1_PYTHON", "python", "The Python that runs D1_TALENT_NODE_TOOL"),
+    ("D1_ORNAMENTS", "0", "1 = an ornament node chosen in game (802) changes the worn piece's art and is remembered in the item (+0x26); an equip drops the previous piece's extra arrangements and brings back the item's ornament. Needs D1_TALENT_NODE_TOOL"),
+    ("D1_ORNAMENT_MODE", "replace", "With D1_ORNAMENTS: `replace` = the ornament's art takes the equipped entry's main art (+0x0C); `extra` = it goes in the entry's first extra slot (+0x0E) beside the item's own (13 Dec in game: only a helmet's showed)"),
+    ("D1_LOG_PEER_EQUIPMENT", "0", "1 = log what the served peer card (0/1) wears each time the roster is built (decodes the card: for diagnosis only)"),
     ("D1_VEHICLE_OBJECT", "<unset>", "Object record for an equipped sparrow whose definition names none (equipment entry 10)"),
     ("D1_WEAPON_OBJECT_OVERRIDES", "<unset>", "content=object,...: weapon object records used instead of the art table's on a live equip"),
 

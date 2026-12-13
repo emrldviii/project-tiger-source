@@ -81,6 +81,9 @@ cargo run --manifest-path ps4/d1-server/Cargo.toml --bin d1-responder -- --knobs
 | `D1_ORACLE_WORKDIR` | `<unset>` | Working folder for the d1-oracle calls a live equip makes (art arrangement, default dyes, weapon stats) |
 | `D1_TALENT_NODE_TOOL` | `<unset>` | tools/item_manager/talent_node.py: a talent node chosen in game (802) is applied and pushed; unset = logged only |
 | `D1_PYTHON` | `python` | The Python that runs D1_TALENT_NODE_TOOL |
+| `D1_ORNAMENTS` | `0` | 1 = an ornament node chosen in game (802) changes the worn piece's art and is remembered in the item (+0x26); an equip drops the previous piece's extra arrangements and brings back the item's ornament. Needs D1_TALENT_NODE_TOOL |
+| `D1_ORNAMENT_MODE` | `replace` | With D1_ORNAMENTS: `replace` = the ornament's art takes the equipped entry's main art (+0x0C); `extra` = it goes in the entry's first extra slot (+0x0E) beside the item's own (13 Dec in game: only a helmet's showed) |
+| `D1_LOG_PEER_EQUIPMENT` | `0` | 1 = log what the served peer card (0/1) wears each time the roster is built (decodes the card: for diagnosis only) |
 | `D1_VEHICLE_OBJECT` | `<unset>` | Object record for an equipped sparrow whose definition names none (equipment entry 10) |
 | `D1_WEAPON_OBJECT_OVERRIDES` | `<unset>` | content=object,...: weapon object records used instead of the art table's on a live equip |
 | `D1_DISCORD_STATUS_FILE` | `<unset>` | Path of the Discord presence status file (JSON: details, state, image keys, start, updated). The responder writes it at sign-on (orbit); the activity host writes the activity it serves. Unset = off |

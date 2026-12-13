@@ -2871,7 +2871,7 @@ pub fn follow_equip(instance: u64, content: u16, index: usize) -> anyhow::Result
     keep_vehicle_without_object(&mut char_obj[c..c + 64], index, weapon_object);
     // The previous piece's extra arrangements (its ornament) stay in the entry otherwise and are drawn on
     // the new armour: Days of Iron wore Nanomania's ornaments in the world (13 Dec).
-    if (1..=5).contains(&index) {
+    if ornaments_enabled() && (1..=5).contains(&index) {
         peer_obj[p + 0x0E..p + 0x1E].fill(0xFF);
         char_obj[c + 0x0E..c + 0x1E].fill(0xFF);
     }
@@ -2879,7 +2879,7 @@ pub fn follow_equip(instance: u64, content: u16, index: usize) -> anyhow::Result
     // is re-equipped; only a plug item (no equipped slot, art of its own) counts.
     let carried = element.get(0x26..0x28).map(|b| u16::from_le_bytes([b[0], b[1]]))
         .filter(|&c| c != 0xFFFF && art_row(c, class).is_some_and(|(a, o)| a != 0xFFFF && o == 255));
-    if carried.is_some() {
+    if ornaments_enabled() && carried.is_some() {
         let mode = std::env::var("D1_ORNAMENT_MODE").unwrap_or_else(|_| "replace".into());
         ornament_into_list(&mut peer_obj[p..p + 64], instance, carried, class, &mode);
         ornament_into_list(&mut char_obj[c..c + 64], instance, carried, class, &mode);
@@ -3029,6 +3029,13 @@ pub fn ornament_into_list(list: &mut [u8], instance: u64, plug: Option<u16>, cla
     Some(format!("entry {}: content {content}, art {main}, extra {}", at / 64, extra.map_or("none".into(), |e| e.to_string())))
 }
 
+/// `D1_ORNAMENTS=1`: a talent node that plugs an ornament changes what the Guardian wears (the equipped
+/// entry's art), an equip drops the previous piece's extra arrangements and brings back an ornament the
+/// item carries. Default off: the ornament work rests on in-game tests of one player (13 Dec).
+fn ornaments_enabled() -> bool {
+    std::env::var("D1_ORNAMENTS").is_ok_and(|v| v.trim() == "1")
+}
+
 /// The ornament a node chose, onto the stored peer view and character object (the equipped entry of
 /// `instance`). Returns the encoded (peer, character) to push, or None when the item is not equipped.
 fn ornament_equipment(instance: u64, plug: Option<u16>) -> anyhow::Result<Option<(Vec<u8>, Vec<u8>, String)>> {
@@ -3100,10 +3107,13 @@ pub fn apply_talent_node(instance: u64, node: u8) -> anyhow::Result<String> {
     std::fs::write(&peer_in, &peer)?;
     // Served (oracle_proc): the tool stays running between changes, so a change does not pay for
     // starting Python and its codec (~0.7 s of the 1.3 s measured on 14 Nov).
-    let out = crate::oracle_proc::Command::with_prefix(&python, ["-I", tool.as_str()])
-        .arg("--element").arg(&el_in).arg("--peer").arg(&peer_in).arg("--node").arg(node.to_string())
-        .arg("--out-element").arg(&el_out).arg("--out-peer").arg(&peer_out)
-        .output()?;
+    let mut command = crate::oracle_proc::Command::with_prefix(&python, ["-I", tool.as_str()]);
+    command.arg("--element").arg(&el_in).arg("--peer").arg(&peer_in).arg("--node").arg(node.to_string())
+        .arg("--out-element").arg(&el_out).arg("--out-peer").arg(&peer_out);
+    if ornaments_enabled() {
+        command.arg("--ornaments");
+    }
+    let out = command.output()?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let result: Value = text.lines().rev().find_map(|l| serde_json::from_str(l.trim()).ok())
         .ok_or_else(|| anyhow::anyhow!("the talent tool printed nothing: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")))?;
@@ -3122,7 +3132,7 @@ pub fn apply_talent_node(instance: u64, node: u8) -> anyhow::Result<String> {
     let mut note = if result["subclass"].as_bool() == Some(false) { " (not a subclass: item only)".to_string() } else { String::new() };
     if result["subclass"].as_bool() != Some(false) {
         *loadout_pushes().lock().map_err(|_| anyhow::anyhow!("poisoned"))? = Some((new_peer, key, character));
-    } else if result["ornament"]["has"].as_bool() == Some(true) {
+    } else if ornaments_enabled() && result["ornament"]["has"].as_bool() == Some(true) {
         let plug = result["ornament"]["plug"].as_u64().map(|p| p as u16);
         match ornament_equipment(instance, plug) {
             Ok(Some((peer, character, what))) => {
