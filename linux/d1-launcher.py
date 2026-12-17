@@ -2417,6 +2417,20 @@ class FlatCard(QFrame):
         return self.sizeHint()
 
 
+def free_local_port():
+    """A free port on 127.0.0.1 (bound on port 0 and closed again; one more try). 0: none found."""
+    for _ in range(2):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sk:
+                sk.bind(("127.0.0.1", 0))
+                port = sk.getsockname()[1]
+            if 1024 <= port <= 65535:
+                return port
+        except OSError:
+            pass
+    return 0
+
+
 class PillChoice(QWidget):
     """A row of pills of which one is chosen: options are (label, value). A value that no pill has (an old setting) is kept as it is."""
     changed = pyqtSignal()
@@ -2674,6 +2688,8 @@ class Launcher(QMainWindow):
         self.player_name = ""      # this Play's Guardian name on the project's servers ("" = D1Guardian)
         self.items_proc = None     # the item manager (tools/item_manager), started by the Items button
         self.items_url = ""
+        self.hosted_items_port = 0     # Our servers: the local port chosen for this session's item manager (the relay client's --items-port)
+        self.hosted_run = ""           # and the run folder whose relay-items.txt answers it
         self.items_ticks = 0
         self.acct_thread = None
         self.current_label = ""
@@ -2765,6 +2781,9 @@ class Launcher(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_all)
         self.timer.start(5000)
+        self.hosted_items_timer = QTimer(self)
+        self.hosted_items_timer.timeout.connect(self.refresh_items_button)
+        self.hosted_items_timer.start(1500)
         self.items_timer = QTimer(self)
         self.items_timer.timeout.connect(self.items_tick)
         self.watch_timer = QTimer(self)
@@ -2790,6 +2809,8 @@ class Launcher(QMainWindow):
         self.stage_timer.setSingleShot(True)
         self.stage_timer.timeout.connect(self.stage_in_background)
         self.start_background_work()
+        if read_env().get("D1_LAUNCHER_START_ITEMS") == "1" and self.rb_local.isChecked():
+            QTimer.singleShot(1500, lambda: self.start_items(quiet=True) if not self.items_running() else None)
 
     # ---------------------------------------------------------------- basics
     @staticmethod
@@ -2937,9 +2958,7 @@ class Launcher(QMainWindow):
         b.setToolTip("Send a report to the project. You see what goes out and press Send; nothing is sent before that.")
         b.clicked.connect(self.on_send_report)
         row.addWidget(b)
-        self.items_btn = QPushButton("Items (This PC)")
-        self.items_btn.setToolTip("A local page to look at and change what your Guardian carries, while the game runs on This PC servers. "
-                                  "Not available on the project's servers, where the Guardian is stored on the server.")
+        self.items_btn = QPushButton("Items")
         self.items_btn.clicked.connect(self.on_items)
         row.addWidget(self.items_btn)
         self.act_btn = QPushButton("Missions && strikes")
@@ -3176,6 +3195,12 @@ class Launcher(QMainWindow):
                                           "transition can crash (project issue 662).")
             cl.addWidget(toggle_row("Frame rate above 30 (experimental)", "Uses the 60 Hz game clock so the in-game frame-rate setting can go above 30. "
                                     "Known issue: a crash in the first mission between the Breach and the Divide (#662).", self.f["D1_FPS60"]))
+            self.f["D1_LAUNCHER_TOWER_NPCS"] = Switch()
+            cl.addWidget(toggle_row("Tower characters", "On This PC, an Orbit session places the characters of all three Tower areas (the Cryptarch, "
+                                    "the Postmaster, the Gunsmith...), not only Tower North's. On by default.", self.f["D1_LAUNCHER_TOWER_NPCS"]))
+            self.f["D1_LAUNCHER_START_ITEMS"] = Switch()
+            cl.addWidget(toggle_row("Start the item manager with the launcher", "On This PC, starts the item manager when the launcher starts "
+                                    "(it ends when the launcher closes). Off by default.", self.f["D1_LAUNCHER_START_ITEMS"]))
             self.f["D1_TELEPORT"] = Switch()
             cl.addWidget(toggle_row("F10 test teleport (testing only)", "Adds a Teleport forward button to the in-game F10 panel, for getting past "
                                     "stuck doors and checking load zones. Testing only.", self.f["D1_TELEPORT"]))
@@ -3264,8 +3289,6 @@ class Launcher(QMainWindow):
             sl.addWidget(b)
             sl.addStretch()
             label_row(form, "First story", sh, "The next Play starts A Guardian Rises again.")
-            self.f["D1_CREATE_GUARDIAN"] = PillChoice([("Ready-made Titan", ""), ("Create my own", "1")])
-            label_row(form, "Guardian on This PC", self.f["D1_CREATE_GUARDIAN"], "Create my own: the game's character creation at sign-in.")
             lh = QWidget()
             ll = QHBoxLayout(lh)
             ll.setContentsMargins(0, 0, 0, 0)
@@ -3273,7 +3296,7 @@ class Launcher(QMainWindow):
             b.clicked.connect(self.on_start_over_local)
             ll.addWidget(b)
             ll.addStretch()
-            label_row(form, "New Guardian (This PC)", lh, "Keeps the old Guardian aside; creation is offered again.")
+            label_row(form, "New Guardian (This PC)", lh, "Keeps the old Guardian aside; the game's character creation opens at the next sign-in.")
             cl.addLayout(form)
 
         def advanced(cl):
@@ -3539,7 +3562,7 @@ class Launcher(QMainWindow):
             elif isinstance(w, QComboBox):
                 w.setCurrentText(val)
             elif isinstance(w, QCheckBox):
-                w.setChecked(val != "0" if k == "D1_PC_LAYOUT" else val == "1")
+                w.setChecked(val != "0" if k in ("D1_PC_LAYOUT", "D1_LAUNCHER_TOWER_NPCS") else val == "1")
         self.size_choice.set_value(f"{env.get('D1_WIDTH') or '1920'}x{env.get('D1_HEIGHT') or '1080'}")
         self.guard_changed()
         if not REL and (not self.f["D1_SRC"].text() or not self.f["D1_EMU"].text()):
@@ -3605,7 +3628,7 @@ class Launcher(QMainWindow):
             elif isinstance(w, QComboBox):
                 upd[k] = w.currentText().strip()
             elif isinstance(w, QCheckBox):
-                if k == "D1_PC_LAYOUT":
+                if k in ("D1_PC_LAYOUT", "D1_LAUNCHER_TOWER_NPCS"):
                     upd[k] = "" if w.isChecked() else "0"
                 else:
                     upd[k] = "1" if w.isChecked() else ""
@@ -3631,6 +3654,7 @@ class Launcher(QMainWindow):
                 except ValueError:
                     QMessageBox.warning(self, "Settings", "Sensitivity must be a number such as 1.0.")
                     return
+        upd["D1_CREATE_GUARDIAN"] = ""                  # the old "Guardian on This PC" choice: creation is always offered now
         write_env(upd)
         self.load_what_works()
         self.say(f"settings saved to {CONF}")
@@ -3692,7 +3716,7 @@ class Launcher(QMainWindow):
 
     def on_mode(self):
         local = self.rb_local.isChecked()
-        self.items_btn.setEnabled(local)
+        self.refresh_items_button()
         self.act_btn.setEnabled(not local)
         self.act_btn.setToolTip("Our servers only. Switch to our servers in Settings to pick a story mission, a strike or a raid." if local else
                                 "Pick a story mission, a strike or a raid and play it on our servers. Experimental.")
@@ -3822,6 +3846,11 @@ class Launcher(QMainWindow):
                 env.insert(k, v)
         if self.player_name and label.startswith("Play: project's servers"):
             env.insert("D1_PLAYER_NAME", self.player_name)
+        env.remove("D1_LAUNCHER_ITEMS_PORT")
+        if label.startswith("Play: project's servers"):
+            self.hosted_run = ""                  # relay-items.txt of this start's run folder, once it says which one
+            if self.hosted_items_port:
+                env.insert("D1_LAUNCHER_ITEMS_PORT", str(self.hosted_items_port))
         env.insert("PATH", f"{Path.home()}/.cargo/bin:" + env.value("PATH") + ":/usr/sbin:/sbin")
         p.setProcessEnvironment(env)
         p.setWorkingDirectory(str(self.script.parent))
@@ -3840,6 +3869,8 @@ class Launcher(QMainWindow):
         for line in text.splitlines():
             if line.startswith("run folder:"):
                 self.last_run_folder = line.split(":", 1)[1].strip()
+                if self.current_label.startswith("Play: project's servers"):
+                    self.hosted_run = self.last_run_folder
                 if self.watch is not None and self.current_label.startswith("Play"):
                     # a new run (a retry after "servers full" makes one): its own emulator log, read from the start
                     self.watch.update(path=Path(self.last_run_folder) / "emulator.log", pos=0)
@@ -3943,21 +3974,71 @@ class Launcher(QMainWindow):
     def items_running(self):
         return self.items_proc is not None and self.items_proc.state() != QProcess.ProcessState.NotRunning
 
+    # Our servers: the relay client listens on 127.0.0.1:<port> (the one this launcher chose) when the server offers items, and the start
+    # script writes what it said to relay-items.txt in the run folder: exactly the port, none or cannot-bind.
+    def hosted_items_state(self):
+        """("idle" | "wait" | "ok" | "none" | "cannot", text): the Our servers' item manager for the session that is running now."""
+        if not (self.proc is not None and self.current_label.startswith("Play: project's servers") and self.hosted_items_port):
+            return "idle", ""
+        v = ""
+        if self.hosted_run:
+            try:
+                v = (Path(self.hosted_run) / "relay-items.txt").read_text(errors="replace").strip()[:16]
+            except OSError:
+                v = ""
+        if not v:
+            return "wait", ""
+        if v == str(self.hosted_items_port):
+            return "ok", f"http://127.0.0.1:{self.hosted_items_port}/"
+        if v == "cannot-bind":
+            return "cannot", ""
+        return "none", ""
+
+    def refresh_items_button(self):
+        if self.rb_local.isChecked():
+            self.items_btn.setEnabled(True)
+            self.items_btn.setToolTip("A local page to look at and change what your Guardian carries, while the game runs on This PC servers.")
+            return
+        st, _ = self.hosted_items_state()
+        tips = {"idle": "Press Play on our servers first: the item manager is reached through the running session.",
+                "wait": "Waiting for the server to say whether it offers the item manager.",
+                "ok": "A local page to look at and change what your Guardian carries on our servers.",
+                "none": "Not available on this server yet.",
+                "cannot": "The item manager could not start on this PC. Close the game and press Play again."}
+        self.items_btn.setEnabled(st == "ok")
+        self.items_btn.setToolTip(tips[st])
+
     def on_items(self):
+        if not self.rb_local.isChecked():
+            st, url = self.hosted_items_state()         # read again now: a reconnect can have changed the answer
+            if st == "ok":
+                QDesktopServices.openUrl(QUrl(url))
+            else:
+                self.refresh_items_button()
+                QMessageBox.information(self, "Items", self.items_btn.toolTip())
+            return
         if self.items_running():
             QDesktopServices.openUrl(QUrl(self.items_url))
             return
+        self.start_items(quiet=False)
+
+    def start_items(self, quiet):
+        """Start the This PC item manager. quiet: no message boxes, and the page is not opened (the launcher's "Start the item manager with the launcher")."""
         env = read_env()
         tool = Path(env.get("D1_SRC", "")) / "tools" / "item_manager" / "item_manager.py"
         if self.script is None or not tool.is_file():
-            QMessageBox.information(self, "Items", "This release has no item manager (tools/item_manager).")
+            if not quiet:
+                QMessageBox.information(self, "Items", "This release has no item manager (tools/item_manager).")
             return
         try:
             r = subprocess.run(self.script_cmd("items-env"), capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.SubprocessError):
             r = None
         if r is None or r.returncode != 0:
-            QMessageBox.warning(self, "Items", "Could not find where the game's data is. Set your game folder in Setup first.")
+            if not quiet:
+                QMessageBox.warning(self, "Items", "Could not find where the game's data is. Set your game folder in Setup first.")
+            else:
+                self.say("items: not started with the launcher (the game's data was not found; set the game folder in Setup)")
             return
         penv = QProcessEnvironment.systemEnvironment()
         for line in r.stdout.splitlines():
@@ -3975,10 +4056,12 @@ class Launcher(QMainWindow):
         p.finished.connect(self.on_items_finished)
         self.items_proc = p
         self.items_ticks = 0
+        self.items_quiet = quiet
         # the tool opens a browser itself unless told not to: the launcher opens the page once it answers
         p.start(sys.executable, ["-I", str(tool), "--no-browser"])
         self.say("items: starting the item manager (the first start downloads the item names)")
-        self.set_banner("Starting the item manager... (the first start downloads the item names)", "info")
+        if not quiet:
+            self.set_banner("Starting the item manager... (the first start downloads the item names)", "info")
         self.items_timer.start(500)
 
     def items_output(self):
@@ -4000,6 +4083,9 @@ class Launcher(QMainWindow):
                 self.set_banner("The item manager is taking long. See the log for what it says.", "warn")
             return
         self.items_timer.stop()
+        if getattr(self, "items_quiet", False):
+            self.say("items: the item manager is up (started with the launcher)")
+            return
         QDesktopServices.openUrl(QUrl(self.items_url))
         self.set_banner("Item manager opened in your browser. It ends when this launcher closes.", "ok")
 
@@ -4109,8 +4195,8 @@ class Launcher(QMainWindow):
         self.update_card()
 
     def on_start_over_local(self):
-        """Put the This PC Guardian (the responder's player store) aside, so the next This PC run starts with no Guardian: the game offers creation
-        again when "Create my own" is chosen (a new ready-made one otherwise). Nothing is deleted."""
+        """Put the This PC Guardian (the responder's player store) aside, so the next This PC run starts with no Guardian: the game offers its
+        character creation again. Nothing is deleted."""
         if self.proc is not None or self.items_proc is not None:
             QMessageBox.information(self, "Start over on This PC", "Stop the game and the item manager first.")
             return
@@ -4133,8 +4219,7 @@ class Launcher(QMainWindow):
         aside = store.with_name(f"{store.name}.{time.strftime('%Y%m%d-%H%M%S')}")
         if QMessageBox.question(self, "Start over on This PC?",
                                 "Your This PC Guardian (gear and progress) is put aside in the folder\n" + str(aside) + "\nand the next Play on This PC starts with no Guardian"
-                                + (": the game's character creation opens." if self.f["D1_CREATE_GUARDIAN"].value() == "1"
-                                   else " (turn on \"Create my own\" to get the game's character creation). A new ready-made Guardian is made otherwise.")
+                                + ": the game's character creation opens."
                                 + "\nNothing is deleted; move the folder back to return to that Guardian.") != QMessageBox.StandardButton.Yes:
             return
         try:
@@ -4283,6 +4368,8 @@ class Launcher(QMainWindow):
     def start_play(self, hosted, session):
         self.full_retries = 0
         activity = self.activity if hosted and session == "mission1" else 0
+        self.hosted_items_port = free_local_port() if hosted else 0       # the item manager on our servers (the relay client's --items-port)
+        self.hosted_run = ""
         items = self.plan(hosted)
         if items:
             if QMessageBox.question(self, "One-time setup", "Some setup is still needed before the game can start:\n\n  "

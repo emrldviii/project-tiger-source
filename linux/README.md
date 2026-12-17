@@ -212,7 +212,7 @@ emulator is `bin/linux/shadPS4.AppImage` and the servers are in `bin/linux/serve
 instead. `d1-launcher.py`, a Qt window laid out like the Windows launcher, runs the same commands. The home screen has the Play card ("Automatic": A Guardian Rises
 then the Tower until the first story has been through, then Orbit; the marker is `~/.config/d1reimagined/first-playthrough.txt`, an ISO date written when
 the emulator log shows the Tower), the "What works now" card (`tools/launcher/what-works.txt` of the release) and a row of buttons: **Options**, **Setup**
-(with how many checks pass), **Copy report** (keys and addresses removed), **Send report...**, **Items (This PC)**, **Missions & strikes**, **Known issues** and
+(with how many checks pass), **Copy report** (keys and addresses removed), **Send report...**, **Items**, **Missions & strikes**, **Known issues** and
 **Diagnostics** (pick a run, open its folder, clean up, check for updates). The gear opens Options too. Enter plays from the home screen.
 
 - **Send report...** sends a bug report to the project, only after you press **Send**, the way the Windows launcher does
@@ -252,10 +252,13 @@ the emulator log shows the Tower), the "What works now" card (`tools/launcher/wh
   Keep game speed with its lowest frame rate, the frame counter, the 60 Hz option and the **F10 test teleport** (testing only: a Teleport forward
   button in the game's F10 panel, for getting past stuck doors while testing missions; it sets `D1_TELEPORT=1`). Controls: the PC layout, keyboard prompts, invert Y and the mouse
   sensitivities. Servers: Our servers or This PC, where Play starts (Automatic, Orbit, Mission 1, Tower), the tester key, your Guardian name and
-  **Start over as a new Guardian** (removes the marker). On This PC, **Guardian on This PC** chooses the ready-made Titan (default) or **Create my own**: the game's own character creation opens at
-  sign-in (race, gender, class: Titan, Hunter or Warlock, and the look), the Guardian is saved between sessions with its class's starting gear
-  (`D1_CREATE_GUARDIAN=1`, which sets the responder's `D1_CREATE_IF_NEW`). One Guardian is kept at a time: **Start over on This PC** puts the saved
-  Guardian aside (the folder the session's servers use, as `d1-linux.sh store-dir` says, with `.<time>` added; nothing is deleted) so creation is offered again, for another class. It refuses while a This PC session is running, whoever started it (`d1-linux.sh running`). Advanced: the game and update folders and the developer options. There is no key-binding page on
+  **Start over as a new Guardian** (removes the marker). On This PC the game's own character creation always opens at
+  sign-in until a Guardian exists (race, gender, class: Titan, Hunter or Warlock, and the look), and the Guardian is saved between sessions with its class's
+  starting gear (the responder's `D1_CREATE_IF_NEW`, set by `d1-linux.sh` for every This PC run; the old "Guardian on This PC" choice and
+  `D1_CREATE_GUARDIAN` are gone). One Guardian is kept at a time: **Start over on This PC** puts the saved
+  Guardian aside (the folder the session's servers use, as `d1-linux.sh store-dir` says, with `.<time>` added; nothing is deleted) so creation is offered again, for another class. It refuses while a This PC session is running, whoever started it (`d1-linux.sh running`). **Tower characters** (on by default, `D1_LAUNCHER_TOWER_NPCS=0` turns it off) places the characters of all three Tower areas in a This PC Orbit session
+  (`tools/ps4_setup/d1-tower-npcs.py`; a failure costs only the extra characters), and **Start the item manager with the launcher** (`D1_LAUNCHER_START_ITEMS=1`, off by default)
+  starts the This PC item manager when the launcher opens, without opening the page. Advanced: the game and update folders and the developer options. There is no key-binding page on
   Linux yet.
 - **Setup** has the game folder, the tester key and the checks (tools, folders, servers, game files, network, emulator settings, ports, key), each
   with a Run button, and **Set up everything**.
@@ -263,9 +266,13 @@ the emulator log shows the Tower), the "What works now" card (`tools/launcher/wh
   Windows launcher does; Options > Servers > Change name... changes it.
 - **Missions & strikes** (our servers only; experimental) lists the story missions, strikes and raids of `tools/launcher/activities.tsv` and plays the
   chosen one: `d1-linux.sh hosted mission1 INDEX`. It does not touch the first-story marker.
-- **Items (This PC)** (This PC servers only) starts `tools/item_manager/item_manager.py` with the launcher's own `python3` (the tool needs nothing else)
+- **Items** on This PC starts `tools/item_manager/item_manager.py` with the launcher's own `python3` (the tool needs nothing else)
   and opens its page, `http://127.0.0.1:8777`, in your browser: look at and change what your Guardian carries while the game runs (`d1-linux.sh
   items-env` tells it where this script's runs and the game's data are). The first start downloads the item names. It ends when the launcher closes.
+  On our servers the button works while a session runs and the server offers items: the launcher picks a free port on `127.0.0.1` and gives it to
+  `d1-linux.sh hosted` as `D1_LAUNCHER_ITEMS_PORT`, which passes it to the relay client (`--items-port`) and writes the relay's answer to
+  `relay-items.txt` in the run folder (the port, `none` or `cannot-bind`). The button opens `http://127.0.0.1:<port>` only when the answer is the chosen port;
+  otherwise it is greyed out and its tooltip says why. The game's F10 "Open item manager" gets `D1_ITEMS_URL` under the same condition, decided once at the start.
 
 An AppImage is unpacked once and started through its own `AppRun`, which execs the emulator, so closing the game or pressing
 Ctrl-C ends the emulator itself. A Linux emulator is built against the glibc of the machine that built it: use the AppImage

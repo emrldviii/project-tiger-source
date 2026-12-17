@@ -43,10 +43,12 @@
 #                  passed on to the emulator when set (the launcher's Settings; D1_LINUX_EMU_ENV does the same by hand)
 #   D1_PLAYER_NAME the Guardian name a run signs in as (3 to 16 letters, digits, _ or -; default D1Guardian): users.json user 1000's
 #                  shadnet_npid is set to it at every start. The launcher passes the account's name for a hosted run
-#   D1_CREATE_GUARDIAN=1  on This PC the game's own character creation (race, gender, class: Titan, Hunter or Warlock, and the look) at
-#                  sign-in, until a Guardian has been created, instead of the ready-made Titan (D1_CREATE_IF_NEW of the responder's player
-#                  store; needs the profile's D1_STORE=1 and a character SOID, which the launch profiles have). The launcher's "Guardian
-#                  on This PC". The created Guardian is kept between sessions; "Start over on This PC" keeps it aside and offers creation again
+#   (This PC) the game's own character creation (race, gender, class: Titan, Hunter or Warlock, and the look) is always offered at sign-in
+#                  until a Guardian has been created (D1_CREATE_IF_NEW of the responder's player store). The created Guardian is kept between
+#                  sessions; the launcher's "Start over on This PC" keeps it aside and offers creation again
+#   D1_LAUNCHER_ITEMS_PORT=N  hosted: a free local port (1024-65535) for the item manager on our servers; the relay client listens on 127.0.0.1:N
+#                  when the server offers items and says so in RUN/relay-items.txt (N, none or cannot-bind). The launcher chooses it
+#   D1_LAUNCHER_TOWER_NPCS=0  This PC: turns off "Tower characters" (the characters of all three Tower areas, on by default)
 #   D1_FPS60=1     the 60 Hz engine clock client patch (ps4/patches/CUSA00219-56578-lab-orbit-60hz.xml) instead of the stock 30 Hz one: the
 #                  launcher's "Frame rate above 30 (experimental)". Off by default: above 30 the first mission's Breach -> Divide
 #                  transition has a confirmed crash (project issue 662)
@@ -469,6 +471,24 @@ read_profile() {
         TOOLS="$D1_DATA/tools" WORKSPACE="$D1_DATA" || die "the profile could not be read"
 }
 
+# Tower characters (#1091): the orbit session's world table names the Tower North hand list only, so the plaza's and the hangar's vendors are
+# missing when it goes to the Tower. Same steps as Start-D1Session.ps1: copy the fixtures' mission folder to the staging folder, make the
+# all-areas list with tools/ps4_setup/d1-tower-npcs.py, point the table's two Tower rows at it and set D1_AH_WORLD_TABLE and
+# D1_AH_SENSOR_AUTHORITY. Returns 1 (and sets nothing) when anything is missing or fails.
+tower_npcs() { # $1 = the run folder
+    local tool="$D1_SRC/tools/ps4_setup/d1-tower-npcs.py" fix="$D1_SRC/ps4/fixtures/56578" stage="$D1_DATA/staging/launcher"
+    local list=sensor-clients-city_tower_all-areas.txt old=sensor-clients-city_tower_default1-squads.txt table
+    [[ -f "$tool" ]] || { say "Tower characters: $tool is missing (update the checkout)"; return 1; }
+    [[ -d "$fix/mission" ]] || return 1
+    rm -rf "$stage/mission"; mkdir -p "$stage" || return 1
+    cp -r "$fix/mission" "$stage/mission" || return 1
+    python3 -I "$tool" --out "$stage/mission/$list" --fixtures "$fix" >"$1/tower-npcs.log" 2>&1 || { say "Tower characters: d1-tower-npcs.py failed (see $1/tower-npcs.log)"; return 1; }
+    table="$stage/mission/world-table-cine-live.txt"
+    [[ "$(grep -o "$old" "$table" 2>/dev/null | wc -l)" == 2 ]] || { say "Tower characters: the Tower's list is not named twice in the world table (upstream's table changed?)"; return 1; }
+    sed -i "s/$old/$list/g" "$table" || return 1
+    export D1_AH_WORLD_TABLE="$table" D1_AH_SENSOR_AUTHORITY=3,1,0
+}
+
 cmd_run() {
     need D1_GAME; need D1_SRC; need D1_EMU
     local bin; bin="$(bin_dir)"
@@ -528,7 +548,7 @@ EOF
     done < "$out/profile/server.env"
     # Equipping a subclass (item manager) rebuilds the peer card's abilities with item_manager/talent_node.py; without these the
     # server logs "subclass abilities not rebuilt (D1_TALENT_NODE_TOOL is unset)" and the old subclass's abilities stay. These are not
-    # tied to D1_CREATE_GUARDIAN: Windows This PC sets the same for every run (D1_TALENT_NODE_TOOL: tools/launcher/session-base.env:20,
+    # conditional: Windows This PC sets the same for every run (D1_TALENT_NODE_TOOL: tools/launcher/session-base.env:20,
     # D1_ORACLE: tools/launcher/Start-D1Session.ps1:536; macOS mission1.env:51). Fedora has no plain `python`, and the helper reads the
     # game's packages and the oracle like the item manager does, so D1_PYTHON and D1_PKGDIR are the Linux ways of the same setup.
     if [[ -z "${D1_TALENT_NODE_TOOL:-}" && -f "$D1_SRC/tools/item_manager/talent_node.py" ]]; then
@@ -540,16 +560,20 @@ EOF
         if [[ -d "$D1_UPDATE/packages" ]]; then export D1_PKGDIR="$D1_UPDATE/packages"
         elif [[ -n "${D1_GAME:-}" && -d "$D1_GAME/packages" ]]; then export D1_PKGDIR="$D1_GAME/packages"; fi
     fi
-    # The game's own character creation at sign-in (see the header): after the profile, so the profile's lines cannot turn it off
-    if [[ "${D1_CREATE_GUARDIAN:-}" == 1 ]]; then
-        export D1_CREATE_IF_NEW=1
-        # The Mission 1 session has no player store (the ready-made tutorial Guardian is served from files); creation needs the store, so
-        # that session gets the same store knobs as the Orbit session (ps4/profiles/full-game.env). Its tutorial files seed the store's
-        # first sign-on, then the created look and the class's starting kit are applied over them.
-        if [[ "$want" == mission1 ]]; then
-            export D1_STORE=1 D1_CREATION_FLAGS=content D1_STORE_CONTROL="$out/store-control.txt" D1_CHARACTER_USER_DATA=1
-            [[ -f "$D1_SRC/ps4/fixtures/56578/characters/starting-kit-retail.tsv" ]] && export D1_STARTING_KIT="$D1_SRC/ps4/fixtures/56578/characters/starting-kit-retail.tsv"
-        fi
+    # The game's own character creation at sign-in (see the header), always: after the profile, so the profile's lines cannot turn it off
+    export D1_CREATE_IF_NEW=1
+    # The Mission 1 session has no player store (the ready-made tutorial Guardian is served from files); creation needs the store, so
+    # that session gets the same store knobs as the Orbit session (ps4/profiles/full-game.env). Its tutorial files seed the store's
+    # first sign-on, then the created look and the class's starting kit are applied over them.
+    if [[ "$want" == mission1 ]]; then
+        export D1_STORE=1 D1_CREATION_FLAGS=content D1_STORE_CONTROL="$out/store-control.txt" D1_CHARACTER_USER_DATA=1
+        [[ -f "$D1_SRC/ps4/fixtures/56578/characters/starting-kit-retail.tsv" ]] && export D1_STARTING_KIT="$D1_SRC/ps4/fixtures/56578/characters/starting-kit-retail.tsv"
+    fi
+    # Settings "Tower characters" (on unless D1_LAUNCHER_TOWER_NPCS=0): the characters of all three Tower areas in an Orbit session, as the
+    # Windows launcher does (tools/launcher/Start-D1Session.ps1). A copy of the mission folder gets a list made by d1-tower-npcs.py and
+    # its world table names that list for the two Tower rows. A failure costs the extra characters, never the session.
+    if [[ "$want" == orbit && "${D1_LAUNCHER_TOWER_NPCS:-1}" != 0 ]]; then
+        tower_npcs "$out" || say "Tower characters: not set up (the Tower keeps only its first area's characters)"
     fi
     env | grep -E '^D1_' | sort > "$out/server-environment.txt"
 
@@ -632,6 +656,26 @@ fetch_relay_url() { # $1 = the key file
     esac
 }
 
+# The item manager on our servers: the relay client (--items-port N) listens on 127.0.0.1:N once the server offers items, and prints one line
+# after `ready`: "d1-relay: items port=N", "d1-relay: items not offered" or "d1-relay: items cannot bind". relay-items.txt in the run folder
+# says it as exactly N, none or cannot-bind (the launcher reads it), and is rewritten only when it changes (a reconnect can change it).
+# Prints what it says now ("" when the relay has said nothing yet).
+relay_items_now() { # $1 = the run folder
+    local l
+    l="$(cat "$1/relay.log" "$1/relay.err.log" 2>/dev/null | grep -E '^d1-relay: items (port=[0-9]+|not offered|cannot bind)[[:space:]]*$' | tail -n 1 || true)"
+    case "$l" in
+        *"port="*) l="${l#*port=}"; printf '%s' "${l//[[:space:]]/}" ;;
+        *"cannot bind"*) printf 'cannot-bind' ;;
+        *"not offered"*) printf 'none' ;;
+    esac
+}
+relay_items_sync() { # $1 = the run folder
+    local v old=""; v="$(relay_items_now "$1")"
+    [[ -n "$v" ]] || return 0
+    [[ -f "$1/relay-items.txt" ]] && old="$(head -n 1 "$1/relay-items.txt" 2>/dev/null || true)"
+    [[ "$old" == "$v" ]] || printf '%s\n' "$v" > "$1/relay-items.txt"
+}
+
 cmd_hosted() { # $1 = orbit | mission1, $2 = an activity index (mission1 only)
     set +x
     need D1_GAME; need D1_SRC; need D1_EMU
@@ -692,6 +736,12 @@ cmd_hosted() { # $1 = orbit | mission1, $2 = an activity index (mission1 only)
     if [[ "$NET" == contained ]]; then _d1_relay_args+=(--lab-addr "$CONTAINED_HOST" --loop-ports 31313,31315); fi
     if (( OFFSET > 0 )); then _d1_relay_args+=(--low-port-offset "$OFFSET"); fi
     [[ -z "$activity" ]] || _d1_relay_args+=(--activity "$activity")
+    # The launcher's port for the item manager on our servers (D1_LAUNCHER_ITEMS_PORT); an old answer in this folder is never this relay's.
+    local items_port="${D1_LAUNCHER_ITEMS_PORT:-}"
+    [[ "$items_port" =~ ^[0-9]{4,5}$ ]] && (( items_port >= 1024 && items_port <= 65535 )) || items_port=""
+    unset D1_LAUNCHER_ITEMS_PORT D1_ITEMS_URL
+    rm -f "$out/relay-items.txt"
+    [[ -z "$items_port" ]] || _d1_relay_args+=(--items-port "$items_port")
     # The address is on d1-relay's own command line and nowhere else.
     "$bin/d1-relay" "${_d1_relay_args[@]}" </dev/null >"$out/relay.log" 2>"$out/relay.err.log" & local relay=$!; pids+=("$relay")
     unset _d1_relay_url _d1_relay_args
@@ -716,6 +766,16 @@ cmd_hosted() { # $1 = orbit | mission1, $2 = an activity index (mission1 only)
     done
     [[ -n "$line" ]] || die "Hosted servers: d1-relay was not ready after ${t}s"
     say "relay ready (${line#d1-relay: ready }; network: $NET). Starting the game; press X at the title."
+    if [[ -n "$items_port" ]]; then
+        # The items line follows `ready` at once; none within 2 s (an older relay client prints no line) means none.
+        local i=0 got=""
+        while (( i < 20 )); do got="$(relay_items_now "$out")"; [[ -z "$got" ]] || break; sleep 0.1; i=$((i + 1)); done
+        if [[ -z "$got" ]]; then printf 'none\n' > "$out/relay-items.txt"; else relay_items_sync "$out"; fi
+        # The game's F10 "Open item manager" gets its address only when the relay is listening on the chosen port by now.
+        [[ "$got" == "$items_port" ]] && export D1_ITEMS_URL="http://127.0.0.1:$items_port"
+        # A reconnect to a server that stopped offering items turns the answer into none.
+        ( while kill -0 "$relay" 2>/dev/null; do sleep 5; relay_items_sync "$out"; done ) & pids+=($!)
+    fi
     start_emulator "$out" "$out/profile/emulator.env"
     if [[ "$NET" == contained ]]; then confirm_contained "$out"; fi
     watch_progress "$out/emulator.log"
