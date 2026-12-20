@@ -13,7 +13,8 @@
 #   d1-linux.sh config            emulator config.json + users.json: local shadNet on (backs both up first)
 #   d1-linux.sh run [orbit|mission1|PROFILE]  servers + activity host + emulator on This PC, as the launcher's Orbit (default)
 #                                 or Mission 1 (A Guardian Rises) tile; Ctrl-C or closing the game stops all
-#   d1-linux.sh hosted [orbit|mission1 [ACTIVITY]|tower]  the same on our servers: d1-relay + emulator, no local servers
+#   d1-linux.sh hosted [orbit|mission1 [ACTIVITY]|tower|together]  the same on our servers: d1-relay + emulator, no local servers
+#                  (together: Play together (beta), the shared server set where testers invite each other from the game's roster)
 #   d1-linux.sh perfcheck         while the game runs (second terminal): where the time goes (needs perf)
 #   d1-linux.sh status            what is set up and what is listening
 #   d1-linux.sh store-dir [SESSION]  the folder holding the This PC Guardian for that session (the launcher's "Start over on This PC")
@@ -727,14 +728,27 @@ relay_items_sync() { # $1 = the run folder
     [[ "$old" == "$v" ]] || printf '%s\n' "$v" > "$1/relay-items.txt"
 }
 
-cmd_hosted() { # $1 = orbit | mission1, $2 = an activity index (mission1 only)
+# Play together: the relay says which address and Guardian name this tester has in the shared set, in one line before `ready`:
+# "d1-relay: peer address=10.78.0.<1-12> player=<NAME>". Prints "ADDRESS NAME", or nothing when the line is missing or not that shape
+# (an older relay says none; the address and the name are never taken from anything looser).
+relay_peer_now() { # $1 = the run folder
+    local l
+    l="$(cat "$1/relay.log" "$1/relay.err.log" 2>/dev/null | grep -E '^d1-relay: peer address=' | head -n 1 || true)"
+    l="${l%$'\r'}"; l="${l%"${l##*[![:space:]]}"}"
+    [[ "$l" =~ ^d1-relay:\ peer\ address=(10\.78\.0\.([1-9]|1[0-2]))\ player=([A-Za-z0-9_-]{1,16})$ ]] || return 0
+    printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}"
+}
+TOGETHER_UNSUPPORTED="Our servers can't do Play together yet. Turn it off in Settings to play on your own."
+
+cmd_hosted() { # $1 = orbit | mission1 | tower | together, $2 = an activity index (mission1 only)
     set +x
     need D1_GAME; need D1_SRC; need D1_EMU
     local session="${1:-orbit}" activity="${2:-}" bin; bin="$(bin_dir)"
     resolve_emu
     # tower: on our servers the Tower is Mission 1's own start; the hosted set plays it and goes on to the Tower. Start-D1Session.ps1
     # (hostedTower, relay session = -Session) gives the relay --session tower and the same session-base.env emulator profile.
-    case "$session" in orbit|mission1|tower) ;; *) die "hosted plays orbit, mission1 or tower" ;; esac
+    # together: Play together (beta), an Orbit session in the shared server set (the relay's --session together; the same emulator profile).
+    case "$session" in orbit|mission1|tower|together) ;; *) die "hosted plays orbit, mission1, tower or together" ;; esac
     if [[ -n "$activity" ]]; then
         [[ "$session" == mission1 && "$activity" =~ ^[0-9]+$ ]] && (( activity >= 1 && activity <= 65535 )) ||
             die "an activity index (1-65535, tools/launcher/activities.tsv) goes only with: hosted mission1 INDEX"
@@ -755,7 +769,7 @@ cmd_hosted() { # $1 = orbit | mission1, $2 = an activity index (mission1 only)
     if [[ -z "$_d1_relay_url" ]]; then _d1_relay_url="$(fetch_relay_url "$keyfile")"; fi
     [[ -n "$_d1_relay_url" ]] || die "no relay address: add D1_RELAY_URL=... to $CONF_DIR/launcher.env, or set D1_LAUNCHER_RELAY_URL for one run"
     # Nothing else may carry the address, the key or an ambient D1_SERVERS/D1_RELAY_* setting on to the emulator.
-    unset D1_LAUNCHER_RELAY_URL D1_RELAY_URL D1_RELAY_KEY D1_SERVERS
+    unset D1_LAUNCHER_RELAY_URL D1_RELAY_URL D1_RELAY_KEY D1_SERVERS D1_NET_SELF
     local v; for v in $(compgen -e | grep '^D1_RELAY_' || true); do unset "$v"; done
 
     # The install id: one lowercase UUIDv4 line, made once and kept. The release: RELEASE.txt's first line, when there is one.
@@ -807,6 +821,7 @@ cmd_hosted() { # $1 = orbit | mission1, $2 = an activity index (mission1 only)
         fi
         if [[ -n "$bad" ]]; then
             case "$bad" in
+                *"refused: unknown session"*) [[ "$session" != together ]] || die "$TOGETHER_UNSUPPORTED"; die "Hosted servers: $bad" ;;
                 *"refused: server full"*) say "Hosted servers: $bad"; say "All places are taken: wait a while and start again."; exit 75 ;;
                 *"refused: unknown key"*) say "Hosted servers: $bad"; say "Check your tester key with /tester-key in our Discord."; exit 76 ;;   # as Start-D1ContainedBoot.ps1:108
                 *"cannot bind"*) die "Hosted servers: $bad (a port below 1024 needs: d1-linux.sh net-up ports; or a build with the contained network)" ;;
@@ -816,6 +831,12 @@ cmd_hosted() { # $1 = orbit | mission1, $2 = an activity index (mission1 only)
         sleep 1; t=$((t + 1))
     done
     [[ -n "$line" ]] || die "Hosted servers: d1-relay was not ready after ${t}s"
+    if [[ "$session" == together ]]; then
+        # The relay named this tester's address and Guardian name in the shared set before `ready`; none (an older relay) stops the start.
+        local peer; peer="$(relay_peer_now "$out")"
+        [[ -n "$peer" ]] || die "$TOGETHER_UNSUPPORTED"
+        export D1_NET_SELF="${peer%% *}" D1_PLAYER_NAME="${peer#* }"    # the game's address there; the name it signs in as (set_npid)
+    fi
     say "relay ready (${line#d1-relay: ready }; network: $NET). Starting the game; press X at the title."
     if [[ -n "$items_port" ]]; then
         # The items line follows `ready` at once; none within 2 s (an older relay client prints no line) means none.

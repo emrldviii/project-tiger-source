@@ -591,6 +591,7 @@ FRIENDLY = [
     (r"still say 'unknown key'|refused: unknown key|Check your tester key", "The servers do not recognise this key.",
      "Get a new key with /tester-key in Discord and paste it on the Setup page."),
     (r"cannot bind", "The connection needs ports 80 and 443.", "Run Setup > Ports 80 and 443, then press Play again."),
+    (r"can't do Play together yet", "Our servers can't do Play together yet.", "Turn Play together off in Settings > Servers to play on your own."),
     (r"a game or relay is already running", "A game is already running.", "Close it (or press Stop) and wait a few seconds."),
     (r"emulator did not confirm its contained network|exited before it confirmed", "The emulator did not start properly.",
      "Open Diagnostics, copy the bug report and send it to the project. The emulator's own log is in the run folder."),
@@ -2679,6 +2680,14 @@ def read_activities(src):
     return out
 
 
+def play_session(session, hosted, env):
+    """The session d1-linux.sh hosted starts. Play together (beta, Our servers only) turns an Orbit start into the shared set's `together`
+    session; the missions, strikes and the Tower are unchanged. With the setting off the start is exactly as before."""
+    if hosted and session == "orbit" and env.get("D1_LAUNCHER_PLAY_TOGETHER") == "1":
+        return "together"
+    return session
+
+
 def activity_problem(activities, hosted, index):
     """The Windows launcher's rule (activityProblem): '' when the activity can be started."""
     if not hosted:
@@ -3273,6 +3282,10 @@ class Launcher(QMainWindow):
             hl.addStretch()
             self.rb_hosted.setChecked(True)
             label_row(form, "Servers", holder, "This PC runs the servers on this computer (an offline test). The item manager needs it.")
+            self.f["D1_LAUNCHER_PLAY_TOGETHER"] = Switch()
+            self.together_row = toggle_row("Play together (beta)", "Join the shared server, where you can invite other testers from the game's own roster. "
+                                           "You start there with a copy of your Guardian. What you earn there stays there. Our servers only; "
+                                           "applies to Orbit. Off by default.", self.f["D1_LAUNCHER_PLAY_TOGETHER"])
             self.rb_local.toggled.connect(self.on_mode)
             self.session = QComboBox()
             self.session.addItem("Automatic (recommended)", "auto")
@@ -3323,6 +3336,8 @@ class Launcher(QMainWindow):
             ll.addStretch()
             label_row(form, "New Guardian (This PC)", lh, "Keeps the old Guardian aside; the game's character creation opens at the next sign-in.")
             cl.addLayout(form)
+            cl.addWidget(self.together_row)
+            self.together_row.setVisible(self.rb_hosted.isChecked())
 
         def advanced(cl):
             def path_row(form, key, label):
@@ -3741,6 +3756,7 @@ class Launcher(QMainWindow):
 
     def on_mode(self):
         local = self.rb_local.isChecked()
+        self.together_row.setVisible(not local)       # Play together is on Our servers only
         self.refresh_items_button()
         self.act_btn.setEnabled(not local)
         self.act_btn.setToolTip("Our servers only. Switch to our servers in Settings to pick a story mission, a strike or a raid." if local else
@@ -4441,6 +4457,7 @@ class Launcher(QMainWindow):
         if hosted and activity:
             items.append((f"Play: project's servers, {session} activity {activity}", self.script_cmd("hosted", session, str(activity))))
         elif hosted:
+            session = play_session(session, True, read_env())
             items.append((f"Play: project's servers, {session}", self.script_cmd("hosted", session)))
         else:
             items.append((f"Play: local servers, {session}", self.script_cmd("run", session)))
