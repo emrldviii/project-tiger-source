@@ -280,7 +280,7 @@ PY
     say "backups: $EMU_USER/*.d1-backup-$stamp"
 }
 
-# The profile's emulator knobs ($1). The launcher's Settings are already in the environment and win over them (an empty one is skipped).
+# The profile's emulator knobs ($1), then the Discord ones: every start of the game goes through here. The launcher's Settings are already in the environment and win over them (an empty one is skipped).
 apply_emu_env() {
     local n kv k v chosen=()
     for n in D1_FPS D1_FULLSCREEN D1_OVERLAY D1_FPS_FAST_GUARD D1_FPS_FLOOR D1_MOUSE_LOOK_SENS D1_MOUSE_ADS_SENS \
@@ -294,11 +294,13 @@ apply_emu_env() {
     for kv in ${chosen[@]+"${chosen[@]}"}; do export "$kv"; done
     # The PC layout off takes its mouse layers with it, as on Windows (the profile turns them on).
     [[ "${D1_PC_LAYOUT:-}" != 0 ]] || unset D1_MOUSE_CURSOR D1_MOUSE_BUTTONS D1_MOUSE_LOOK D1_PAD_KEEP_KEYBOARD D1_KBM_PROMPTS
+    export_discord_knobs
 }
 
 cmd_run() {
     need D1_GAME; need D1_SRC; need D1_EMU
     local bin; bin="$(bin_dir)"
+    local want="${1:-orbit}"      # the session, for export_discord_knobs (the relay loop below reuses $1)
     for f in "$ELF" "$MANIFEST" "$PATCH"; do [[ -f "$f" ]] || die "missing $f: run d1-mac.sh prepare"; done
     for s in shadnet-server d1-responder; do [[ -x "$bin/$s" ]] || die "missing $bin/$s: cargo build --release"; done
     has_lab || die "$LAB_IP is not on lo0: run d1-mac.sh net-up"
@@ -762,6 +764,31 @@ with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write("\n")
 os.replace(tmp, path)
 PY
+}
+
+# Discord rich presence (#474; the Windows launcher's Start-D1Session.ps1): the emulator shows "Project Tiger" with the session as its state
+# line. On unless the Settings switch "Show what I'm playing in Discord" (D1_LAUNCHER_DISCORD=0) is off; a D1_DISCORD, D1_DISCORD_STATE or
+# D1_DISCORD_APP_ID of the tester's own wins. An emulator build without these knobs ignores them. The state is named after the session
+# (orbit, Play together: "In orbit"; Mission 1: the picked activity's name from tools/launcher/activities.tsv, else "A Guardian Rises"; the Tower).
+discord_state() { # $1 = the session, $2 = the activity index (Mission 1 only); prints the state line, or nothing for a session that has none
+    local name=""
+    case "${1:-}" in
+        orbit|together|test-together) printf '%s\n' "In orbit" ;;
+        tower) printf '%s\n' "The Tower" ;;
+        mission1)
+            if [[ "${2:-}" =~ ^[0-9]+$ && -f "${D1_SRC:-}/tools/launcher/activities.tsv" ]]; then
+                name="$(awk -F'\t' -v i="$2" '$1 == i { sub(/\r$/, "", $3); print $3; exit }' "$D1_SRC/tools/launcher/activities.tsv" 2>/dev/null)"
+            fi
+            printf '%s\n' "${name:-A Guardian Rises}" ;;
+    esac
+}
+export_discord_knobs() { # the session and activity of the caller (cmd_hosted's $session and $activity, cmd_run's $want)
+    if [[ "${D1_LAUNCHER_DISCORD:-}" == 0 ]]; then export D1_DISCORD=0
+    elif [[ -z "${D1_DISCORD:-}" ]]; then export D1_DISCORD=1; fi
+    if [[ -z "${D1_DISCORD_STATE:-}" ]]; then
+        local state; state="$(discord_state "${session:-${want:-}}" "${activity:-}")"
+        [[ -z "$state" ]] || export D1_DISCORD_STATE="$state"
+    fi
 }
 
 start_emulator_hosted() {
