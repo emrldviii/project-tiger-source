@@ -24,6 +24,8 @@ HANDLERS = {
     "settings/set-language": "ui_set_language",
     "settings/get-display": "ui_get_display",
     "settings/save-display": "ui_save_display",
+    "settings/get-controls": "ui_get_controls",
+    "settings/save-controls": "ui_save_controls",
     "tools/teleport": "ui_tools_teleport",
     "tools/open-items": "ui_tools_open_items",
     "friends/action": "ui_friends_action",
@@ -91,6 +93,8 @@ def parse_action(text):
         return None, "settings/set-language requires a payload.id of a shipped language"
     if kind == "settings/save-display" and display_problem(p):
         return None, display_problem(p)
+    if kind == "settings/save-controls" and controls_problem(p):
+        return None, controls_problem(p)
     if kind == "tools/teleport" and not isinstance(p.get("enabled"), bool):
         return None, "tools/teleport requires payload.enabled"
     if kind == "friends/action":
@@ -145,6 +149,35 @@ def display_to_env(p):
             "D1_FULLSCREEN": p["fullscreen"], "D1_FPS": "" if p["fps"] == -1 else str(p["fps"]),
             "D1_FPS_FAST_GUARD": str(p["guard"]) if p["guard"] else "", "D1_FPS_FLOOR": str(p["floorFps"]) if p["guard"] and p["floorFps"] else "",
             "D1_OVERLAY": "1" if p["showFps"] else "", "D1_LAUNCHER_FPS60": "1" if p["fps60"] else ""}
+
+
+def sensitivity_ok(v):
+    """A sensitivity as the page sends and shows it: "" or a plain decimal number above 0 and up to 100 (plainSensitivity in ui_bridge.cpp)."""
+    return isinstance(v, str) and (v == "" or (len(v) <= 12 and re.fullmatch(r"[0-9]+\.?[0-9]*|\.[0-9]+", v) is not None and 0 < float(v) <= 100))
+
+
+def controls_problem(p):
+    """Why a settings/save-controls payload cannot be used, "" when it can."""
+    if not all(isinstance(p.get(k), bool) for k in ("pcLayout", "kbmPrompts", "invertY")) or not all(isinstance(p.get(k), str) for k in ("lookSens", "adsSens")):
+        return "settings/save-controls requires every Controls setting"
+    if not sensitivity_ok(p["lookSens"]) or not sensitivity_ok(p["adsSens"]):
+        return "a sensitivity must be a number above 0 and up to 100, or empty"
+    return ""
+
+
+def controls_from_env(env):
+    """The Controls settings of a settings file. The PC layout is on unless the file says 0 (the start script then drops the prompts too)."""
+    on = lambda k: env.get(k, "") not in ("", "0")
+    layout = env.get("D1_PC_LAYOUT", "") != "0"
+    sens = lambda k: env.get(k, "") if sensitivity_ok(env.get(k, "")) else ""
+    return {"pcLayout": layout, "kbmPrompts": layout and on("D1_KBM_PROMPTS"), "invertY": on("D1_MOUSE_INVERT_Y"),
+            "lookSens": sens("D1_MOUSE_LOOK_SENS"), "adsSens": sens("D1_MOUSE_ADS_SENS")}
+
+
+def controls_to_env(p):
+    """The settings file lines for a checked settings/save-controls payload; "" removes the line. The Controls keys only."""
+    return {"D1_PC_LAYOUT": "" if p["pcLayout"] else "0", "D1_KBM_PROMPTS": "1" if p["kbmPrompts"] and p["pcLayout"] else "",
+            "D1_MOUSE_INVERT_Y": "1" if p["invertY"] else "", "D1_MOUSE_LOOK_SENS": p["lookSens"], "D1_MOUSE_ADS_SENS": p["adsSens"]}
 
 
 def test_refused(mode):
@@ -213,6 +246,11 @@ def display_message(env, mac=False, saved=False, error=""):
     """The state/display message: the Display settings in `env`, whether this answers a save that worked, and why one did not."""
     return message("state/display", {**display_from_env(env), "unsupported": list(DISPLAY_UNSUPPORTED["macos" if mac else "linux"]),
                                      "saved": bool(saved), "error": sanitize(error)})
+
+
+def controls_message(env, saved=False, error=""):
+    """The state/controls message, as display_message."""
+    return message("state/controls", {**controls_from_env(env), "saved": bool(saved), "error": sanitize(error)})
 
 
 def byte_text(n):

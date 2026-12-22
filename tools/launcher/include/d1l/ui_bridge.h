@@ -40,7 +40,7 @@ struct InitSnapshot {
     Servers serversMode = Servers::Hosted;
 };
 
-enum class ActionType { Invalid, UiReady, UpdateRetry, WindowClose, OpenExternal, Play, Friends, TestTool, SetLanguage, HomeOpen, GetDisplay, SaveDisplay };
+enum class ActionType { Invalid, UiReady, UpdateRetry, WindowClose, OpenExternal, Play, Friends, TestTool, SetLanguage, HomeOpen, GetDisplay, SaveDisplay, GetControls, SaveControls };
 
 struct BridgeAction {
     ActionType type = ActionType::Invalid;
@@ -52,6 +52,7 @@ struct BridgeAction {
     bool enabled = false;  // TestTool "teleport": the new state of the toggle
     int language = 1;      // SetLanguage: a PS4 system language id (kLanguageIds)
     LauncherSettings display;  // SaveDisplay: the Display group (setDisplayKnobs); the other fields are the defaults and are not to be saved
+    LauncherSettings controls;  // SaveControls: the Controls group (setControlsKnobs), as above
     std::string name;    // Friends (not refresh): a valid Guardian name (accountNameOk)
     std::string error;   // non-empty when Invalid
 };
@@ -106,6 +107,8 @@ std::string encodeInfoMessage(const InfoSnapshot& info);
 
 // The Display settings page ("state/display"): the saved values, whether this answers a save that worked, and why one did not ("" otherwise).
 std::string encodeDisplayMessage(const LauncherSettings& settings, bool saved, std::string_view error);
+// The same for the Controls page ("state/controls").
+std::string encodeControlsMessage(const LauncherSettings& settings, bool saved, std::string_view error);
 
 // The site's public info endpoints (same origin as /api/notice), polled at most once a minute. siteApiUrl is "" for an address that may not
 // be fetched (update.h urlAllowed).

@@ -4,6 +4,7 @@
 // Implementation of the typed JSON bridge codec (see d1l/ui_bridge.h).
 #include "d1l/ui_bridge.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <set>
@@ -347,6 +348,52 @@ std::string encodeDisplayMessage(const LauncherSettings& s, bool saved, std::str
 }
 
 namespace {
+// A sensitivity as the page sends and shows it: "" or a plain decimal number in range. Stricter than validSensitivity, which also takes what
+// strtod does (leading blanks and line ends, hexadecimal): this text goes into the settings file.
+bool plainSensitivity(const std::string& v) {
+    if (v.size() > 12 || v.find_first_not_of("0123456789.") != std::string::npos || std::count(v.begin(), v.end(), '.') > 1) return false;
+    return validSensitivity(v);
+}
+}  // namespace
+
+std::string encodeControlsMessage(const LauncherSettings& s, bool saved, std::string_view error) {
+    Json payload = Json::object();
+    payload["pcLayout"] = Json::boolean(s.pcLayout);
+    payload["kbmPrompts"] = Json::boolean(s.kbmPrompts && s.pcLayout);
+    payload["invertY"] = Json::boolean(s.invertY);
+    payload["lookSens"] = Json::string(plainSensitivity(s.lookSens) ? s.lookSens : std::string());
+    payload["adsSens"] = Json::string(plainSensitivity(s.adsSens) ? s.adsSens : std::string());
+    payload["saved"] = Json::boolean(saved);
+    payload["error"] = Json::string(sanitizeBridgeText(error));
+    Json msg = Json::object();
+    msg["type"] = Json::string("state/controls");
+    msg["payload"] = std::move(payload);
+    return msg.dump(0);
+}
+
+namespace {
+// The settings/save-controls payload, as displayFromJson does it.
+std::string controlsFromJson(const Json* p, LauncherSettings& out) {
+    const auto flag = [&](const char* key, bool& to) {
+        const Json* v = p->find(key);
+        if (!v || v->type() != Json::Type::Bool) return false;
+        to = v->asBool();
+        return true;
+    };
+    const auto text = [&](const char* key, std::string& to) {
+        const Json* v = p->find(key);
+        if (!v || !v->isString()) return false;
+        to = v->asString();
+        return true;
+    };
+    if (!p || !p->isObject() || !flag("pcLayout", out.pcLayout) || !flag("kbmPrompts", out.kbmPrompts) || !flag("invertY", out.invertY) ||
+        !text("lookSens", out.lookSens) || !text("adsSens", out.adsSens)) {
+        return "settings/save-controls requires every Controls setting";
+    }
+    if (!plainSensitivity(out.lookSens) || !plainSensitivity(out.adsSens)) return "a sensitivity must be a number above 0 and up to 100, or empty";
+    return {};
+}
+
 // The settings/save-display payload: every field, of its type and in range ("" and `out` filled), else what is wrong.
 std::string displayFromJson(const Json* p, LauncherSettings& out) {
     if (!p || !p->isObject()) return "settings/save-display requires a payload";
@@ -539,6 +586,15 @@ BridgeAction parseClientAction(std::string_view jsonText) {
     if (kind == "settings/save-display") {
         act.error = displayFromJson(doc.find("payload"), act.display);
         if (act.error.empty()) act.type = ActionType::SaveDisplay;
+        return act;
+    }
+    if (kind == "settings/get-controls") {
+        act.type = ActionType::GetControls;
+        return act;
+    }
+    if (kind == "settings/save-controls") {
+        act.error = controlsFromJson(doc.find("payload"), act.controls);
+        if (act.error.empty()) act.type = ActionType::SaveControls;
         return act;
     }
     if (kind == "tools/teleport" || kind == "tools/open-items") {

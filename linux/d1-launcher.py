@@ -3398,16 +3398,29 @@ class Launcher(QMainWindow):
     def ui_save_display(self, act):
         old = read_env()
         upd = with_older_names(bridge.display_to_env(act))
+        error = self.save_page(upd)
+        self.ui_send(bridge.display_message(read_env(), MAC, saved=not error, error=error))
+        if not error:
+            self.apply_render_size(old, upd)
+
+    # settings/get-controls and settings/save-controls: the Controls page, the same way
+    def ui_get_controls(self, act):
+        self.ui_send(bridge.controls_message(read_env()))
+
+    def ui_save_controls(self, act):
+        error = self.save_page(bridge.controls_to_env(act))
+        self.ui_send(bridge.controls_message(read_env(), saved=not error, error=error))
+
+    def save_page(self, upd):
+        """Write one settings page's keys; "" or why it did not work. The Qt Settings window then shows (and would save) the same values."""
         try:
             write_env(upd)
         except OSError as e:
-            self.say(f"settings: could not save the Display settings ({e.strerror})")
-            self.ui_send(bridge.display_message(old, MAC, error="The settings file could not be written."))
-            return
-        self.load_settings()                # the Settings window shows (and would save) the same values
+            self.say(f"settings: could not save ({e.strerror})")
+            return "The settings file could not be written."
+        self.load_settings()
         self.say(f"settings saved to {CONF}")
-        self.ui_send(bridge.display_message(read_env(), MAC, saved=True))
-        self.apply_render_size(old, upd)
+        return ""
 
     # tools/teleport: the Settings switch "F10 test teleport" (D1_TELEPORT)
     def ui_tools_teleport(self, act):

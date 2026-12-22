@@ -70,6 +70,22 @@ export interface DisplayState extends DisplaySettings {
   error: string;        // why a save did not work; "" otherwise
 }
 
+// The Controls settings. The page sends the whole group back in settings/save-controls.
+export interface ControlsSettings {
+  pcLayout: boolean;    // keys, mouse look and the mouse in menus
+  kbmPrompts: boolean;  // keyboard keys in the game's prompts (experimental; only with the PC layout)
+  invertY: boolean;
+  lookSens: string;     // a plain number above 0 and up to 100 ("0.6"); "" is the default
+  adsSens: string;
+}
+export interface ControlsState extends ControlsSettings {
+  saved: boolean;
+  error: string;
+}
+export function sensitivityOk(text: string): boolean {
+  return text === "" || (text.length <= 12 && /^(\d+\.?\d*|\.\d+)$/.test(text) && Number(text) > 0 && Number(text) <= 100);
+}
+
 export interface Friend { name: string; online: boolean }
 // The server's friends answer; on a failure only `error` is set and the UI keeps the lists it has.
 export interface FriendsUpdate {
@@ -91,6 +107,7 @@ export type HostMessage =
   | { type: "state/update"; payload: UpdateState }
   | { type: "state/info"; payload: InfoState }
   | { type: "state/display"; payload: DisplayState }
+  | { type: "state/controls"; payload: ControlsState }
   | { type: "state/friends"; payload: FriendsUpdate };
 
 export type ClientAction =
@@ -101,6 +118,8 @@ export type ClientAction =
   | { type: "settings/set-language"; payload: { id: number } }
   | { type: "settings/get-display" }
   | { type: "settings/save-display"; payload: DisplaySettings }
+  | { type: "settings/get-controls" }
+  | { type: "settings/save-controls"; payload: ControlsSettings }
   | { type: "tools/teleport"; payload: { enabled: boolean } }
   | { type: "tools/open-items" }
   | { type: "friends/action"; payload: { op: FriendsOp; name?: string } }
@@ -155,6 +174,10 @@ export function parseHostMessage(value: unknown): HostMessage | null {
     return whole && flags && known && typeof payload.error === "string" && ["", "off", "borderless", "exclusive"].includes(payload.fullscreen as string)
       ? { type: "state/display", payload: payload as unknown as DisplayState }
       : null;
+  }
+  if (message.type === "state/controls") {
+    const flags = (["pcLayout", "kbmPrompts", "invertY", "saved"] as const).every((field) => typeof payload[field] === "boolean");
+    return flags && validStrings(payload, ["lookSens", "adsSens", "error"]) ? { type: "state/controls", payload: payload as unknown as ControlsState } : null;
   }
   if (message.type === "state/friends") {
     if (typeof payload.error !== "string") return null;

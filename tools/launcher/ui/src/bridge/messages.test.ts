@@ -60,6 +60,16 @@ describe("state/display", () => {
   });
 });
 
+describe("state/controls", () => {
+  it("accepts the settings and rejects bad shapes", () => {
+    const c = { pcLayout: true, kbmPrompts: false, invertY: false, lookSens: "", adsSens: "0.6", saved: false, error: "" };
+    expect(parseHostMessage({ type: "state/controls", payload: c })).toEqual({ type: "state/controls", payload: c });
+    for (const bad of [{ pcLayout: "1" }, { lookSens: 1 }, { saved: undefined }, { error: 5 }]) {
+      expect(parseHostMessage({ type: "state/controls", payload: { ...c, ...bad } })).toBeNull();
+    }
+  });
+});
+
 describe("home/open targets", () => {
   it("are exactly the six the hosts accept", () => {
     expect([...HOME_TARGETS]).toEqual(["settings", "setup", "report-send", "report-save", "activities", "known-issues"]);

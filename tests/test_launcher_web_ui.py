@@ -44,7 +44,7 @@ class Contract(unittest.TestCase):
             self.assertTrue(callable(getattr(L.Launcher, method, None)), f"{kind}: Launcher.{method} is missing")
 
     def test_host_messages_have_the_fields_messages_ts_declares(self):
-        self.assertEqual(set(ts_union("HostMessage")), {"init", "state/update", "state/info", "state/display", "state/friends"})
+        self.assertEqual(set(ts_union("HostMessage")), {"init", "state/update", "state/info", "state/display", "state/controls", "state/friends"})
         got = {
             "InitState": json.loads(B.init_message("1.2.3", "Tester release 1.2.3", True, "hosted"))["payload"],
             "UpdateState": json.loads(B.update_message("updating", "download", 5, 10, "1.2.4"))["payload"],
@@ -55,6 +55,9 @@ class Contract(unittest.TestCase):
         display = json.loads(B.display_message({}))["payload"]
         self.assertEqual(set(display), ts_fields("DisplaySettings") | {"unsupported", "saved", "error"})
         self.assertEqual(set(B.display_from_env({})), ts_fields("DisplaySettings"))
+        controls = json.loads(B.controls_message({}))["payload"]
+        self.assertEqual(set(controls), ts_fields("ControlsSettings") | {"saved", "error"})
+        self.assertEqual(set(B.controls_from_env({})), ts_fields("ControlsSettings"))
         known = set(re.findall(r'"(\w+)"', re.search(r"DISPLAY_UNSUPPORTED = \[(.*?)\]", TS).group(1)))
         for names in B.DISPLAY_UNSUPPORTED.values():
             self.assertLessEqual(set(names), known)
@@ -306,6 +309,52 @@ class Host(unittest.TestCase):
         self.assertEqual(json.loads(B.info_message(language=5))["payload"]["language"], 5)
         self.assertEqual(json.loads(B.info_message(language=99))["payload"]["language"], 1)
 
+    def saving(self):
+        w = self.fake()
+        w.save_page = lambda upd: L.Launcher.save_page(w, upd)
+        return w
+
+    CONTROLS = {"pcLayout": True, "kbmPrompts": True, "invertY": True, "lookSens": "1.5", "adsSens": "0.6"}
+
+    def test_controls_actions_are_checked_like_the_windows_host_checks_them(self):
+        def why(**kw):
+            return B.parse_action(json.dumps({"type": "settings/save-controls", "payload": {**self.CONTROLS, **kw}}))[1]
+        for good in ("1.5", "", ".5", "2.", "100"):
+            self.assertEqual(why(lookSens=good), "", good)
+        for bad in ("0", "101", "-1", "\n1", "1\n", " 1", "0x1", "1e1", "1.2.3", ".", "0.0000000000001", "\u0661", 1, None):
+            self.assertNotEqual(why(lookSens=bad), "", repr(bad))
+        self.assertNotEqual(why(pcLayout=1), "")
+        self.assertIsNone(B.parse_action(json.dumps({"type": "settings/save-controls"}))[0])
+
+    def test_controls_values_survive_the_settings_file(self):
+        for change in ({}, {"pcLayout": False, "kbmPrompts": False}, {"kbmPrompts": False, "invertY": False}, {"lookSens": "", "adsSens": ""}):
+            p = {**self.CONTROLS, **change}
+            self.assertEqual(B.controls_from_env({k: v for k, v in B.controls_to_env(p).items() if v}), p, change)
+        self.assertEqual(B.controls_from_env({}), {"pcLayout": True, "kbmPrompts": False, "invertY": False, "lookSens": "", "adsSens": ""})
+        self.assertFalse(B.controls_from_env({"D1_PC_LAYOUT": "0", "D1_KBM_PROMPTS": "1"})["kbmPrompts"])
+
+    def test_saving_controls_keeps_every_other_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "linux.env"
+            conf.write_text("D1_LAUNCHER_LANGUAGE=4\nD1_FPS=120\nD1_PC_LAYOUT=0\n", encoding="utf-8")
+            w = self.saving()
+            with patch.object(L, "CONF", conf), patch.object(L, "CONF_DIR", Path(tmp)), patch.object(L, "REL", None):
+                L.Launcher.ui_save_controls(w, {"type": "settings/save-controls", **self.CONTROLS})
+            p = json.loads(w.ui_send.call_args.args[0])["payload"]
+            self.assertEqual(p, {**self.CONTROLS, "saved": True, "error": ""})
+            lines = conf.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines[:2], ["D1_LAUNCHER_LANGUAGE=4", "D1_FPS=120"])
+            self.assertNotIn("D1_PC_LAYOUT=0", lines)
+            w.load_settings.assert_called_once()
+
+    def test_the_scripts_hand_every_controls_key_to_the_emulator(self):
+        for script in (ROOT / "linux" / "d1-linux.sh", ROOT / "macos" / "d1-mac.sh"):
+            text = script.read_text(encoding="utf-8")
+            body = text[text.index("apply_emu_env() {"):]
+            body = body[:body.index("done")]
+            for key in B.controls_to_env(self.CONTROLS):
+                self.assertRegex(body, rf"\b{key}\b", script.name)
+
     DISPLAY = {"width": 2560, "height": 1440, "fullscreen": "borderless", "fps": 120, "guard": 2, "floorFps": 40, "showFps": True, "fps60": True}
 
     def test_display_actions_are_checked_like_the_windows_host_checks_them(self):
@@ -332,7 +381,7 @@ class Host(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             conf = Path(tmp) / "linux.env"
             conf.write_text("# mine\nD1_LAUNCHER_LANGUAGE=4\nD1_WIDTH=3840\nD1_HEIGHT=2160\nD1_FPS=60\n", encoding="utf-8")
-            w = self.fake()
+            w = self.saving()
             with patch.object(L, "CONF", conf), patch.object(L, "CONF_DIR", Path(tmp)), patch.object(L, "REL", None):
                 L.Launcher.ui_get_display(w, {})
                 L.Launcher.ui_save_display(w, {"type": "settings/save-display", **self.DISPLAY})
@@ -347,7 +396,7 @@ class Host(unittest.TestCase):
             w.apply_render_size.assert_called_once()
 
     def test_a_display_save_that_fails_says_so(self):
-        w = self.fake()
+        w = self.saving()
         with patch.object(L, "read_env", return_value={}), patch.object(L, "write_env", side_effect=PermissionError(13, "Permission denied")):
             L.Launcher.ui_save_display(w, {"type": "settings/save-display", **self.DISPLAY})
         p = json.loads(w.ui_send.call_args.args[0])["payload"]

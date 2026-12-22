@@ -151,6 +151,23 @@ int main() {
         EXPECT(has(shown, R"("type":"state/display")") && has(shown, R"("width":2560)") && has(shown, R"("fps60":true)") && has(shown, R"("saved":true)"));
         EXPECT(has(encodeDisplayMessage({}, false, "x wss://h.example"), "[redacted]"));
 
+        // the Controls page
+        EXPECT(parseClientAction(R"({"type":"settings/get-controls"})").type == ActionType::GetControls);
+        const auto controls = [](const std::string& look) {
+            return parseClientAction(R"({"type":"settings/save-controls","payload":{"pcLayout":true,"kbmPrompts":true,"invertY":true,"adsSens":"0.6","lookSens":)" + look + "}}");
+        };
+        a = controls(R"("1.5")");
+        EXPECT(a.type == ActionType::SaveControls && a.controls.pcLayout && a.controls.kbmPrompts && a.controls.invertY && a.controls.lookSens == "1.5" && a.controls.adsSens == "0.6");
+        for (const char* good : {R"("")", R"(".5")", R"("2.")", R"("100")"}) EXPECT(controls(good).type == ActionType::SaveControls);
+        // one line of the settings file and nothing else: no line end, no hexadecimal, no exponent, no number that is not text
+        for (const char* bad : {R"("0")", R"("101")", R"("-1")", R"("\n1")", R"(" 1")", R"("0x1")", R"("1e1")", R"("1.2.3")", R"(".")", R"("0.0000000000001")", "1", "null"}) {
+            EXPECT(controls(bad).type == ActionType::Invalid);
+        }
+        EXPECT(parseClientAction(R"({"type":"settings/save-controls"})").type == ActionType::Invalid);
+        EXPECT(parseClientAction(R"({"type":"settings/save-controls","payload":{"pcLayout":true}})").type == ActionType::Invalid);
+        const std::string keys = encodeControlsMessage(a.controls, true, "");
+        EXPECT(has(keys, R"("type":"state/controls")") && has(keys, R"("lookSens":"1.5")") && has(keys, R"("saved":true)"));
+
         for (const char* t : {"settings", "setup", "report-send", "report-save", "activities", "known-issues"}) {
             a = parseClientAction(std::string(R"({"type":"home/open","payload":{"target":")") + t + R"("}})");
             EXPECT(a.type == ActionType::HomeOpen && a.target == t);
