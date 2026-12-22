@@ -137,7 +137,7 @@ describe("Language list from the game files", () => {
     expect(screen.getByText(/Only the languages your copy of the game has are listed/)).toBeTruthy();
   });
   it("keeps a saved language the copy lacks, marked, so the box shows what will be used", () => {
-    expect(names({ ...info, language: 0, languages: [1, 2] })).toEqual(["English", "Français", "日本語 (not in your game files)"]);
+    expect(names({ ...info, language: 0, languages: [1, 2] })).toEqual(["English", "Français", "日本語 (not in your copy of the game)"]);
   });
   it("offers every shipped language when the host cannot tell", () => {
     expect(names({ ...info, languages: undefined })).toHaveLength(7);

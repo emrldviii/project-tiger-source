@@ -103,29 +103,38 @@ def test_refused(mode):
 
 
 def package_languages(dirs):
-    """The game language ids (LANGUAGES order) that the .pkg files in `dirs` carry data for, or None when no package could be read (the
-    copy is not set up yet): the page then offers every shipped language. Reads the 2-byte locale of each file's header, nothing else."""
-    found, read = set(), 0
-    for d in dirs:
+    """The game language ids (LANGUAGES order) that the .pkg files in `dirs` carry data for. `dirs[0]` is the base game's packages
+    folder, the rest the update's. None (the page then offers every shipped language) unless the base was fully read: its folder
+    missing or unlistable, no package in it, or one of its packages unreadable could each leave a language out. An unreadable update
+    folder or file only means no language from it. Reads the 2-byte locale of each file's header, nothing else."""
+    found = set()
+    for n, d in enumerate(dirs):
+        readable = 0
         try:
             names = sorted(Path(d).iterdir())
         except OSError:
+            if n == 0:
+                return None
             continue
         for f in names:
-            if f.suffix.lower() != ".pkg":
+            if f.suffix.lower() != ".pkg" or not f.is_file():
                 continue
             try:
                 with open(f, "rb") as fh:
                     head = fh.read(0x24)
             except OSError:
+                if n == 0:
+                    return None
                 continue
             if len(head) < 0x24:
                 continue
-            read += 1
+            readable += 1
             lang = PACKAGE_LOCALES.get(int.from_bytes(head[0x22:0x24], "little"))
             if lang is not None:
                 found.add(lang)
-    return [i for i in LANGUAGES if i in found] if read else None
+        if n == 0 and readable == 0:
+            return None
+    return [i for i in LANGUAGES if i in found]
 
 
 def message(kind, payload):

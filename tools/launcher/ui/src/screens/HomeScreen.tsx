@@ -43,7 +43,7 @@ export function languageChoices(info: InfoState): { id: number; name: string }[]
   if (!info.languages || info.languages.length === 0) return LANGUAGES;   // not known (or none found): never an empty box
   const have = LANGUAGES.filter((l) => info.languages!.includes(l.id));
   const saved = LANGUAGES.find((l) => l.id === info.language);
-  return saved && !have.includes(saved) ? [...have, { id: saved.id, name: `${saved.name} (not in your game files)` }] : have;
+  return saved && !have.includes(saved) ? [...have, { id: saved.id, name: `${saved.name} (not in your copy of the game)` }] : have;
 }
 
 export function HomeScreen({ info, friends, releaseLabel, testerMode = true, onAction }: HomeScreenProps) {
