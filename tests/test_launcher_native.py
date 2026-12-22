@@ -148,6 +148,29 @@ class NativePrepare(unittest.TestCase):
                 first.kill()
                 first.wait()
 
+    @unittest.skipIf(os.name == "nt", "runs the Linux start script")
+    def test_an_update_folder_named_patch_reaches_d1native(self):
+        # the real lines of d1-linux.sh (which folder, how the game is started) and the real d1native-emu.sh, with a d1native that prints its folder
+        pick = "\n".join(line for line in SH.splitlines() if re.match(r'(if \[\[ -z "\$\{D1_UPDATE:-\}" && ! -d|D1_UPDATE="\$\{D1_UPDATE:-)', line)) + "\n"
+        self.assertEqual(pick.count("\n"), 2)
+        start = _func(SH, "start_emulator") + "\n}\n"
+        for names, want in ((("game-patch",), "game-patch"), (("game-UPDATE",), "game-UPDATE"), (("game-UPDATE", "game-patch"), "game-UPDATE"), ((), "game")):
+            with tempfile.TemporaryDirectory() as tmp:
+                t = Path(tmp).resolve()
+                for d in ("game", *names):
+                    (t / d).mkdir()
+                    (t / d / "eboot.bin").write_text("")
+                (t / "native").mkdir()
+                script(t / "native" / "d1native-emu.sh", (ROOT / "native" / "d1native-emu.sh").read_text(encoding="utf-8"))
+                script(t / "native" / "d1native", '#!/bin/sh\necho "folder=$1 base=$D1_BASE"\n')
+                (t / "knobs").write_text("")
+                code = (f'set -euo pipefail\nD1_GAME="{t}/game"\n{pick}D1_EMU="{t}"\nD1_EMU_BIN="{t}/native/d1native-emu.sh"\nEMU_EXE="$D1_EMU_BIN"\n'
+                        'NET=lab; OFFSET=0; LAB_IP=10.77.0.2; pids=()\nclient_patch() { echo p.xml; }\nset_npid() { :; }\napply_language() { :; }\napply_emu_env() { :; }\n'
+                        + HELPERS + start + f'start_emulator "{t}" "{t}/knobs"\nwait "$EMU_PID"\n')
+                r = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": str(t), "D1_PLAYER_NAME": "Tester"})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(f"folder={t}/{want} base={t}/game\n", (t / "emulator.log").read_text(), names)
+
     def test_contained_with_d1native_has_its_own_message(self):
         def net(want, emu_bin):
             code = (SAY + f'NET=lab; OFFSET=0; HOST_IP=1; CONTAINED_HOST=2; LOW_PORT_OFFSET=20000\nD1_LINUX_NET="{want}"\nD1_EMU_BIN="{emu_bin}"\n'
