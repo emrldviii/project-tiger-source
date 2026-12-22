@@ -788,10 +788,37 @@ TOGETHER_UNSUPPORTED="Our servers can't do Play together yet. Try again later."
 # Play together, on Our servers' set or the Test servers' own.
 shared_session() { [[ "$1" == together || "$1" == test-together ]]; }
 
+# Settings "Run without the emulator (experimental)" (D1_LAUNCHER_NATIVE=1), as on Windows: d1native (the native/ folder of the source) stands in for
+# the emulator on a project-servers start (Our servers, the Test server), not on This PC. native/d1native-emu.sh takes the emulator's command line
+# and runs d1native. It is built here when it is not built yet or its sources changed (make decides), so the first start takes a while.
+# A native start always takes the 60 Hz client patch (it carries the unsigned-manifest flag Our servers need, and d1native sets the rate on it).
+# d1native has no contained network on Linux: the lab network (net-up) is used, as choose_net finds when the emulator program has no such string.
+native_prepare() { # sets D1_EMU_BIN and D1_FPS60 for this start, or stops with what is missing
+    local nd="$D1_SRC/native" c miss=()
+    [[ -f "$nd/Makefile" && -x "$nd/d1native-emu.sh" ]] ||
+        die "Run without the emulator: there is no native/ folder in $D1_SRC. Turn it off in Settings, or use a source checkout that has it."
+    for c in gcc make python3; do has_cmd "$c" || miss+=("$c"); done
+    if (( ${#miss[@]} )) && [[ ! -x "$nd/d1native" ]]; then
+        die "Run without the emulator: building d1native needs ${miss[*]}. Fedora: sudo dnf install gcc make python3 SDL3 openssl fontconfig vulkan-loader-devel"
+    fi
+    if (( ${#miss[@]} == 0 )); then
+        say "d1native: checking the build (the first time takes a few minutes)..."
+        local log="$D1_DATA/d1native-build.log"; mkdir -p "$D1_DATA"
+        if ! make -C "$nd" -j"$(nproc 2>/dev/null || echo 2)" d1native >"$log" 2>&1; then
+            tail -n 15 "$log" >&2
+            die "Run without the emulator: building d1native failed (the whole output is in $log). A missing header usually means a -devel package (Fedora: vulkan-loader-devel). Or turn it off in Settings to play with the emulator."
+        fi
+    fi
+    [[ -x "$nd/d1native" ]] || die "Run without the emulator: d1native is not built in $nd"
+    D1_EMU_BIN="$nd/d1native-emu.sh"; D1_FPS60=1
+    say "d1native stands in for the emulator (Settings: Run without the emulator)"
+}
+
 cmd_hosted() { # $1 = orbit | mission1 | tower | together | test-together, $2 = an activity index (mission1 only)
     set +x
     need D1_GAME; need D1_SRC; need D1_EMU
     local session="${1:-orbit}" activity="${2:-}" bin; bin="$(bin_dir)"
+    [[ "${D1_LAUNCHER_NATIVE:-}" != 1 ]] || native_prepare
     resolve_emu
     # tower: on our servers the Tower is Mission 1's own start; the hosted set plays it and goes on to the Tower. Start-D1Session.ps1
     # (hostedTower, relay session = -Session) gives the relay --session tower and the same session-base.env emulator profile.

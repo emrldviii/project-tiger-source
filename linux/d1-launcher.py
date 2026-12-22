@@ -351,9 +351,25 @@ def ports_ok():
 _contained_cache = {}
 
 
+def native_folder(env):
+    """The native/ folder of the source (d1native, built on the first start that uses it), or None: not on macOS, and not without it."""
+    src = env.get("D1_SRC", "")
+    if MAC or not src:
+        return None
+    d = Path(src) / "native"
+    return d if (d / "Makefile").is_file() and (d / "d1native-emu.sh").is_file() else None
+
+
+def native_on(env):
+    """Settings > Run without the emulator: d1-linux.sh hosted starts d1native, which has no contained network of its own on Linux."""
+    return env.get("D1_LAUNCHER_NATIVE") == "1" and native_folder(env) is not None
+
+
 def emu_contained(env):
     """(carries the contained network, can move ports 80/443), as d1-linux.sh will see it. An AppImage is read once the script
     has unpacked it; until then the CI-built one (which has both) is assumed."""
+    if native_on(env):
+        return (False, False)
     net = env.get("D1_MAC_NET" if MAC else "D1_LINUX_NET", "auto")
     if net == "lab":
         return (False, False)
@@ -3634,6 +3650,12 @@ class Launcher(QMainWindow):
             self.f["D1_LAUNCHER_START_ITEMS"] = Switch()
             cl.addWidget(toggle_row("Start the item manager with the launcher", "On This PC, starts the item manager when the launcher starts "
                                     "(it ends when the launcher closes). Off by default.", self.f["D1_LAUNCHER_START_ITEMS"]))
+            if native_folder(read_env()) is not None:
+                self.f["D1_LAUNCHER_NATIVE"] = Switch()
+                cl.addWidget(toggle_row("Run without the emulator (experimental)", "Plays with d1native, built from this source's native folder on the "
+                                        "first start that uses it (a few minutes; needs gcc, make and the Vulkan development files). Our servers and "
+                                        "the Test server only; This PC always uses the emulator. Uses the 60 Hz game clock. Off by default.",
+                                        self.f["D1_LAUNCHER_NATIVE"]))
             self.f["D1_TELEPORT"] = Switch()
             cl.addWidget(toggle_row("F10 test teleport (Test server only)", "Adds a Teleport forward button to the in-game F10 panel, for getting past "
                                     "stuck doors and checking load zones. Testing only.", self.f["D1_TELEPORT"]))
