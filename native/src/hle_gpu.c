@@ -15,7 +15,13 @@
 #include "d1.h"
 #include "render_int.h"
 
-static atomic_ullong g_submits, g_eops, g_flips;
+static atomic_ullong g_submits, g_eops, g_flips, g_flip_wait_ns;
+static int d1_flip_ahead_cfg(void) {
+    static int ahead = -1;
+    if (ahead < 0) { const char* e = getenv("D1_FLIP_AHEAD"); ahead = e && *e ? atoi(e) : 1; if (ahead < 0) ahead = 0; if (ahead > 7) ahead = 7; }
+    return ahead;
+}
+static u64 now_mono(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u64)t.tv_sec * 1000000000ull + t.tv_nsec; }
 static int g_gpu_log_once[256];
 
 static u64 gpu_clock(void) {
@@ -258,7 +264,6 @@ static void exec_packet(u32 op, u32 count, const u32* b, u64 irq_id, const u32**
         else { di.index_addr = g_index_base + (u64)b[1] * g_index_size; di.count = b[2]; }
         if (di.index_addr && !d1_mem_valid(di.index_addr, (u64)di.count * di.index_size)) di.index_addr = 0, di.count = 0;
         if (di.count) d1_render_draw(g_ctx, g_sh, g_uc, &di);
-        d1_render_tex_census(g_sh);
         break;
     }
     case 0x15: d1_render_dispatch(g_sh, b[0], b[1], b[2], 0); break;  // DISPATCH_DIRECT
@@ -390,28 +395,13 @@ static struct {
     FlipStatus st;
     int prev;
     // pending flips, completed at vblank
-    struct { int idx; s64 arg; } q[32];
+    struct { int idx; s64 arg; u64 tv; } q[32];  // tv: GPU batch value that finishes the frame
     int qh, qt;
     int open;
     // registered display buffers
     u64 buf[NUM_LABELS];
     u32 w, h, pitch, fmt, tmode;
 } vo = {.m = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .prev = -1};
-
-// D1_VK_TEST=1: the CPU paints the display buffer before it is shown. Checks guest memory ->
-// Vulkan -> window without any GPU emulation (the null GPU never writes display buffers).
-static void test_pattern(u64 addr, u32 w, u32 h, u32 pitch) {
-    static u32 t;
-    t++;
-    if (!d1_mem_valid(addr, (u64)pitch * h * 4)) return;
-    u32* p = (u32*)addr;
-    for (u32 y = 0; y < h; y++)
-        for (u32 x = 0; x < w; x++) {
-            u32 r = (x * 255 / w), g = (y * 255 / h), b = ((x + y + t * 4) & 255);
-            if (((x + t * 2) / 64 + y / 64) % 2 == 0) b = 255 - b;
-            p[y * pitch + x] = 0xff000000u | r << 16 | g << 8 | b;  // A8R8G8B8 in memory: B G R A
-        }
-}
 
 static void* vblank_thread(void* a) {
     pthread_setname_np(pthread_self(), "d1:vblank");
@@ -440,7 +430,29 @@ static void* vblank_thread(void* a) {
         }
         int idx = vo.q[vo.qh].idx;
         s64 arg = vo.q[vo.qh].arg;
+        u64 tv = vo.q[vo.qh].tv;
         vo.qh = (vo.qh + 1) % 32;
+        u64 shown = idx >= 0 && idx < NUM_LABELS ? vo.buf[idx] : 0;
+        u32 w = vo.w, h = vo.h, pitch = vo.pitch;
+        pthread_mutex_unlock(&vo.m);
+        // the present goes into the GPU queue behind the frame's work, so it needn't wait
+        if (d1_vk_ready()) d1_vk_present(shown, w, h, pitch);
+        // On the PS4 a flip completes after the GPU has finished the frame, and the game takes
+        // the flip as leave to reuse that frame's memory (constants, dynamic buffers). Telling it
+        // before our GPU is done let it overwrite data the frame was still being drawn with:
+        // single wrong frames (dark, smeared sky, stray triangles). So wait for the frame first.
+        // The wait is for the frame D1_FLIP_AHEAD flips back (default 1): the game may build one
+        // frame while the GPU draws the one before, as on the PS4 (where the GPU keeps a frame
+        // queued), instead of the GPU going idle while the game starts each frame.
+        {
+            static u64 hist[8];
+            static unsigned nh;
+            int ahead = d1_flip_ahead_cfg();
+            hist[nh++ & 7] = tv;
+            u64 wv = nh > (unsigned)ahead ? hist[(nh - 1 - ahead) & 7] : 0;
+            if (wv) { u64 t0 = now_mono(); d1_render_wait_done(wv); atomic_fetch_add(&g_flip_wait_ns, now_mono() - t0); }
+        }
+        pthread_mutex_lock(&vo.m);
         vo.st.count++;
         vo.st.process_time = 0;
         vo.st.tsc = __rdtsc();
@@ -450,13 +462,7 @@ static void* vblank_thread(void* a) {
         if (vo.st.flip_pending_num > 0) vo.st.flip_pending_num--;
         if (vo.prev >= 0 && vo.prev < NUM_LABELS && vo.prev != idx) vo.labels[vo.prev] = 0;
         vo.prev = idx;
-        u64 shown = idx >= 0 && idx < NUM_LABELS ? vo.buf[idx] : 0;
-        u32 w = vo.w, h = vo.h, pitch = vo.pitch;
         pthread_mutex_unlock(&vo.m);
-        if (d1_vk_ready()) {
-            if (shown && getenv("D1_VK_TEST")) test_pattern(shown, w, h, pitch);
-            d1_vk_present(shown, w, h, pitch);
-        }
         atomic_fetch_add(&g_flips, 1);
         d1_eq_trigger(6 /*flip*/, FILTER_VIDEO_OUT, 6 | ((u64)arg << 16), 1);
     }
@@ -473,13 +479,18 @@ int d1_video_display_index(u64 addr) {
 
 static void queue_flip(int idx, s64 arg) {
     d1_render_frame();
+    // submit what is left of the frame; the vblank thread completes the flip once it has run
+    // (D1_FLIP_EARLY=1: complete it at once, as before)
+    static int early = -1;
+    if (early < 0) { const char* e = getenv("D1_FLIP_EARLY"); early = e && *e == '1'; }
+    u64 tv = early ? 0 : d1_render_flush_async();
     pthread_mutex_lock(&vo.m);
     if (idx >= 0 && idx < NUM_LABELS) vo.labels[idx] = 1; // buffer is in use until replaced
     vo.st.flip_pending_num++;
     vo.st.gc_queue_num++;
     vo.st.submit_tsc = __rdtsc();
     int nt = (vo.qt + 1) % 32;
-    if (nt != vo.qh) { vo.q[vo.qt].idx = idx; vo.q[vo.qt].arg = arg; vo.qt = nt; }
+    if (nt != vo.qh) { vo.q[vo.qt].idx = idx; vo.q[vo.qt].arg = arg; vo.q[vo.qt].tv = tv; vo.qt = nt; }
     pthread_cond_signal(&vo.cv);
     pthread_mutex_unlock(&vo.m);
 }
@@ -631,6 +642,12 @@ void d1_gpu_frame_stats(void) {
         if (n && o < 200) o += snprintf(b + o, sizeof b - o, " %d:%lu", i, n);
     }
     if (o) d1_log("[gpu] frames by command buffers submitted (count:frames):%s", b);
+    {
+        static u64 last_f;
+        u64 f = atomic_load(&g_flips), ns = atomic_exchange(&g_flip_wait_ns, 0);
+        if (f > last_f) d1_log("[gpu] flips held for the GPU (to at most %d frame ahead): %.2f ms each on average", d1_flip_ahead_cfg(), ns / 1e6 / (double)(f - last_f));
+        last_f = f;
+    }
 }
 static void* gpu_thread(void* arg) {
     (void)arg;
@@ -654,13 +671,6 @@ static void* gpu_thread(void* arg) {
 static void work_push(const Work* w) {
     if (g_wsync) { work_run(w); if (w->kind != W_RING) d1_render_flush_why(2); return; }
     pthread_mutex_lock(&g_wm);
-    if (!g_wstarted && getenv("D1_GPU_SYNC")) {  // the old way: execute on the submitting thread
-        g_wstarted = g_wsync = 1;
-        d1_log("[gpu] D1_GPU_SYNC: command buffers run on the game's submitting thread");
-        pthread_mutex_unlock(&g_wm);
-        work_push(w);
-        return;
-    }
     if (!g_wstarted) {
         g_wstarted = 1;
         d1_log("[gpu] GPU thread started: submissions are queued and executed in order");

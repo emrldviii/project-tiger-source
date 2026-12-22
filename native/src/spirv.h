@@ -41,7 +41,6 @@ SpvId spv_vec(Spv* m, SpvId comp, int n);
 SpvId spv_ptr(Spv* m, uint32_t storage, SpvId type);
 SpvId spv_func_type0(Spv* m, SpvId ret);
 SpvId spv_array(Spv* m, SpvId elem, uint32_t len);
-SpvId spv_runtime_array(Spv* m, SpvId elem);
 // any other type, cached by its operands (at most 7)
 SpvId spv_type(Spv* m, uint32_t op, const uint32_t* ops, int n);
 
@@ -51,7 +50,6 @@ SpvId spv_const_i32(Spv* m, int32_t v);
 SpvId spv_const_f32(Spv* m, float v);
 SpvId spv_const_u64(Spv* m, uint64_t v);
 SpvId spv_const_bool(Spv* m, int v);
-SpvId spv_const_composite(Spv* m, SpvId type, const SpvId* parts, int n);
 
 // SPIR-V enumerants used here
 enum {
@@ -114,4 +112,4 @@ enum { GLSLRoundEven = 2, GLSLTrunc = 3, GLSLFAbs = 4, GLSLFloor = 8, GLSLCeil =
        GLSLUMin = 38, GLSLSMin = 39, GLSLUMax = 41, GLSLSMax = 42, GLSLFClamp = 43, GLSLFma = 50,
        GLSLFrexpStruct = 52, GLSLLdexp = 53, GLSLPackSnorm2x16 = 56, GLSLPackUnorm2x16 = 57,
        GLSLPackHalf2x16 = 58, GLSLUnpackHalf2x16 = 62, GLSLFindILsb = 73, GLSLFindSMsb = 74,
-       GLSLFindUMsb = 75, GLSLNMin = 79, GLSLNMax = 80 };
+       GLSLFindUMsb = 75, GLSLNMin = 79, GLSLNMax = 80, GLSLNClamp = 81, GLSLUnpackSnorm2x16 = 60, GLSLUnpackUnorm2x16 = 61 };

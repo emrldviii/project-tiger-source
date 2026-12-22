@@ -11,5 +11,4 @@
 - This PC servers (less tested than our servers)
 ## Not yet
 - Native 1440p rendering (use FSR)
-- The minimap and some HUD textures; small squares in some scenes
 - Matchmaking with strangers

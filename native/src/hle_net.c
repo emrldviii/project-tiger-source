@@ -1615,11 +1615,57 @@ static void drain_pushes(void) {
     }
 }
 
+// The web API's "npId" values are base64 of "<online id>@<region>.np.playstation.net"; the
+// SceNpId the game gets keeps the online id in its handle (data[16], term, dummy[3], opt[8],
+// reserved[8]). Copying the base64 text itself in showed friends as strings like RXhhbXBsZU5hbWVA.
+static int b64v(int c) {
+    return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
+         : c == '+' || c == '-' ? 62 : c == '/' || c == '_' ? 63 : -1;
+}
+static int b64_decode(const char* s, char* out, int cap) {
+    int n = 0, bits = 0;
+    u32 acc = 0;
+    for (; *s && *s != '='; s++) {
+        int v = b64v((u8)*s);
+        if (v < 0) return -1;
+        acc = acc << 6 | (u32)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (n >= cap - 1) return -1;
+            out[n++] = (char)(acc >> bits & 0xff);
+        }
+    }
+    out[n] = 0;
+    return n;
+}
 HLE(libSceNpWebApi)
 s32 sceNpWebApiUtilityParseNpId(const char* s, u8* npid) {
+    if (!s || !npid) return (s32)0x80552902;  // invalid argument
     memset(npid, 0, 36);
-    snprintf((char*)npid, 17, "%s", s ? s : "");
+    char dec[128];
+    int n = b64_decode(s, dec, sizeof dec);
+    const char* at = n > 0 ? memchr(dec, '@', n) : NULL;
+    if (at && at > dec && at - dec <= 16) {
+        memcpy(npid, dec, at - dec);
+    } else {
+        snprintf((char*)npid, 17, "%s", s);  // not one of those: take it as the online id
+    }
     return 0;
+}
+
+// The online ids compare equal or not (the stubs said equal for any two, so the roster could
+// mistake one player for another)
+#define NP_ERR_NOT_MATCH ((s32)0x80550609)
+HLE(libSceNpCommon)
+s32 sceNpCmpOnlineId(const char* a, const char* b) {
+    if (!a || !b) return (s32)0x80550003;
+    return strncmp(a, b, 16) ? NP_ERR_NOT_MATCH : 0;
+}
+HLE(libSceNpCommon)
+s32 sceNpCmpNpId(const char* a, const char* b) {
+    if (!a || !b) return (s32)0x80550003;
+    return strncmp(a, b, 16) ? NP_ERR_NOT_MATCH : 0;
 }
 
 typedef struct { u64 len; const char* type; u8 reserved[16]; } WContent;

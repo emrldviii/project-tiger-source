@@ -23,8 +23,7 @@ Tiger's servers, Our servers or This PC) through its own Vulkan renderer: the ga
 shaders are translated to SPIR-V, textures are untiled and uploaded, and the picture can be
 upscaled with FSR 1. Sound plays through SDL3. The game runs at 30 or 60 Hz (with fixes for
 recoil, jumping and the ground probes at 60), keyboard and mouse work alongside a controller, and
-F10 opens a settings panel. Known problems: native 1440p (use FSR instead), some squares in
-the picture, and the minimap / some HUD textures.
+F10 opens a settings panel. Known problem: native 1440p (use FSR instead).
 
 On Windows (21 Dec): it builds with MinGW-w64 (`build-win.ps1`), renders the title screen through
 Vulkan, and reaches Orbit on Our servers through the relay. The Windows launcher runs it with Settings >
@@ -339,7 +338,7 @@ shaders (`src/draw.c`). What works and what doesn't yet:
   buffer the game flips is shown in the window. A texture whose address is a render target
   samples that image, so post-processing works.
 - **Other textures** are read from game memory, untiled on the CPU and uploaded (BC formats stay
-  compressed). Macro-tiled mode 14 (the minimap and some HUD textures) isn't right yet.
+  compressed). The macro-tiled modes (0-4, 10 and 14) are untiled in `src/gcn_tile.c`; `tools/gcn_tile_test.c` checks it.
 - **State:** blending, depth test/write, culling, viewport and scissor, depth clears. Rect lists
   (full-screen passes) go through a small generated geometry shader, quad lists become triangles.
 - **Timing:** draws run when the game could see their results: at end-of-pipe signals, at the
@@ -358,17 +357,9 @@ What else runs:
 Settings (environment variables):
 
     D1_GPU=null        no Vulkan: the old info screen
-    D1_VK_TEST=1       the CPU paints a moving test pattern into each display buffer before it
-                       is shown (checks game memory -> Vulkan -> window)
     D1_VK_DEVICE=name  pick a GPU by part of its name
-    D1_TEX_CENSUS=1    log which texture formats and tile modes the game uses (slower)
     D1_NO_XLATE=1      skip live shader translation (and drawing)
-    D1_NO_DRAW=1       translate shaders, but don't execute draws
-- `D1_NO_SHADOW=1`: no private copies of descriptor tables (orders the writes on the GPU instead; slower).
-- `D1_GPU_SYNC=1`: run submitted command buffers on the game's thread instead of the GPU thread.
 - `D1_NO_PIPELINE_CACHE=1`: don't load or save compiled pipelines in `~/.cache/d1native/pipelines.bin`.
-- `D1_TEX_FILL=r,g,b,a`: colour (0..1) of the stand-in for textures that can't be read (default 0.5,0.5,0.5,1).
-- `D1_NO_TEX=1`: don't read textures from game memory (everything uses the stand-in, as before).
 - `D1_HLE_TRACE=1`: every X press writes a `[trace]` report to the log 6 s later, listing the system functions the game started calling after the press (for finding what a menu action waits on). Costs some frame rate.
 
 - `D1_CAPTURE_ALL_TEX=1`: a frame capture (F12) saves every texture the frame samples (up to 1 GB), not just a few of each kind. Captures stay on your machine.
@@ -387,28 +378,20 @@ to capture frame N. Captures go to `~/.local/share/d1native/captures/<time>-f<fr
 - `streams.txt` and `streams.bin`: every command stream, raw
 - `targets/*.alpha.pgm`: the alpha channel of each colour snapshot
 - `targets/*.stencil.pgm`: the 8-bit stencil of each depth snapshot, raw values at full size
-- `D1_STENCIL_ONES=1` (test only): shaders that read the stencil as a texture see every bit
-  set, to tell a wrong stencil apart from a wrong light
 - `D1_CAPTURE_COUNT=N` (up to 16): F12 records N frames in a row, one folder each
 - `D1_NO_WRITEBACK=1`: don't copy linear render targets back into game memory
 - `D1_NO_HUGEPAGES=1`: don't ask for 2 MiB pages for GPU memory (each GPU submission then costs
   the graphics driver several milliseconds of page checks)
 - `D1_NO_AUDIO=1`: no sound (the game's audio output becomes a silent sink, as before)
-- `D1_NO_TEX3D=1`: don't upload 3D (volume) textures; shaders see a grey stand-in, as before
 - `D1_SYNC_IRQ=1`: at each end-of-frame interrupt, the GPU thread waits for the GPU before going on
   (the old way). By default the interrupt is raised by a separate thread once the GPU is done, and
   the GPU thread records the next frame meanwhile.
 - `D1_SYNC_PIPELINES=1`: build each new pipeline on the GPU thread when a draw first needs it (the
   old way: the game stops while the driver compiles). By default new ones are built on worker
   threads and the draws that need them are skipped until they're ready.
-- `D1_NO_FLATTEN=1`: shaders read descriptor tables from game memory through per-dump copies (the
-  old way). By default each draw copies just the table entries its shaders load (as shadPS4 does);
-  buffers in command streams or in table-dump memory are copied when the draw is recorded.
-- `D1_FLAT_DUMP=copy`: with flattening, also keep a private copy of every table dump and point
-  user data at it (the old way; slower). `D1_FLAT_DUMP=copy-noredirect`: the copies without the
-  pointing (a diagnostic). `D1_FLAT_DUMP=0`: don't track table dumps at all (the title screen breaks).
-  By default each dump's place is remembered; a buffer a draw reads there is copied at the draw,
-  and a dump that user data points at is copied once, when the first draw points at it.
+- Descriptor tables: each draw copies just the table entries its shaders load (as shadPS4 does);
+  buffers in command streams or in table-dump memory are copied when the draw is recorded, and a
+  table dump that user data points at is copied once, when the first draw points at it.
 - `D1_RESOLUTION=1440p` (or `4k`): the game renders at 2560x1440 (3840x2160) instead of 1920x1080.
   The game sizes its display buffers, full-screen targets and memory pools from a few constants
   in the eboot (the places the Project Tiger shadPS4 fork changes); each is checked for the
@@ -431,9 +414,8 @@ to capture frame N. Captures go to `~/.local/share/d1native/captures/<time>-f<fr
   with it; without it, light and shadow show as rectangles).
 - `D1_SPARROW_GUARD=0`: leave out the guard for the null write at eboot+0x7423df when a Sparrow is
   summoned (found by the Project Tiger shadPS4 fork; on by default for build 56578).
-- `D1_SYNC_DMA=1`: DMA copies (the game's GPU memory copies and fills) stop and wait for the GPU,
-  then run on the CPU (the old way). By default they run on the GPU in order with the draws; the
-  `[draw] DMA copies:` line in the log counts them.
+- `D1_FLIP_AHEAD=n` (default 1): a flip is reported done to the game once the GPU has finished the frame n flips back, so the game can build at most n frames ahead of the GPU. 0 is the strictest (the game waits for each frame to be drawn; lower frame rate).
+- `D1_FLIP_EARLY=1`: report flips done as soon as they are queued, with no limit (the old behaviour). Only for comparing.
 
 Safety limits against GPU hangs (which make the kernel reset the graphics card): a translated
 shader's control-flow loop stops after 65536 passes, and draws of more than 64M vertices

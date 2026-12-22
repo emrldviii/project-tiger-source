@@ -55,7 +55,6 @@ int d1_desc_value(void* ctx, const GcnRef* r, int dwords, u32 out[8]);
 
 // draw.c
 void d1_draw_execute(const u32* ctx, const u32* sh, const u32* uc, ShaderEnt* vs, ShaderEnt* ps, const DrawInfo* di);
-void d1_draw_flush(void);
 int d1_draw_ce_dump(u64 addr, const void* src, u64 len);
 void d1_draw_note_stream(u64 addr, u64 bytes);
 int d1_draw_cp_write(u64 addr, const void* src, u64 len, int label);
@@ -65,5 +64,5 @@ int d1_draw_dma_overlap(u64 a, u64 len);
 void d1_draw_flush_why(int why);
 u64 d1_draw_flush_async(void);
 void d1_draw_wait_done(u64 v);
-void d1_draw_note_gpu_write(u64 addr, u64 len);  // the command stream is about to write guest memory
 void d1_draw_capture_save(const char* dir);
+void d1_draw_flush(void);

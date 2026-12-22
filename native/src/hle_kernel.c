@@ -1028,9 +1028,6 @@ int d1_gpu_regions(u64* gen, u64 (*out)[4], int max) {
     pthread_mutex_unlock(&mem_lock);
     return n;
 }
-const u32* d1_gpu_pages(u64* gen) { *gen = __atomic_load_n(&g_pages_gen, __ATOMIC_ACQUIRE); return g_pages; }
-u64 d1_dmem_extent(void) { return __atomic_load_n(&dmem_cursor, __ATOMIC_ACQUIRE); }
-u64 d1_dmem_size(void) { return DMEM_SIZE; }
 
 static int host_prot(int p) {
     int r = 0;
@@ -1406,15 +1403,27 @@ s32 sceKernelClose(int fd) { return close(fd) ? kerr_errno(errno) : 0; }
 HLE(libScePosix, close)
 int hle_posix_close(int fd) { return close(fd) ? posix_fail(errno) : 0; }
 HLE(libkernel)
-s64 sceKernelRead(int fd, void* buf, u64 n) { ssize_t r = read(fd, buf, n); return r < 0 ? kerr_errno(errno) : r; }
+s64 sceKernelRead(int fd, void* buf, u64 n) {
+    ssize_t r = read(fd, buf, n);
+    if (r > 0) d1_draw_note_cpu_write((u64)(uintptr_t)buf, (u64)r);
+    return r < 0 ? kerr_errno(errno) : r;
+}
 HLE(libScePosix, read)
-s64 hle_posix_read(int fd, void* buf, u64 n) { ssize_t r = read(fd, buf, n); return r < 0 ? posix_fail(errno) : r; }
+s64 hle_posix_read(int fd, void* buf, u64 n) {
+    ssize_t r = read(fd, buf, n);
+    if (r > 0) d1_draw_note_cpu_write((u64)(uintptr_t)buf, (u64)r);
+    return r < 0 ? posix_fail(errno) : r;
+}
 HLE(libkernel)
 s64 sceKernelWrite(int fd, const void* buf, u64 n) { ssize_t r = write(fd, buf, n); return r < 0 ? kerr_errno(errno) : r; }
 HLE(libScePosix, write)
 s64 hle_posix_write(int fd, const void* buf, u64 n) { ssize_t r = write(fd, buf, n); return r < 0 ? posix_fail(errno) : r; }
 HLE(libkernel)
-s64 sceKernelPread(int fd, void* buf, u64 n, s64 off) { ssize_t r = pread(fd, buf, n, off); return r < 0 ? kerr_errno(errno) : r; }
+s64 sceKernelPread(int fd, void* buf, u64 n, s64 off) {
+    ssize_t r = pread(fd, buf, n, off);
+    if (r > 0) d1_draw_note_cpu_write((u64)(uintptr_t)buf, (u64)r);
+    return r < 0 ? kerr_errno(errno) : r;
+}
 HLE(libkernel)
 s64 sceKernelPwrite(int fd, const void* buf, u64 n, s64 off) { ssize_t r = pwrite(fd, buf, n, off); return r < 0 ? kerr_errno(errno) : r; }
 HLE(libkernel)

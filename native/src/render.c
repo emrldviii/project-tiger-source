@@ -58,6 +58,10 @@ static u32 code_length(u64 addr, int fetch) {
 #define desc_value d1_desc_value
 int d1_desc_value(void* ctx, const GcnRef* r, int dwords, u32 out[8]) {
     const u32* user = ((DescCtx*)ctx)->user;
+    if (r->user < 0) {  // constants from the shader
+        for (int i = 0; i < dwords; i++) out[i] = i < 4 ? r->k[i] : 0;
+        return 0;
+    }
     if (!r->nlevels) {
         for (int i = 0; i < dwords; i++) out[i] = user[r->user + i];
         return 0;
@@ -119,13 +123,13 @@ static u64 res_sig(const ShaderEnt* e) {
     return sig;
 }
 
-static ShaderEnt* translate_one(u64 addr, u64 fetch, int stage, const u32* user, u32 ps_ena, u32 ps_addr, const u32* ps_cntl, u64 key);
-static ShaderEnt* translate(u64 addr, u64 fetch, int stage, const u32* user, u32 ps_ena, u32 ps_addr, const u32* ps_cntl) {
-    ShaderEnt* e = translate_one(addr, fetch, stage, user, ps_ena, ps_addr, ps_cntl, ~0ull);
+static ShaderEnt* translate_one(u64 addr, u64 fetch, int stage, const u32* user, u32 ps_ena, u32 ps_addr, const u32* ps_cntl, u32 colf, u64 key);
+static ShaderEnt* translate(u64 addr, u64 fetch, int stage, const u32* user, u32 ps_ena, u32 ps_addr, const u32* ps_cntl, u32 colf) {
+    ShaderEnt* e = translate_one(addr, fetch, stage, user, ps_ena, ps_addr, ps_cntl, colf, ~0ull);
     if (!e || e->status == ST_FAIL || !e->nimages) return e;
     u64 sig = image_sig(e->images, e->nimages, user);
     if (sig == e->sig) return e;
-    ShaderEnt* v = translate_one(addr, fetch, stage, user, ps_ena, ps_addr, ps_cntl, sig);
+    ShaderEnt* v = translate_one(addr, fetch, stage, user, ps_ena, ps_addr, ps_cntl, colf, sig);
     return v ? v : e;
 }
 
@@ -147,14 +151,25 @@ static int code_same(const ShaderEnt* e) {
 }
 // A pixel shader's translation depends on how the vertex shader's outputs feed it
 // (SPI_PS_INPUT_CNTL) and which inputs are enabled: part of its identity.
-static u64 ps_link(u32 ps_ena, u32 ps_addr, const u32* ps_cntl) {
+// The export formats that change a translation: the packed 16-bit ones other than half floats
+// (the rest export the same either way), so most pixel shaders keep one translation.
+static u32 colf_key(u32 colf) {
+    u32 k = 0;
+    for (int i = 0; i < 8; i++) {
+        u32 f = (colf >> (4 * i)) & 15;
+        if (f >= 5 && f <= 8) k |= f << (4 * i);
+    }
+    return k;
+}
+static u64 ps_link(u32 ps_ena, u32 ps_addr, const u32* ps_cntl, u32 colf) {
     if (!ps_cntl) return 0;
     u64 h = 0xcbf29ce484222325ull ^ ps_ena ^ ((u64)ps_addr << 32);
     for (int i = 0; i < 32; i++) h = (h ^ ps_cntl[i]) * 0x100000001b3ull;
+    if (colf_key(colf)) h = (h ^ colf_key(colf)) * 0x100000001b3ull;
     return h | 1;
 }
-static ShaderEnt* translate_one(u64 addr, u64 fetch, int stage, const u32* user, u32 ps_ena, u32 ps_addr, const u32* ps_cntl, u64 key) {
-    u64 link = ps_link(ps_ena, ps_addr, ps_cntl);
+static ShaderEnt* translate_one(u64 addr, u64 fetch, int stage, const u32* user, u32 ps_ena, u32 ps_addr, const u32* ps_cntl, u32 colf, u64 key) {
+    u64 link = ps_link(ps_ena, ps_addr, ps_cntl, colf);
     ShaderEnt* e = lookup(addr, fetch, stage, key, link);
     if (!e) return NULL;
     if (e->addr && !code_same(e)) {
@@ -219,7 +234,7 @@ static ShaderEnt* translate_one(u64 addr, u64 fetch, int stage, const u32* user,
                       .ps_input_ena = ps_ena, .ps_input_addr = ps_addr, .desc = desc_value, .desc_ctx = &dc,
                       .image_binding_base = stage == GCN_STAGE_PS ? BIND_PS_IMG : BIND_VS_IMG,
                       .sampler_binding_base = stage == GCN_STAGE_PS ? BIND_PS_SMP : BIND_VS_SMP,
-                      .flatten = d1_draw_flatten()};
+                      .flatten = d1_draw_flatten(), .col_format = stage == GCN_STAGE_PS ? colf_key(colf) : 0};
     if (ps_cntl) memcpy(in.ps_input_cntl, ps_cntl, sizeof in.ps_input_cntl);
     GcnShaderOut out;
     const char* sn = stage == GCN_STAGE_PS ? "PS" : "VS";
@@ -284,17 +299,6 @@ static ShaderEnt* translate_one(u64 addr, u64 fetch, int stage, const u32* user,
 }
 
 // texture formats in use: (type, data format, number format, tile mode) -> count
-static struct { u32 key; u64 n; } g_tex[256];
-static int g_ntex;
-static void note_texture(const u32 t[8]) {
-    u32 type = t[3] >> 28, dfmt = (t[1] >> 20) & 0x3f, nfmt = (t[1] >> 26) & 0xf, tile = (t[3] >> 20) & 0x1f;
-    if (type < 8) return;
-    u32 key = type << 24 | dfmt << 16 | nfmt << 8 | tile;
-    for (int i = 0; i < g_ntex; i++)
-        if (g_tex[i].key == key) { g_tex[i].n++; return; }
-    if (g_ntex < 256) g_tex[g_ntex++] = (typeof(g_tex[0])){key, 1};
-}
-
 static u64 sh_addr(const u32* sh, u32 pgm) { return (u64)sh[pgm] << 8 | (u64)(sh[pgm + 1] & 0xff) << 40; }
 
 // Called by the command processor at each draw, with the current register file.
@@ -312,9 +316,9 @@ void d1_render_draw(const u32* ctx, const u32* sh, const u32* uc, const void* dr
     if (fetch && !d1_mem_valid(fetch, 16)) fetch = 0;
     ShaderEnt *ve = NULL, *pe = NULL;
     int ok = 1;
-    if (vs) { ve = translate(vs, fetch, GCN_STAGE_VS, vs_user, 0, 0, NULL); ok &= ve && ve->status == ST_OK; }
+    if (vs) { ve = translate(vs, fetch, GCN_STAGE_VS, vs_user, 0, 0, NULL, 0); ok &= ve && ve->status == ST_OK; }
     else ok = 0;
-    if (ps) { pe = translate(ps, 0, GCN_STAGE_PS, ps_user, ctx[0x1B3], ctx[0x1B4], &ctx[0x191]); ok &= pe && pe->status == ST_OK; }
+    if (ps) { pe = translate(ps, 0, GCN_STAGE_PS, ps_user, ctx[0x1B3], ctx[0x1B4], &ctx[0x191], ctx[0x1C5]); ok &= pe && pe->status == ST_OK; }
     if (ok) { g_drawable++; g_frame_drawable++; }
     pthread_mutex_unlock(&g_lock);
     if (ok && drawinfo) d1_draw_execute(ctx, sh, uc, ve, pe, drawinfo);
@@ -338,40 +342,11 @@ void d1_render_draw(const u32* ctx, const u32* sh, const u32* uc, const void* dr
     pthread_mutex_unlock(&g_lock);
 }
 
-// Texture descriptors a pixel shader uses, from its translation's resource list. Kept separate
-// so the census costs nothing unless asked for (D1_TEX_CENSUS=1).
-void d1_render_tex_census(const u32* sh) {
-    static int on = -1;
-    if (on < 0) on = getenv("D1_TEX_CENSUS") != NULL;
-    if (!on) return;
-    u64 ps = sh_addr(sh, 0x08);
-    if (!ps) return;
-    u32 n = code_length(ps, 0);
-    if (!n) return;
-    DescCtx dc = {&sh[0x0C]};
-    GcnShaderIn in = {.stage = GCN_STAGE_PS, .code = (const u32*)ps, .code_dwords = n, .desc = desc_value, .desc_ctx = &dc};
-    GcnShaderOut out;
-    if (gcn_translate(&in, &out)) return;
-    pthread_mutex_lock(&g_lock);
-    for (int i = 0; i < out.nimages; i++) {
-        u32 t[8];
-        if (!desc_value(&dc, &out.images[i].ref, 8, t)) note_texture(t);
-    }
-    pthread_mutex_unlock(&g_lock);
-    gcn_translate_free(&out);
-}
-
-void d1_render_flush(void) {
-    if (enabled()) d1_draw_flush();
-}
 void d1_render_flush_why(int why) {
     if (enabled()) d1_draw_flush_why(why);
 }
 u64 d1_render_flush_async(void) { return enabled() ? d1_draw_flush_async() : 0; }
 void d1_render_wait_done(u64 v) { if (enabled()) d1_draw_wait_done(v); }
-void d1_render_gpu_write(u64 addr, u64 len) {
-    if (enabled()) d1_draw_note_gpu_write(addr, len);
-}
 int d1_render_dma(u64 dst, u64 src, u64 n, int fill, u32 val) { return enabled() ? d1_draw_dma(dst, src, n, fill, val) : 0; }
 void d1_render_dma_read(u64 a, void* out, u64 len) {
     if (enabled()) d1_draw_dma_read(a, out, len);
@@ -587,15 +562,4 @@ void d1_render_summary(void) {
     d1_gpu_frame_stats();
     thread_cpu_stats();
     { void d1_vk_stats(void); d1_vk_stats(); }
-    pthread_mutex_lock(&g_lock);
-    if (g_ntex) {
-        static const char* types[16] = {[8] = "1D", [9] = "2D", [10] = "3D", [11] = "cube", [12] = "1Darr", [13] = "2Darr"};
-        d1_log("[render] texture kinds seen (type, data format, number format, tile mode: uses):");
-        for (int i = 0; i < g_ntex; i++) {
-            u32 k = g_tex[i].key;
-            d1_log("[render]   %-5s fmt %2u num %2u tile %2u: %lu", types[k >> 24 & 15] ? types[k >> 24 & 15] : "?",
-                   k >> 16 & 0xff, k >> 8 & 0xff, k & 0xff, g_tex[i].n);
-        }
-    }
-    pthread_mutex_unlock(&g_lock);
 }

@@ -408,8 +408,20 @@ static int sync_memory(void) {
             for (u64 p = extra.va >> D1_GPU_PAGE_SHIFT; p < (extra.va + extra.len) >> D1_GPU_PAGE_SHIFT && p < D1_GPU_PAGES; p++)
                 scratch[p] = extra.dev - extra.va;
     }
-    for (u32 p = 0; p < D1_GPU_PAGES; p++)
-        if (vk.table[p] != scratch[p]) __atomic_store_n(&vk.table[p], scratch[p], __ATOMIC_RELAXED);
+    // compared with a copy kept here: the table itself is in write-combined memory the GPU
+    // reads, where reading its 16 MiB back made every change of the game's maps slow
+    static u64* shown;
+    if (!shown) {
+        shown = malloc((size_t)D1_GPU_PAGES * 8);
+        if (shown) for (u32 p = 0; p < D1_GPU_PAGES; p++) shown[p] = vk.table[p];
+    }
+    for (u32 p = 0; p < D1_GPU_PAGES; p++) {
+        u64 v = scratch[p];
+        if (shown ? shown[p] != v : vk.table[p] != v) {
+            __atomic_store_n(&vk.table[p], v, __ATOMIC_RELAXED);
+            if (shown) shown[p] = v;
+        }
+    }
     if (added || removed || failed)
         d1_log("[vk] guest GPU memory: %d maps (%lu MiB, %lu MiB of it driver memory)%s%s", vk.nimp, vk.imported_bytes >> 20, g_bk_bytes >> 20,
                removed ? ", some released" : "", failed ? ", some FAILED (see above)" : "");
@@ -441,7 +453,6 @@ int d1_vk_guest_buffer(u64 addr, u64 len, VkBuffer* buf, u64* off) {
         }
     return -1;
 }
-u64 d1_vk_mem_table(void) { return vk.table_dev; }
 VkDevice d1vk_device(void) { return vk.dev; }
 int d1vk_has_timeline(void) { return vk.timeline; }
 VkPhysicalDevice d1vk_physical(void) { return vk.pd; }
@@ -904,7 +915,7 @@ int d1_vk_present(u64 addr, u32 w, u32 h, u32 pitch) {
     VkImage drawn = VK_NULL_HANDLE;
     VkImageView drawn_view = VK_NULL_HANDLE;
     u32 dw_, dh_;
-    if (addr && !getenv("D1_VK_TEST") && d1_draw_display_image(addr, &drawn, &drawn_view, &dw_, &dh_) == 0) {
+    if (addr && d1_draw_display_image(addr, &drawn, &drawn_view, &dw_, &dh_) == 0) {
         // the renderer drew this display buffer: show its image (kept in GENERAL layout)
         w = dw_ < w || !w ? dw_ : w;
         h = dh_ < h || !h ? dh_ : h;

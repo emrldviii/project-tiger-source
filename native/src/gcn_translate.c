@@ -30,7 +30,7 @@ typedef struct {
     int leader;     // starts a block (main program only)
 } Inst;
 
-enum { PROV_NONE, PROV_USER, PROV_LOAD };
+enum { PROV_NONE, PROV_USER, PROV_LOAD, PROV_CONST };  // CONST: value in dword
 typedef struct { int kind; GcnRef ref; int dword; int flat; } Prov;  // flat: block dword + 1, or 0
 
 // Where SGPRs are written and where branches go, by instruction index (see stable()).
@@ -344,7 +344,15 @@ static int image_res(T* t, unsigned srsrc) {
 static int sampler_res(T* t, unsigned ssamp) {
     GcnRef r;
     memset(&r, 0, sizeof r);
-    if (!ref_of(t, ssamp, 4, &r)) return -1;
+    if (!ref_of(t, ssamp, 4, &r)) {
+        // an S# the shader builds from constants
+        if (ssamp + 4 > 104) return -1;
+        for (int i = 0; i < 4; i++) {
+            if (t->prov[ssamp + i].kind != PROV_CONST || !stable(t, ssamp + i)) return -1;
+            r.k[i] = (uint32_t)t->prov[ssamp + i].dword;
+        }
+        r.user = -1;
+    }
     GcnShaderOut* o = t->out;
     int i = find_res(o->samplers, o->nsamplers, &r);
     if (i >= 0) return i;
@@ -549,6 +557,9 @@ static void do_sop1(T* t, const GcnInst* in, int* swappc) {
     if (!nm) { unsupported(t, "sop1?"); return; }
     if (!strcmp(nm, "s_mov_b32")) {
         Prov p = s0 < 104 && stable(t, s0) ? t->prov[s0] : (Prov){PROV_NONE};
+        if (s0 == 255) p = (Prov){PROV_CONST, {0}, (int)in->literal, 0};
+        else if (s0 >= 128 && s0 <= 192) p = (Prov){PROV_CONST, {0}, (int)(s0 - 128), 0};
+        else if (s0 >= 193 && s0 <= 208) p = (Prov){PROV_CONST, {0}, -(int)(s0 - 192), 0};
         sset(t, sd, src(t, s0, in->literal));
         if (sd < 104) t->prov[sd] = p;
         return;
@@ -612,7 +623,11 @@ static void do_sopk(T* t, const GcnInst* in) {
     int16_t simm = (int16_t)(d & 0xffff);
     const char* nm = gcn_op_name(GCN_SOPK, in->op);
     if (!nm) { unsupported(t, "sopk?"); return; }
-    if (!strcmp(nm, "s_movk_i32")) { sset(t, sd, ku(t, (uint32_t)(int32_t)simm)); return; }
+    if (!strcmp(nm, "s_movk_i32")) {
+        sset(t, sd, ku(t, (uint32_t)(int32_t)simm));
+        if (sd < 104) t->prov[sd] = (Prov){PROV_CONST, {0}, (int)(int32_t)simm, 0};
+        return;
+    }
     if (!strcmp(nm, "s_addk_i32")) { sset(t, sd, emit(t, SpvOpIAdd, t->t_u32, 2, sget(t, sd), ku(t, (uint32_t)(int32_t)simm))); return; }
     if (!strcmp(nm, "s_mulk_i32")) { sset(t, sd, emit(t, SpvOpIMul, t->t_u32, 2, sget(t, sd), ku(t, (uint32_t)(int32_t)simm))); return; }
     if (!strncmp(nm, "s_cmpk_", 7)) {
@@ -684,7 +699,7 @@ static SpvId fout(T* t, const Valu* v, SpvId f) {
     if (v->omod == 1) f = emit(t, SpvOpFMul, t->t_f32, 2, f, kf(t, 2.0f));
     else if (v->omod == 2) f = emit(t, SpvOpFMul, t->t_f32, 2, f, kf(t, 4.0f));
     else if (v->omod == 3) f = emit(t, SpvOpFMul, t->t_f32, 2, f, kf(t, 0.5f));
-    if (v->clamp) f = ext(t, t->t_f32, GLSLFClamp, 3, f, t->cf0, t->cf1);
+    if (v->clamp) f = ext(t, t->t_f32, GLSLNClamp, 3, f, t->cf0, t->cf1);  // like GCN: NaN clamps to 0
     return U(t, f);
 }
 
@@ -900,7 +915,18 @@ static void do_valu(T* t, const Valu* v) {
         vset(t, v->dst, emit(t, SpvOpConvertFToU, t->t_u32, 1, f));
         return;
     } else if (!strcmp(nm, "v_cvt_pkrtz_f16_f32")) {
-        SpvId v2 = emit(t, SpvOpCompositeConstruct, t->t_v2f, 2, FS(0), FS(1));
+        // round toward zero: a finite value past the half range becomes the largest half, not
+        // infinity (the driver's pack rounds to nearest, and a bright HDR value would turn into
+        // an infinity that blurs and bloom then spread into squares)
+        SpvId h[2];
+        for (int i = 0; i < 2; i++) {
+            SpvId x = FS(i);
+            SpvId big = emit(t, SpvOpLogicalAnd, t->t_bool, 2,
+                             emit(t, SpvOpFOrdGreaterThan, t->t_bool, 2, ext(t, t->t_f32, GLSLFAbs, 1, x), kf(t, 65504.0f)),
+                             emit(t, SpvOpLogicalNot, t->t_bool, 1, emit(t, SpvOpIsInf, t->t_bool, 1, x)));
+            h[i] = sel(t, t->t_f32, big, sel(t, t->t_f32, flt0(t, x), kf(t, -65504.0f), kf(t, 65504.0f)), x);
+        }
+        SpvId v2 = emit(t, SpvOpCompositeConstruct, t->t_v2f, 2, h[0], h[1]);
         vset(t, v->dst, ext(t, t->t_u32, GLSLPackHalf2x16, 1, v2));
         return;
     } else if (!strcmp(nm, "v_cvt_pknorm_u16_f32") || !strcmp(nm, "v_cvt_pknorm_i16_f32")) {
@@ -965,6 +991,23 @@ static void do_valu(T* t, const Valu* v) {
             b = UI(t, emit(t, SpvOpBitFieldSExtract, t->t_i32, 3, I(t, b), ku(t, 0), ku(t, 24)));
         }
         vset(t, v->dst, emit(t, SpvOpIMul, t->t_u32, 2, a, b));
+        return;
+    } else if (!strcmp(nm, "v_lshl_b64") || !strcmp(nm, "v_lshr_b64") || !strcmp(nm, "v_ashr_i64")) {
+        // VOP3 only: D.u64 = S0.u64 shifted by S1[5:0]; S0 is a register pair (or a 64-bit constant)
+        unsigned s0 = v->src[0];
+        SpvId lo, hi;
+        if (s0 >= 256) { lo = ld(t, vreg(t, s0 - 256)); hi = ld(t, vreg(t, s0 - 255)); }
+        else if (s0 <= 105) { lo = sget(t, s0); hi = sget(t, s0 + 1); }
+        else if (s0 == 106 || s0 == 126) { lo = sget(t, s0); hi = t->c0; } // vcc / exec: the lane bit only
+        else if (s0 >= 193 && s0 <= 208) { lo = src(t, s0, v->lit); hi = ku(t, 0xffffffffu); }
+        else { lo = src(t, s0, v->lit); hi = t->c0; }
+        SpvId x = addr64(t, lo, hi);
+        SpvId sh = emit(t, SpvOpUConvert, t->t_u64, 1, emit(t, SpvOpBitwiseAnd, t->t_u32, 2, US(1), ku(t, 63)));
+        SpvId r = !strcmp(nm, "v_lshl_b64") ? emit(t, SpvOpShiftLeftLogical, t->t_u64, 2, x, sh)
+                  : !strcmp(nm, "v_ashr_i64") ? emit(t, SpvOpShiftRightArithmetic, t->t_u64, 2, x, sh)
+                                              : emit(t, SpvOpShiftRightLogical, t->t_u64, 2, x, sh);
+        vset(t, v->dst, emit(t, SpvOpUConvert, t->t_u32, 1, r));
+        vset(t, v->dst + 1, emit(t, SpvOpUConvert, t->t_u32, 1, emit(t, SpvOpShiftRightLogical, t->t_u64, 2, r, ku(t, 32))));
         return;
     } else if (!strcmp(nm, "v_mul_hi_u32") || !strcmp(nm, "v_mul_hi_i32")) {
         SpvId a = emit(t, nm[9] == 'u' ? SpvOpUConvert : SpvOpSConvert, t->t_u64, 1, nm[9] == 'u' ? US(0) : I(t, US(0)));
@@ -1400,11 +1443,33 @@ static void do_exp(T* t, const GcnInst* in) {
     for (int i = 0; i < 4; i++) val[i] = ld(t, vreg(t, (e >> (i * 8)) & 0xff));
     SpvId f[4];
     if (compr) {
-        SpvId a = ext(t, t->t_v2f, GLSLUnpackHalf2x16, 1, val[0]), b = ext(t, t->t_v2f, GLSLUnpackHalf2x16, 1, val[1]);
-        f[0] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, a, 0);
-        f[1] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, a, 1);
-        f[2] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, b, 0);
-        f[3] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, b, 1);
+        // two 16-bit values per register, packed the way the target's export format says
+        // (SPI_SHADER_COL_FORMAT): 4 half floats (the usual), 5 unorm16, 6 snorm16, 7 uint16, 8 sint16.
+        // Read as halves, a unorm16 0.5 (0x8000) became -0 and its neighbour 0x7fff a NaN: the
+        // water's ripple normals (a 16_16 unorm target) came out as (1, 1) everywhere.
+        unsigned fmt = t->ps && tgt < 8 ? (t->in->col_format >> (4 * tgt)) & 15 : 4;
+        if (fmt == 5 || fmt == 6) {
+            int op = fmt == 5 ? GLSLUnpackUnorm2x16 : GLSLUnpackSnorm2x16;
+            SpvId a = ext(t, t->t_v2f, op, 1, val[0]), b = ext(t, t->t_v2f, op, 1, val[1]);
+            f[0] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, a, 0);
+            f[1] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, a, 1);
+            f[2] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, b, 0);
+            f[3] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, b, 1);
+        } else if (fmt == 7 || fmt == 8) {
+            // integer targets take the value's bits (as the 32-bit exports do)
+            for (int i = 0; i < 4; i++) {
+                SpvId w = val[i >> 1];
+                SpvId x = fmt == 7 ? emit(t, SpvOpBitFieldUExtract, t->t_u32, 3, w, ku(t, (i & 1) * 16), ku(t, 16))
+                                   : emit(t, SpvOpBitFieldSExtract, t->t_u32, 3, w, ku(t, (i & 1) * 16), ku(t, 16));
+                f[i] = F(t, x);
+            }
+        } else {
+            SpvId a = ext(t, t->t_v2f, GLSLUnpackHalf2x16, 1, val[0]), b = ext(t, t->t_v2f, GLSLUnpackHalf2x16, 1, val[1]);
+            f[0] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, a, 0);
+            f[1] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, a, 1);
+            f[2] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, b, 0);
+            f[3] = emit(t, SpvOpCompositeExtract, t->t_f32, 2, b, 1);
+        }
         // compressed: en bits 0-1 cover val[0], bits 2-3 val[1]
         en = (en & 1 ? 3 : 0) | (en & 4 ? 12 : 0);
     } else {
