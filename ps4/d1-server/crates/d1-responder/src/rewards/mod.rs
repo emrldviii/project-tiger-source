@@ -163,7 +163,7 @@ pub const RULES: &[Rule] = &[
     rule("engram.min_tier", "An engram never decrypts below its own tier (no materials from Legendary engrams)", "Patch notes 2.0.0 (Legendary engrams no longer give materials); community for the general rule", Community),
     rule("engram.upgrade", "Chance to decrypt one tier higher: 0", "Placeholder, needs evidence (not public)", Placeholder),
     rule("engram.pool", "Decrypt pools per slot from the community engram pages", "cryptarch-guide rewardBoxData (legendary-/exotic-<slot>-engram)", Community),
-    rule("engram.pool.fallback", "Without a community pool: every instanced item of that tier, bucket and class whose primary maximum reaches the Light cap", "Placeholder, needs evidence", Placeholder),
+    rule("engram.pool.fallback", "Without a community pool: every instanced item of that tier, bucket and class; for Rare and higher, only those whose primary maximum reaches the Light cap", "Placeholder, needs evidence", Placeholder),
     rule("engram.uncommon_convert", "Level-40 characters turn Uncommon engrams into weapon or armour materials on pickup", "Patch notes 2.5.0", Verified),
     rule("engram.uncommon_convert.amount", "One material per converted engram", "Placeholder, needs evidence", Placeholder),
     // Loot
@@ -171,7 +171,7 @@ pub const RULES: &[Rule] = &[
     rule("loot.display_map", "A reward display item stands for the stackable item of the same name", "Manifest: item names (reward_display.tsv)", Verified),
     rule("loot.weekly_bonus", "A '(Weekly Bonus Remaining: N)' marker limits the activity's bonus rewards to N a week, per account", "Manifest marker items; per-account scope from cryptarch-guide", Community),
     rule("loot.mark_limits", "Per-activity Legendary Mark grants and their daily/weekly limits", "cryptarch-guide activityPageData (mark_limits.tsv)", Community),
-    rule("loot.drop_chance", "End-of-activity engram chances by tier", "Placeholder, needs evidence (not public)", Placeholder),
+    rule("loot.drop_chance", "End-of-activity engram chances by tier: up to level 15 only Uncommon (Common dropped too in the original, but no Cryptarch sale we have opens one), above it only Rare and higher", "Level split: community, Destinypedia 'Engram', Destiny table (https://www.destinypedia.com/Engram). Chances: placeholder, needs evidence (not public)", Placeholder),
     rule("loot.per_player", "Each fireteam member's rewards are rolled separately", "Community (D1 personal loot); notes/loot-and-rewards.md design", Community),
     // Currencies
     rule("currency.caps", "Wallet caps are each item's maxStackSize (Glimmer 25,000, Legendary Marks 200, Silver Dust 250, planetary materials 200)", "Manifest: maxStackSize", Verified),
