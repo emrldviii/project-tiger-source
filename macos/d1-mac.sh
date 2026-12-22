@@ -762,6 +762,31 @@ os.replace(tmp, path)
 PY
 }
 
+# Discord rich presence (#474; the Windows launcher's Start-D1Session.ps1): the emulator shows "Destiny 1 Reimagined" with the session as its state
+# line. On unless the Settings switch "Show what I'm playing in Discord" (D1_LAUNCHER_DISCORD=0) is off; a D1_DISCORD, D1_DISCORD_STATE or
+# D1_DISCORD_APP_ID of the tester's own wins. An emulator build without these knobs ignores them. The state is named after the session
+# (orbit, Play together: "In orbit"; Mission 1: the picked activity's name from tools/launcher/activities.tsv, else "A Guardian Rises"; the Tower).
+discord_state() { # $1 = the session, $2 = the activity index (Mission 1 only); prints the state line, or nothing for a session that has none
+    local name=""
+    case "${1:-}" in
+        orbit|together|test-together) printf '%s\n' "In orbit" ;;
+        tower) printf '%s\n' "The Tower" ;;
+        mission1)
+            if [[ "${2:-}" =~ ^[0-9]+$ && -f "${D1_SRC:-}/tools/launcher/activities.tsv" ]]; then
+                name="$(awk -F'\t' -v i="$2" '$1 == i { sub(/\r$/, "", $3); print $3; exit }' "$D1_SRC/tools/launcher/activities.tsv" 2>/dev/null)"
+            fi
+            printf '%s\n' "${name:-A Guardian Rises}" ;;
+    esac
+}
+export_discord_knobs() { # the session and activity of the caller (cmd_hosted's $session and $activity, cmd_run's $want)
+    if [[ "${D1_LAUNCHER_DISCORD:-}" == 0 ]]; then export D1_DISCORD=0
+    elif [[ -z "${D1_DISCORD:-}" ]]; then export D1_DISCORD=1; fi
+    if [[ -z "${D1_DISCORD_STATE:-}" ]]; then
+        local state; state="$(discord_state "${session:-${want:-}}" "${activity:-}")"
+        [[ -z "$state" ]] || export D1_DISCORD_STATE="$state"
+    fi
+}
+
 start_emulator_hosted() {
     local run="$1" envfile="$2"
     set_npid
@@ -770,6 +795,7 @@ start_emulator_hosted() {
     ( cd "$D1_EMU"
       apply_emu_env "$envfile"
       [[ "${D1_LAUNCHER_SERVERS:-}" == test* ]] || unset D1_TELEPORT      # the F10 teleport is a Test server feature (from the settings file and the environment alike)
+      export_discord_knobs
       export SDL_JOYSTICK_MFI="${SDL_JOYSTICK_MFI:-0}"   # see run: gamepads as HID devices
       for kv in ${D1_MAC_EMU_ENV:-}; do [[ "$kv" == *=* ]] && export "$kv"; done
       if [[ -n "${D1_MAC_VK_ICD:-}" ]]; then export VK_DRIVER_FILES="$D1_MAC_VK_ICD" VK_ICD_FILENAMES="$D1_MAC_VK_ICD"; fi
