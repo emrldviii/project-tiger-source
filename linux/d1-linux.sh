@@ -173,6 +173,10 @@ choose_net() { # $1 = local (This PC: auto means lab) or hosted (auto means cont
     local want="${D1_LINUX_NET:-auto}" kind="${1:-local}"
     [[ "$want" != auto || "$kind" != local ]] || want=lab
     case "$want" in auto|contained|lab) ;; *) say "d1-linux: D1_LINUX_NET must be auto, contained or lab" >&2; return 1 ;; esac
+    if is_native_emu; then
+        [[ "$want" != contained ]] || { say "d1-linux: D1_LINUX_NET=contained does not go with d1native: it has no contained network on Linux. Remove D1_LINUX_NET (d1native then uses the lab network, net-up), or play with the emulator" >&2; return 1; }
+        return 0
+    fi
     if [[ "$want" != lab ]] && emu_has D1_NET_CONTAINED; then
         NET=contained; HOST_IP="$CONTAINED_HOST"
         if emu_has D1_NET_LOW_PORT_OFFSET; then OFFSET="$LOW_PORT_OFFSET"; fi
@@ -488,6 +492,8 @@ start_emulator() {
     apply_language
     ( cd "$D1_EMU"
       apply_emu_env "$envfile"
+      # d1native-emu.sh looks for the update itself (<game>-UPDATE) unless it is told: this script may have found <game>-patch.
+      if is_native_emu; then export D1_UPDATE; fi
       [[ "${D1_LAUNCHER_SERVERS:-}" == test* ]] || unset D1_TELEPORT      # the F10 teleport is a Test server feature (from the settings file and the environment alike)
       if [[ "${D1_WIDTH:-}" =~ ^[0-9]+$ && "${D1_HEIGHT:-}" =~ ^[0-9]+$ ]] && ! [[ "$D1_WIDTH" == 1920 && "$D1_HEIGHT" == 1080 ]]; then
           export D1_VIDEO=1
@@ -724,6 +730,7 @@ EOF
     # The game gets the CPU first when the activity host or the responders are busy at the same time.
     for p in "${pids[@]}"; do renice -n 10 -p "$p" >/dev/null 2>&1 || true; done
     say "servers up (shadNet, responders, activity host for ${ACTIVITY:-its default}; network: $NET). Starting the game; press X at the title."
+    if native_wanted && native_files; then say "Run without the emulator is on, but it needs Our servers or the Test server. Playing with the emulator."; fi
     start_emulator "$out" "$out/profile/emulator.env"
     if [[ "$NET" == contained ]]; then confirm_contained "$out"; fi
     watch_progress "$out/emulator.log"
@@ -801,10 +808,72 @@ TOGETHER_UNSUPPORTED="Our servers can't do Play together yet. Try again later."
 # Play together, on Our servers' set or the Test servers' own.
 shared_session() { [[ "$1" == together || "$1" == test-together ]]; }
 
+# Settings "Run without the emulator (experimental)" (D1_LAUNCHER_NATIVE=1), as on Windows: d1native (the native/ folder of the source) stands in for
+# the emulator on a project-servers start (Our servers, the Test server), not on This PC. native/d1native-emu.sh takes the emulator's command line
+# and runs d1native. It is built here when it is not built yet or its sources changed (make decides), so the first start takes a while.
+# A native start always takes the 60 Hz client patch (it carries the unsigned-manifest flag Our servers need, and d1native sets the rate on it).
+# d1native has no contained network on Linux: the lab network (net-up) is used (choose_net).
+# The separate native launcher (native/Play-Native.sh) runs a copy of this script with its own d1native-emu.sh as D1_EMU_BIN and the same
+# linux.env: that start is a native one already and native_wanted leaves it alone.
+is_native_emu() { [[ "${D1_EMU_BIN:-}" == */d1native-emu.sh ]]; }
+native_files() { [[ -f "$D1_SRC/native/Makefile" && -x "$D1_SRC/native/d1native-emu.sh" ]]; }
+native_wanted() { [[ "${D1_LAUNCHER_NATIVE:-}" == 1 ]] && ! is_native_emu; }
+
+# make in its own process group, so that a stop (the launcher's Stop, Ctrl-C) ends the compilers too: install_traps comes later in the start.
+# The lock is held by make as well: a build that outlived its script (kill -9) still keeps a second one out of the folder.
+native_build() { # $1 = the native folder, $2 = the log
+    local pid="" rc=0 lock=""
+    if has_cmd flock; then
+        exec {lock}>"$D1_DATA/d1native-build.lock"
+        flock -n "$lock" || die "Run without the emulator: an earlier build of d1native is still running. Wait a minute and press Play again."
+    fi
+    trap 'native_build_stop "$pid" 130' INT
+    trap 'native_build_stop "$pid" 143' TERM
+    trap 'native_build_stop "$pid" 129' HUP
+    set -m
+    make -C "$1" -j"$(nproc 2>/dev/null || echo 2)" d1native </dev/null >"$2" 2>&1 & pid=$!
+    set +m
+    wait "$pid" || rc=$?
+    trap - INT TERM HUP
+    [[ -z "$lock" ]] || exec {lock}>&-
+    return "$rc"
+}
+native_build_stop() { # $1 = make's process group, $2 = the exit code
+    trap - INT TERM HUP
+    say "stopping the d1native build"
+    if [[ -n "$1" ]]; then kill -TERM -- "-$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; fi
+    exit "$2"
+}
+
+native_prepare() { # sets D1_EMU_BIN and D1_FPS60 for this start; without native files the emulator is used; stops when the build fails
+    local nd="$D1_SRC/native" c miss=()
+    if ! native_files; then     # a release zip on the same linux.env: Settings does not show the switch there, so it must not stop Play
+        say "Run without the emulator: not used, this install has no native files ($nd); Play uses the emulator"
+        return 0
+    fi
+    for c in gcc make python3; do has_cmd "$c" || miss+=("$c"); done
+    if (( ${#miss[@]} )); then
+        [[ -x "$nd/d1native" ]] ||
+            die "Run without the emulator: building d1native needs ${miss[*]}. Fedora: sudo dnf install gcc make python3 SDL3 openssl fontconfig vulkan-loader-devel"
+        say "NOTE: d1native could not be checked or rebuilt (missing: ${miss[*]}): starting the one built $(date -r "$nd/d1native" '+%Y-%m-%d %H:%M' 2>/dev/null || echo earlier), which may be older than this source"
+    else
+        say "d1native: checking the build (the first time can take a minute)..."
+        local log="$D1_DATA/d1native-build.log"; mkdir -p "$D1_DATA"
+        if ! native_build "$nd" "$log"; then
+            tail -n 15 "$log" >&2
+            die "Run without the emulator: building d1native failed (the whole output is in $log). A missing header usually means a -devel package (Fedora: vulkan-loader-devel). Or turn it off in Settings to play with the emulator."
+        fi
+    fi
+    [[ -x "$nd/d1native" ]] || die "Run without the emulator: d1native is not built in $nd"
+    D1_EMU_BIN="$nd/d1native-emu.sh"; D1_FPS60=1
+    say "d1native stands in for the emulator (Settings: Run without the emulator)"
+}
+
 cmd_hosted() { # $1 = orbit | mission1 | tower | together | test-together, $2 = an activity index (mission1 only)
     set +x
     need D1_GAME; need D1_SRC; need D1_EMU
     local session="${1:-orbit}" activity="${2:-}" bin; bin="$(bin_dir)"
+    ! native_wanted || native_prepare
     resolve_emu
     # tower: on our servers the Tower is Mission 1's own start; the hosted set plays it and goes on to the Tower. Start-D1Session.ps1
     # (hostedTower, relay session = -Session) gives the relay --session tower and the same session-base.env emulator profile.
