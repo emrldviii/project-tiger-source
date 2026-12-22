@@ -38,6 +38,10 @@ describe("home messages", () => {
     expect(parseHostMessage({ type: "state/info", payload: { ...info, teleport: "yes" } })).toBeNull();
     expect(parseHostMessage({ type: "state/info", payload: { ...info, language: "it" } })).toBeNull();
     expect(parseHostMessage({ type: "state/info", payload: { ...info, setupNext: 1 } })).toBeNull();
+    expect(parseHostMessage({ type: "state/info", payload: { ...info, languages: [1, 17] } })).toEqual({ type: "state/info", payload: { ...info, languages: [1, 17] } });
+    expect(parseHostMessage({ type: "state/info", payload: { ...info, languages: [] } })).not.toBeNull();
+    expect(parseHostMessage({ type: "state/info", payload: { ...info, languages: [1, 99] } })).toBeNull();
+    expect(parseHostMessage({ type: "state/info", payload: { ...info, languages: "en" } })).toBeNull();
     const ok = { friends: [{ name: "Ada", online: true }], incoming: ["Bob"], outgoing: [], error: "" };
     expect(parseHostMessage({ type: "state/friends", payload: ok })).toEqual({ type: "state/friends", payload: ok });
     expect(parseHostMessage({ type: "state/friends", payload: { error: "No." } })).toEqual({ type: "state/friends", payload: { error: "No." } });

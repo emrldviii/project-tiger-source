@@ -37,6 +37,15 @@ function Choice({ title, text, playLabel = "Play", onPlay, extra, children }: { 
   );
 }
 
+// The languages to offer: the ones this copy of the game has data for (when the host says), else every shipped one. The saved language stays
+// in the list, marked, when the copy lacks it, so the box never shows a language that is not the one that will be used.
+export function languageChoices(info: InfoState): { id: number; name: string }[] {
+  if (!info.languages || info.languages.length === 0) return LANGUAGES;   // not known (or none found): never an empty box
+  const have = LANGUAGES.filter((l) => info.languages!.includes(l.id));
+  const saved = LANGUAGES.find((l) => l.id === info.language);
+  return saved && !have.includes(saved) ? [...have, { id: saved.id, name: `${saved.name} (not in your game files)` }] : have;
+}
+
 export function HomeScreen({ info, friends, releaseLabel, testerMode = true, onAction }: HomeScreenProps) {
   const [session, setSession] = useState<TestSession>("orbit");
   const [activity, setActivity] = useState("");
@@ -136,9 +145,11 @@ export function HomeScreen({ info, friends, releaseLabel, testerMode = true, onA
               onChange={(e) => onAction({ type: "settings/set-language", payload: { id: Number(e.target.value) } })}
               className={`${selectClass} mt-2`}
             >
-              {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              {languageChoices(info).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
-            <p className="mt-2 text-xs text-muted">The game shows this language only if your copy of the game includes it.</p>
+            <p className="mt-2 text-xs text-muted">{info.languages && info.languages.length > 0
+              ? "Only the languages your copy of the game has are listed."
+              : "The game shows this language only if your copy of the game includes it."}</p>
           </section>
           <FriendsPanel view={friends} onAction={onAction} />
         </aside>

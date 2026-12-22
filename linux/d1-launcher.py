@@ -246,6 +246,28 @@ def install_command(pkgs, mgr):
 
 
 # ---------------------------------------------------------------- folder checks
+_languages_cache = [None, None]
+
+
+def game_languages(env):
+    """The game languages this copy has data for (d1_ui_bridge.package_languages over the game's and the update's packages), or None."""
+    game = env.get("D1_GAME", "")
+    if not game:
+        return None
+    update = env.get("D1_UPDATE") or game.rstrip("/") + "-UPDATE"
+    dirs = [Path(game) / "packages", Path(update) / "packages"]
+    stamp = []
+    for d in dirs:
+        try:
+            stamp.append((str(d), d.stat().st_mtime_ns))
+        except OSError:
+            stamp.append((str(d), None))
+    key = tuple(stamp)
+    if _languages_cache[0] != key:          # about 1,600 small reads: again only when a packages folder changed
+        _languages_cache[:] = [key, bridge.package_languages(dirs)]
+    return _languages_cache[1]
+
+
 def check_game(path):
     return bool(path) and (Path(path) / "eboot.bin").is_file()
 
@@ -3261,7 +3283,7 @@ class Launcher(QMainWindow):
         lang = env.get("D1_LAUNCHER_LANGUAGE", "")
         why = "Missions & strikes belong to the Test server. Press Play on the Test server first." if bridge.test_refused(self.ui_mode) else ""
         return bridge.info_message(i["rotation"], i["players"], i["status"], "", env.get("D1_TELEPORT") == "1", int(lang) if lang.isdigit() else 1,
-                                   setup="Setup", activities_why=why)
+                                   setup="Setup", activities_why=why, languages=game_languages(env))
 
     def ui_update_message(self):
         return bridge.update_message(**self.ui_update["args"])

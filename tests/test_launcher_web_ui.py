@@ -47,7 +47,7 @@ class Contract(unittest.TestCase):
         got = {
             "InitState": json.loads(B.init_message("1.2.3", "Tester release 1.2.3", True, "hosted"))["payload"],
             "UpdateState": json.loads(B.update_message("updating", "download", 5, 10, "1.2.4"))["payload"],
-            "InfoState": json.loads(B.info_message("a", "b", "c", "d", True, 1, "Setup", "Setup needed", "Find the game", "hint", "why"))["payload"],
+            "InfoState": json.loads(B.info_message("a", "b", "c", "d", True, 1, "Setup", "Setup needed", "Find the game", "hint", "why", [1]))["payload"],
         }
         for name, payload in got.items():
             self.assertEqual(set(payload), ts_fields(name), name)

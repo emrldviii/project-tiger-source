@@ -36,6 +36,9 @@ FRIEND_OPS = ("refresh", "request", "accept", "decline", "remove")
 EXTERNAL = ("discord", "logs-folder", "data-folder")
 HOME_TARGETS = ("settings", "setup", "report-send", "report-save", "activities", "known-issues")      # "activities" is test-only
 LANGUAGES = (0, 1, 2, 3, 4, 5, 17)      # PS4 system language ids Destiny 1 shipped (emulator General console_language); 1 = English
+# The game language ids (above) by the locale code in a package's header (u16 little-endian at +0x22): the game's own seven, from the
+# estate (ps4/d1-server/crates/d1-pkg/src/manifest.rs LANGUAGES: en fr it de sp jpn pt). Locale 0 is language-independent.
+PACKAGE_LOCALES = {1: 1, 2: 2, 3: 5, 4: 4, 5: 3, 6: 0, 7: 17}
 INFO_MAX = 16 * 1024
 PLAYERS_PATH, ROTATION_PATH, FRIENDS_URL = "/api/players-online", "/api/rotation", "https://d1reimagined.com/api/friends"
 
@@ -99,6 +102,32 @@ def test_refused(mode):
     return mode in ("ours", "this-pc")
 
 
+def package_languages(dirs):
+    """The game language ids (LANGUAGES order) that the .pkg files in `dirs` carry data for, or None when no package could be read (the
+    copy is not set up yet): the page then offers every shipped language. Reads the 2-byte locale of each file's header, nothing else."""
+    found, read = set(), 0
+    for d in dirs:
+        try:
+            names = sorted(Path(d).iterdir())
+        except OSError:
+            continue
+        for f in names:
+            if f.suffix.lower() != ".pkg":
+                continue
+            try:
+                with open(f, "rb") as fh:
+                    head = fh.read(0x24)
+            except OSError:
+                continue
+            if len(head) < 0x24:
+                continue
+            read += 1
+            lang = PACKAGE_LOCALES.get(int.from_bytes(head[0x22:0x24], "little"))
+            if lang is not None:
+                found.add(lang)
+    return [i for i in LANGUAGES if i in found] if read else None
+
+
 def message(kind, payload):
     return json.dumps({"type": kind, "payload": payload})
 
@@ -109,11 +138,14 @@ def init_message(version, release_label, tester_mode, servers_mode):
 
 
 def info_message(rotation="", players="", status="", news="", teleport=False, language=1, setup="", setup_state="", setup_next="", setup_hint="",
-                 activities_why=""):
-    return message("state/info", {"rotation": sanitize(rotation), "players": sanitize(players), "status": sanitize(status),
-                                  "news": sanitize(news), "teleport": bool(teleport), "language": language if language in LANGUAGES else 1,
-                                  "setup": sanitize(setup), "setupState": sanitize(setup_state), "setupNext": sanitize(setup_next),
-                                  "setupHint": sanitize(setup_hint), "activitiesWhy": sanitize(activities_why)})
+                 activities_why="", languages=None):
+    payload = {"rotation": sanitize(rotation), "players": sanitize(players), "status": sanitize(status),
+               "news": sanitize(news), "teleport": bool(teleport), "language": language if language in LANGUAGES else 1,
+               "setup": sanitize(setup), "setupState": sanitize(setup_state), "setupNext": sanitize(setup_next),
+               "setupHint": sanitize(setup_hint), "activitiesWhy": sanitize(activities_why)}
+    if languages is not None:       # the languages this copy of the game has data for; left out when that is not known
+        payload["languages"] = [i for i in LANGUAGES if i in languages]
+    return message("state/info", payload)
 
 
 def byte_text(n):

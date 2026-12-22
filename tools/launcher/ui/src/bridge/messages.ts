@@ -36,6 +36,7 @@ export interface InfoState {
   setupHint: string;
   activitiesWhy: string;  // why Missions & strikes is off; "" when it is on
   language: number;   // the game language (PS4 system language id) the launcher writes to the emulator for each session; 1 = English
+  languages?: number[]; // the language ids this copy of the game has data for; absent when the host cannot tell (every shipped language is offered)
 }
 
 // The languages Destiny 1 shipped, by PS4 system language id, each named in its own language.
@@ -120,7 +121,8 @@ export function parseHostMessage(value: unknown): HostMessage | null {
       : null;
   }
   if (message.type === "state/info") {
-    return validStrings(payload, infoStrings) && typeof payload.teleport === "boolean" && typeof payload.language === "number" ? { type: "state/info", payload: payload as unknown as InfoState } : null;
+    const languagesOk = payload.languages === undefined || (Array.isArray(payload.languages) && payload.languages.every((id) => LANGUAGES.some((l) => l.id === id)));
+    return validStrings(payload, infoStrings) && typeof payload.teleport === "boolean" && typeof payload.language === "number" && languagesOk ? { type: "state/info", payload: payload as unknown as InfoState } : null;
   }
   if (message.type === "state/friends") {
     if (typeof payload.error !== "string") return null;

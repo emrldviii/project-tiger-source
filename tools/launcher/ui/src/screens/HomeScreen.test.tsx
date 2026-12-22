@@ -126,3 +126,23 @@ describe("FriendsPanel", () => {
     expect(screen.getByRole("alert").textContent).toBe("No such Guardian.");
   });
 });
+
+describe("Language list from the game files", () => {
+  const names = (info2: typeof info) => {
+    render(<HomeScreen info={info2} friends={noFriends} releaseLabel="" onAction={vi.fn()} />);
+    return Array.from((screen.getByLabelText("Language") as HTMLSelectElement).options).map((o) => o.text);
+  };
+  it("lists only the languages the copy has, in the usual order", () => {
+    expect(names({ ...info, language: 1, languages: [17, 1, 2] })).toEqual(["English", "Français", "Português (Brasil)"]);
+    expect(screen.getByText(/Only the languages your copy of the game has are listed/)).toBeTruthy();
+  });
+  it("keeps a saved language the copy lacks, marked, so the box shows what will be used", () => {
+    expect(names({ ...info, language: 0, languages: [1, 2] })).toEqual(["English", "Français", "日本語 (not in your game files)"]);
+  });
+  it("offers every shipped language when the host cannot tell", () => {
+    expect(names({ ...info, languages: undefined })).toHaveLength(7);
+  });
+  it("does the same for an empty list, never an empty box", () => {
+    expect(names({ ...info, languages: [] })).toHaveLength(7);
+  });
+});
