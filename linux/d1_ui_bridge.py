@@ -117,9 +117,11 @@ def package_languages(dirs):
                 return None
             continue
         for f in names:
-            if f.suffix.lower() != ".pkg" or not f.is_file():
+            if f.suffix.lower() != ".pkg":
                 continue
             try:
+                if not f.is_file():         # (before Python 3.14 is_file raises on a folder that lists but cannot be searched, or a disk error)
+                    continue
                 with open(f, "rb") as fh:
                     head = fh.read(0x24)
             except OSError:

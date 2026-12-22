@@ -80,6 +80,26 @@ class PackageLanguages(unittest.TestCase):
             with mock.patch("builtins.open", deny_update):
                 self.assertEqual(B.package_languages([base, upd]), [1, 2, 17])        # an unreadable update file only adds nothing
 
+    def test_a_folder_that_lists_but_cannot_be_searched_is_an_unreadable_folder_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base, upd = Path(tmp) / "g", Path(tmp) / "u"
+            base.mkdir(); upd.mkdir()
+            pkg(base, "a_en.pkg", 1); pkg(upd, "b_pt.pkg", 7)
+            real = Path.is_file
+
+            def broken(self):                                   # Python before 3.14: is_file raises on EACCES and on a disk error
+                if self.parent == upd:
+                    raise PermissionError(13, "denied")
+                return real(self)
+            with mock.patch.object(Path, "is_file", broken):
+                self.assertEqual(B.package_languages([base, upd]), [1])               # the update's file adds nothing
+            def broken_base(self):
+                if self.parent == base:
+                    raise OSError(5, "input/output error")
+                return real(self)
+            with mock.patch.object(Path, "is_file", broken_base):
+                self.assertIsNone(B.package_languages([base, upd]))                   # the base cannot be read: no list
+
     def test_only_two_bytes_of_each_file_matter_and_a_directory_named_pkg_is_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
@@ -127,6 +147,35 @@ class LauncherWiring(unittest.TestCase):
             self.assertEqual(len(launched), 1)
             self.assertIsNone(ui_languages(launcher, {}))                               # no game folder: unknown, no scan
             self.assertEqual(len(launched), 1)
+
+
+class FailedScan(unittest.TestCase):
+    def test_a_scan_that_raises_is_remembered_as_no_list_and_never_started_again(self):
+        L = load()
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "g"
+            (game / "packages").mkdir(parents=True)
+            env = {"D1_GAME": str(game)}
+            L._languages_cache[:] = [None, None]
+            launcher = mock.MagicMock()
+            launcher.languages_scanning = False
+            launched = []
+            # CallThread hands `then` None when the function raised; the function is not run here
+            launcher.ui_call.side_effect = lambda fn, args, then: launched.append(then)
+            self.assertIsNone(L.Launcher.ui_languages(launcher, env))
+            self.assertEqual(len(launched), 1)
+            launched[0](None)                                                          # the scan failed
+            launcher.ui_push.assert_called_once()
+            for _ in range(5):                                                         # every later push asks again: no new scan
+                self.assertIsNone(L.Launcher.ui_languages(launcher, env))
+            self.assertEqual(len(launched), 1)
+            (game / "packages" / "x").mkdir()                                          # a changed folder is tried once more
+            self.assertIsNone(L.Launcher.ui_languages(launcher, env))
+            self.assertEqual(len(launched), 2)
+
+    def test_closing_the_window_waits_for_the_workers_of_the_page(self):
+        text = (Path(__file__).resolve().parents[1] / "linux" / "d1-launcher.py").read_text(encoding="utf-8")
+        self.assertIn("self.stage_thread, *self.calls)", text)
 
 
 class InfoMessage(unittest.TestCase):

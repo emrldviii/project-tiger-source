@@ -3303,6 +3303,8 @@ class Launcher(QMainWindow):
 
             def ready(_result):
                 self.languages_scanning = False
+                if _languages_cache[0] != key:
+                    _languages_cache[:] = [key, None]       # the scan failed: "no list" for these folders, so it is not tried again
                 self.ui_push()          # the page gets the list; a folder that changed meanwhile starts the next scan
             self.ui_call(scan_game_languages, (dirs, key), ready)
         return None
@@ -5108,8 +5110,8 @@ class Launcher(QMainWindow):
             self.mission_status_thread.closed = True
         if self.stage_thread is not None:
             self.stage_thread.stop = True
-        for t in (self.update_check_thread, self.pending_thread, self.stage_thread):
-            if t is not None:
+        for t in (self.update_check_thread, self.pending_thread, self.stage_thread, *self.calls):
+            if t is not None:           # self.calls: the page's worker calls (the language scan, friends); a thread still running when the window is destroyed is a Qt warning
                 t.wait(3000)
         self.qs.setValue("geometry", self.saveGeometry())
         self.ask_cache = None
