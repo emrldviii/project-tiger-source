@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Settings > "Run without the emulator" on Linux (D1_LAUNCHER_NATIVE, as on the Windows launcher), offline.
 
-native_prepare is extracted from the real d1-linux.sh and run with a fake native/ folder and a fake `make`; nothing is built or started.
+The native functions are extracted from the real d1-linux.sh and run with a fake native/ folder and a fake `make`; nothing is built or started.
 """
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,36 +19,47 @@ ROOT = Path(__file__).resolve().parents[1]
 SH = (ROOT / "linux" / "d1-linux.sh").read_text(encoding="utf-8")
 LAUNCHER = (ROOT / "linux" / "d1-launcher.py").read_text(encoding="utf-8")
 BASH = find_bash()
-FAKE_MAKE = '#!/bin/sh\necho "make $*" >> "$D1_FAKE_LOG"\n[ -z "$D1_FAKE_FAIL" ] || { echo "fatal error: vulkan/vulkan.h: No such file or directory"; exit 2; }\n' \
-            'while [ "$1" != "-C" ]; do shift; done; touch "$2/d1native"; chmod +x "$2/d1native"\n'
+# `make` as a shell function: it writes a small script as d1native (an empty file is not executable under Git Bash, whatever chmod says)
+FAKE_MAKE = r"""make() {
+    echo "make $*" >> "$T/make.log"
+    if [ -n "$FAIL" ]; then echo "fatal error: vulkan/vulkan.h: No such file or directory"; return 2; fi
+    while [ "$1" != "-C" ]; do shift; done
+    printf '#!/bin/sh\n' > "$2/d1native"; chmod +x "$2/d1native"
+}
+"""
+HELPERS = "".join(_func(SH, n) + "\n}\n" for n in ("native_build", "native_build_stop", "native_prepare")) + "\n".join(
+    line for line in SH.splitlines() if re.match(r"(is_native_emu|native_files|native_wanted)\(\)", line)) + "\n"
+SAY = 'say() { printf "%s\\n" "$*"; }\ndie() { printf "d1-linux: %s\\n" "$*" >&2; exit 1; }\n'
 
 
-def prepare(built=False, folder=True, missing="", fail=False):
-    """(exit code, stdout, stderr, D1_EMU_BIN, D1_FPS60, the make lines) of native_prepare for a source folder like these."""
+def script(path, text="#!/bin/sh\n"):
+    path.write_text(text, encoding="utf-8", newline="\n")
+    path.chmod(0o755)
+
+
+def prepare(built=False, folder=True, missing="", fail=False, emu_bin="", switch="1"):
+    """(exit code, stdout, stderr, D1_EMU_BIN, D1_FPS60, the make lines) of cmd_hosted's native step for a source folder like these."""
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
-        (t / "bin").mkdir()
-        (t / "bin" / "make").write_text(FAKE_MAKE)
-        (t / "bin" / "make").chmod(0o755)
+        root = t.as_posix()
         nd = t / "src" / "native"
         nd.mkdir(parents=True)
+        (t / "data").mkdir()
         if folder:
             (nd / "Makefile").write_text("all:\n")
-            (nd / "d1native-emu.sh").write_text("#!/bin/sh\n")
-            (nd / "d1native-emu.sh").chmod(0o755)
+            script(nd / "d1native-emu.sh")
         if built:
-            (nd / "d1native").write_text("")
-            (nd / "d1native").chmod(0o755)
-        code = ('set -u\nsay() { printf "%s\\n" "$*"; }\ndie() { printf "d1-linux: %s\\n" "$*" >&2; exit 1; }\n'
-                f'has_cmd() {{ [[ " {missing} " != *" $1 "* ]]; }}\n'
-                f'D1_SRC="{(t / "src").as_posix()}"\nD1_DATA="{(t / "data").as_posix()}"\nD1_EMU_BIN=""\nD1_FPS60=""\n'
-                + _func(SH, "native_prepare") + "\n}\nnative_prepare\nprintf '%s|%s\\n' \"$D1_EMU_BIN\" \"$D1_FPS60\" >&3\n")
-        env = {"PATH": f"{t / 'bin'}:/usr/bin:/bin", "D1_FAKE_LOG": str(t / "make.log"), **({"D1_FAKE_FAIL": "1"} if fail else {})}
-        out = t / "result.txt"
-        r = subprocess.run([BASH, "-c", code.replace(">&3", f'> "{out.as_posix()}"')], capture_output=True, text=True, timeout=30, env=env)
+            script(nd / "d1native")
+        if os.name == "nt":
+            missing += " flock"          # Git Bash has none; the start goes on without the lock
+        code = (f'set -euo pipefail\nT="{root}"\nFAIL="{"1" if fail else ""}"\n{SAY}has_cmd() {{ [[ " {missing} " != *" $1 "* ]]; }}\n'
+                f'D1_SRC="$T/src"\nD1_DATA="$T/data"\nD1_EMU_BIN="{emu_bin}"\nD1_FPS60=""\nD1_LAUNCHER_NATIVE="{switch}"\n'
+                + FAKE_MAKE + HELPERS + "! native_wanted || native_prepare\nprintf '%s|%s\\n' \"$D1_EMU_BIN\" \"$D1_FPS60\" > \"$T/result.txt\"\n")
+        r = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        out, log = t / "result.txt", t / "make.log"
         res = out.read_text().strip().split("|") if out.exists() else ["", ""]
-        makes = (t / "make.log").read_text().splitlines() if (t / "make.log").exists() else []
-        return r.returncode, r.stdout, r.stderr, res[0].replace(str(t), "<T>"), res[1], [m.replace(str(t), "<T>") for m in makes]
+        makes = log.read_text().splitlines() if log.exists() else []
+        return r.returncode, r.stdout, r.stderr, res[0].replace(root, "<T>"), res[1], [m.replace(root, "<T>") for m in makes]
 
 
 @unittest.skipUnless(BASH, "needs bash")
@@ -71,35 +84,100 @@ class NativePrepare(unittest.TestCase):
         self.assertIn("vulkan-loader-devel", err)
         self.assertEqual((emu, fps), ("", ""))
 
-    def test_no_native_folder_stops_with_a_message(self):
-        rc, _out, err, _emu, _fps, makes = prepare(folder=False)
-        self.assertEqual(rc, 1)
-        self.assertIn("no native/ folder", err)
-        self.assertEqual(makes, [])
+    def test_no_native_files_plays_with_the_emulator_and_says_so(self):
+        # a release zip on the linux.env of a source checkout: Settings does not show the switch there
+        rc, out, err, emu, fps, makes = prepare(folder=False, emu_bin="/rel/bin/linux/shadPS4.AppImage")
+        self.assertEqual((rc, emu, fps, makes), (0, "/rel/bin/linux/shadPS4.AppImage", "", []), err)
+        self.assertRegex(out, r"^Run without the emulator: not used, this install has no native files .*; Play uses the emulator\n$")
 
-    def test_missing_build_tools_are_named_unless_it_is_built(self):
+    def test_the_separate_native_launcher_keeps_its_own_d1native(self):
+        # native/Play-Native.sh runs a copy of d1-linux.sh with its own D1_EMU_BIN and the same saved switch
+        for folder in (True, False):
+            rc, out, err, emu, _fps, makes = prepare(folder=folder, emu_bin="/mine/native/d1native-emu.sh")
+            self.assertEqual((rc, out, emu, makes), (0, "", "/mine/native/d1native-emu.sh", []), err)
+
+    def test_off_does_nothing(self):
+        for switch in ("", "0"):
+            self.assertEqual(prepare(switch=switch)[1:], ("", "", "", "", []), switch)
+
+    def test_missing_build_tools_are_named(self):
         rc, _out, err, _emu, _fps, makes = prepare(missing="gcc make")
-        self.assertEqual(rc, 1)
+        self.assertEqual((rc, makes), (1, []))
         self.assertIn("needs gcc make", err)
-        self.assertEqual(makes, [])
-        rc, _out, err, emu, fps, makes = prepare(built=True, missing="gcc make")     # built already: it runs without the tools
+        # built already: it runs without the tools, and the log says it may be old
+        rc, out, err, emu, fps, makes = prepare(built=True, missing="gcc make")
         self.assertEqual((rc, fps, makes), (0, "1", []), err)
         self.assertTrue(emu.endswith("d1native-emu.sh"))
+        self.assertRegex(out, r"NOTE: d1native could not be checked or rebuilt \(missing: gcc make\): starting the one built \d{4}-")
+
+    @unittest.skipIf(os.name == "nt", "process groups and flock: the start script is for Linux")
+    def test_a_stop_during_the_build_ends_the_compilers_and_a_second_build_waits_its_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "bin").mkdir()
+            # a make whose child (the "compiler") would outlive it, as gcc under make does
+            script(t / "bin" / "make", f'#!/bin/sh\nsleep 60 &\necho $! > "{t}/compiler.pid"\nwait\n')
+            code = (f'set -euo pipefail\nD1_DATA="{t}"\nPATH="{t}/bin:$PATH"\n{SAY}has_cmd() {{ command -v "$1" >/dev/null; }}\n' + HELPERS
+                    + f'native_build "{t}" "{t}/log" && echo built\n')
+            first = subprocess.Popen([BASH, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
+            try:
+                pidfile = t / "compiler.pid"
+                for _ in range(200):
+                    if pidfile.exists() and pidfile.read_text().strip():
+                        break
+                    time.sleep(0.05)
+                compiler = int(pidfile.read_text())
+                second = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+                self.assertEqual(second.returncode, 1)
+                self.assertIn("an earlier build of d1native is still running", second.stderr)
+                first.terminate()              # what the launcher's Stop does
+                out, _err = first.communicate(timeout=10)
+                self.assertEqual(first.returncode, 143)
+                self.assertNotIn("built", out.split())
+                for _ in range(100):           # gone, or a zombie nobody has collected (a container without an init)
+                    state = Path(f"/proc/{compiler}/stat")
+                    try:
+                        if state.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                            break
+                    except OSError:
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail("the compiler is still running after the stop")
+            finally:
+                first.kill()
+                first.wait()
+
+    def test_contained_with_d1native_has_its_own_message(self):
+        def net(want, emu_bin):
+            code = (SAY + f'NET=lab; OFFSET=0; HOST_IP=1; CONTAINED_HOST=2; LOW_PORT_OFFSET=20000\nD1_LINUX_NET="{want}"\nD1_EMU_BIN="{emu_bin}"\n'
+                    'emu_has() { [[ "$D1_EMU_BIN" == *fork* ]]; }\n' + HELPERS + _func(SH, "choose_net") + '\n}\nchoose_net hosted || exit 1\necho "$NET"\n')
+            return subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30)
+        r = net("contained", "/x/native/d1native-emu.sh")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("D1_LINUX_NET=contained does not go with d1native", r.stderr)
+        self.assertNotIn("build the d1 branch", r.stderr)
+        self.assertEqual(net("auto", "/x/native/d1native-emu.sh").stdout, "lab\n")
+        self.assertEqual(net("auto", "/x/fork/shadps4").stdout, "contained\n")
+        self.assertIn("build the d1 branch", net("contained", "/x/old/shadps4").stderr)
 
 
 class Wiring(unittest.TestCase):
     def test_only_a_project_servers_start_may_use_it(self):
         hosted = SH[SH.index("\ncmd_hosted() {"):]
         hosted = hosted[:hosted.index("\n}\n")]
-        self.assertIn('[[ "${D1_LAUNCHER_NATIVE:-}" != 1 ]] || native_prepare\n    resolve_emu', hosted)
+        self.assertIn("! native_wanted || native_prepare\n    resolve_emu", hosted)
         run = SH[SH.index("\ncmd_run() {"):]
-        self.assertNotIn("native_prepare", run[:run.index("\n}\n")])         # This PC always uses the emulator
+        run = run[:run.index("\n}\n")]
+        self.assertNotIn("native_prepare", run)         # This PC always uses the emulator, and says so
+        self.assertIn('if native_wanted && native_files; then say "Run without the emulator is on, but it needs Our servers or the Test server. Playing with the emulator."', run)
+        self.assertIn(r'(r"Playing with the emulator\.$", "Run without the emulator needs Our servers', LAUNCHER)
 
     def test_the_launcher_offers_it_only_with_a_native_folder_and_treats_it_as_not_contained(self):
         ns = {}
         start = LAUNCHER.index("def native_folder(env):")
         end = LAUNCHER.index("def emu_contained(env):")
-        exec("from pathlib import Path\nMAC = False\n" + LAUNCHER[start:end], ns)
+        exec("import os\nfrom pathlib import Path\nMAC = False\n" + LAUNCHER[start:end], ns)
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
             env = {"D1_SRC": str(src), "D1_LAUNCHER_NATIVE": "1"}
@@ -107,7 +185,7 @@ class Wiring(unittest.TestCase):
             self.assertFalse(ns["native_on"](env))
             (src / "native").mkdir()
             (src / "native" / "Makefile").write_text("")
-            (src / "native" / "d1native-emu.sh").write_text("")
+            script(src / "native" / "d1native-emu.sh")
             self.assertTrue(ns["native_on"](env))
             self.assertFalse(ns["native_on"]({"D1_SRC": str(src)}))
             self.assertFalse(ns["native_on"]({"D1_SRC": str(src), "D1_LAUNCHER_NATIVE": "0"}))

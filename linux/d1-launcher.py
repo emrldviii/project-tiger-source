@@ -357,7 +357,8 @@ def native_folder(env):
     if MAC or not src:
         return None
     d = Path(src) / "native"
-    return d if (d / "Makefile").is_file() and (d / "d1native-emu.sh").is_file() else None
+    emu = d / "d1native-emu.sh"
+    return d if (d / "Makefile").is_file() and emu.is_file() and os.access(emu, os.X_OK) else None      # native_files in d1-linux.sh
 
 
 def native_on(env):
@@ -729,6 +730,11 @@ FRIENDLY = [
     (r"the relay ended \(exit", "The connection to the project's servers ended.", "Press Play to reconnect."),
     (r"servers not reachable after|a server exited early", "The local servers did not start.",
      "Open Diagnostics > Copy bug report and send it to the project."),
+    (r"building d1native (failed|needs)", "The native game runner could not be built.",
+     "The log says what is missing. Or turn off Run without the emulator in Settings."),
+    (r"earlier build of d1native is still running", "The native game runner is still being built.", "Wait a minute, then press Play again."),
+    (r"D1_LINUX_NET=contained does not go with d1native", "This network setting does not go with Run without the emulator.",
+     "Clear Network in Settings, or turn off Run without the emulator."),
     (r"set D1_(GAME|SRC|EMU)", "A folder is not set.", "Choose your game folder on the Setup page."),
 ]
 
@@ -741,6 +747,8 @@ def friendly(line):
 
 
 PROGRESS = [
+    (r"d1native: checking the build", "Building the native game runner (the first time can take a minute)..."),
+    (r"Playing with the emulator\.$", "Run without the emulator needs Our servers or the Test server. Playing with the emulator."),
     (r"unpacking the emulator", "Unpacking the emulator (once)..."),
     (r"connecting to our servers", "Connecting to the project's servers..."),
     (r"relay ready", "Connected. Starting the game..."),
@@ -3653,7 +3661,7 @@ class Launcher(QMainWindow):
             if native_folder(read_env()) is not None:
                 self.f["D1_LAUNCHER_NATIVE"] = Switch()
                 cl.addWidget(toggle_row("Run without the emulator (experimental)", "Plays with d1native, built from this source's native folder on the "
-                                        "first start that uses it (a few minutes; needs gcc, make and the Vulkan development files). Our servers and "
+                                        "first start that uses it (about a minute; needs gcc, make and the Vulkan development files). Our servers and "
                                         "the Test server only; This PC always uses the emulator. Uses the 60 Hz game clock. Off by default.",
                                         self.f["D1_LAUNCHER_NATIVE"]))
             self.f["D1_TELEPORT"] = Switch()
