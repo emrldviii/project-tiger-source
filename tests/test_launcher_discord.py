@@ -64,15 +64,57 @@ class Knobs(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_both_scripts_export_the_knobs_inside_the_emulators_subshell(self):
-        for script, text in ((k, v.read_text(encoding="utf-8")) for k, v in SCRIPTS.items()):
-            start = text[text.index("start_emulator" + ("_hosted" if script == "macos" else "") + "() {"):]
-            self.assertIn("\n      export_discord_knobs\n", start.split("\n}\n", 1)[0], script)
+    def test_every_start_of_the_game_gets_the_knobs(self):
+        # apply_emu_env ends with them, and each place that starts the game calls it before it writes down the game's knobs
+        for script, starts in (("linux", ("start_emulator",)), ("macos", ("start_emulator_hosted", "cmd_run"))):
+            text = SCRIPTS[script].read_text(encoding="utf-8")
+            self.assertTrue(_func(text, "apply_emu_env").rstrip().endswith("export_discord_knobs"), script)
+            self.assertEqual(text.count("--show-fps -p"), len(starts), f"{script}: a new place starts the game")
+            for name in starts:
+                sub = _func(text, name)
+                sub = sub[sub.index('( cd "$D1_EMU"'):]
+                self.assertLess(sub.index("apply_emu_env"), sub.index("emulator-environment.txt"), (script, name))
 
-    def test_the_launcher_has_the_switch_on_by_default(self):
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_this_pc_on_macos_names_the_session_although_the_relay_loop_reuses_the_arguments(self):
+        text = SCRIPTS["macos"].read_text(encoding="utf-8")
+        run = _func(text, "cmd_run")
+        keep = next(line for line in run.splitlines() if line.strip().startswith("local want="))
+        self.assertLess(run.index(keep), run.index("set -- $r"))
+        for args, state in (("", "In orbit"), ("orbit", "In orbit"), ("mission1", "A Guardian Rises")):
+            code = (_func(text, "discord_state") + "\n}\n" + _func(text, "export_discord_knobs") + "\n}\n"
+                    + f'cmd_run() {{\n{keep}\nset -- 443 8443\nexport_discord_knobs\n}}\ncmd_run {args}\nprintf "%s|%s" "$D1_DISCORD" "$D1_DISCORD_STATE"\n')
+            r = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30, env={"PATH": "/usr/bin:/bin"})
+            self.assertEqual(r.stdout, f"1|{state}", (args, r.stderr))
+
+
+class Setting(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        ns = {}
+        exec(LAUNCHER[LAUNCHER.index("def discord_on(env):"):LAUNCHER.index("def data_dir(")], ns)
+        cls.on, cls.lines = staticmethod(ns["discord_on"]), staticmethod(ns["discord_lines"])
+
+    def test_the_switch_shows_what_the_start_scripts_do(self):
+        for env in ({}, {"D1_LAUNCHER_DISCORD": "0"}, {"D1_LAUNCHER_DISCORD": ""}, {"D1_DISCORD": "0"}, {"D1_DISCORD": "1"}, {"D1_DISCORD": ""},
+                    {"D1_LAUNCHER_DISCORD": "0", "D1_DISCORD": "1"}, {"D1_LAUNCHER_DISCORD": "1", "D1_DISCORD": "0"}):
+            if BASH:
+                for script in SCRIPTS:
+                    self.assertEqual("1" if self.on(env) else "0", knobs(script, env)[0], (script, env))
+
+    def test_a_saved_d1_discord_0_can_be_turned_on_again(self):
+        old = {"D1_DISCORD": "0"}
+        self.assertFalse(self.on(old))
+        saved = {k: v for k, v in {**old, **self.lines(True, old)}.items() if v}          # write_env removes the empty ones
+        self.assertEqual(saved, {})
+        self.assertTrue(self.on(saved))
+        self.assertFalse(self.on({**old, **self.lines(False, old)}))
+        self.assertEqual(self.lines(True, {"D1_DISCORD": "1"}), {"D1_LAUNCHER_DISCORD": ""})      # any other value of the tester's own stays
+
+    def test_the_settings_window_uses_them(self):
         self.assertIn('self.f["D1_LAUNCHER_DISCORD"] = Switch()', LAUNCHER)
-        self.assertIn("Show what I'm playing in Discord", LAUNCHER)
-        self.assertEqual(LAUNCHER.count('"D1_PC_LAYOUT", "D1_LAUNCHER_TOWER_NPCS", "D1_LAUNCHER_DISCORD"'), 2)    # load and save: "0" is off, blank is on
+        self.assertIn('self.f["D1_LAUNCHER_DISCORD"].setChecked(discord_on(env))', LAUNCHER)
+        self.assertIn('upd.update(discord_lines(self.f["D1_LAUNCHER_DISCORD"].isChecked(), old))', LAUNCHER)
 
 
 if __name__ == "__main__":

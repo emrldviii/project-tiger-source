@@ -163,6 +163,17 @@ def write_env(updates):
     CONF.write_text("\n".join(out) + "\n")
 
 
+def discord_on(env):
+    """Settings > Show what I'm playing in Discord: on unless the file says 0, in the setting or in an older D1_DISCORD (settingsFromKnobs in
+    the Windows launcher, and what export_discord_knobs in the start scripts does)."""
+    return env.get("D1_LAUNCHER_DISCORD") != "0" and env.get("D1_DISCORD") != "0"
+
+
+def discord_lines(on, old):
+    """The settings lines for that switch. Turning it on also removes a saved D1_DISCORD=0, which would keep it off."""
+    return {"D1_LAUNCHER_DISCORD": "" if on else "0", **({"D1_DISCORD": ""} if on and old.get("D1_DISCORD") == "0" else {})}
+
+
 def data_dir(env=None):
     env = env if env is not None else read_env()
     default = Path.home() / "Library" / "Application Support" / "D1Reimagined" if MAC else Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "D1Reimagined"
@@ -3636,13 +3647,13 @@ class Launcher(QMainWindow):
             self.f["D1_LAUNCHER_TOWER_NPCS"] = Switch()
             cl.addWidget(toggle_row("Tower characters", "On This PC, an Orbit session places the characters of all three Tower areas (the Cryptarch, "
                                     "the Postmaster, the Gunsmith...), not only Tower North's. On by default.", self.f["D1_LAUNCHER_TOWER_NPCS"]))
-            self.f["D1_LAUNCHER_START_ITEMS"] = Switch()
-            cl.addWidget(toggle_row("Start the item manager with the launcher", "On This PC, starts the item manager when the launcher starts "
-                                    "(it ends when the launcher closes). Off by default.", self.f["D1_LAUNCHER_START_ITEMS"]))
             self.f["D1_LAUNCHER_DISCORD"] = Switch()
             cl.addWidget(toggle_row("Show what I'm playing in Discord", "Discord rich presence: \"Playing Project Tiger\" with where you are "
                                     "(In orbit, The Tower, a mission). Discord's own activity sharing must be on too. On by default.",
                                     self.f["D1_LAUNCHER_DISCORD"]))
+            self.f["D1_LAUNCHER_START_ITEMS"] = Switch()
+            cl.addWidget(toggle_row("Start the item manager with the launcher", "On This PC, starts the item manager when the launcher starts "
+                                    "(it ends when the launcher closes). Off by default.", self.f["D1_LAUNCHER_START_ITEMS"]))
             self.f["D1_TELEPORT"] = Switch()
             cl.addWidget(toggle_row("F10 test teleport (Test server only)", "Adds a Teleport forward button to the in-game F10 panel, for getting past "
                                     "stuck doors and checking load zones. Testing only.", self.f["D1_TELEPORT"]))
@@ -4011,12 +4022,13 @@ class Launcher(QMainWindow):
             elif isinstance(w, QComboBox):
                 w.setCurrentText(val)
             elif isinstance(w, QCheckBox):
-                w.setChecked(val != "0" if k in ("D1_PC_LAYOUT", "D1_LAUNCHER_TOWER_NPCS", "D1_LAUNCHER_DISCORD") else val == "1")
+                w.setChecked(val != "0" if k in ("D1_PC_LAYOUT", "D1_LAUNCHER_TOWER_NPCS") else val == "1")
         self.size_choice.set_value(f"{env.get('D1_WIDTH') or '1920'}x{env.get('D1_HEIGHT') or '1080'}")
         self.guard_changed()
         if not REL and (not self.f["D1_SRC"].text() or not self.f["D1_EMU"].text()):
             self.autodetect(quiet=True)
         self.on_dev_toggle()
+        self.f["D1_LAUNCHER_DISCORD"].setChecked(discord_on(env))
         self.validate_paths()
         self.update_key_state()
 
@@ -4079,7 +4091,7 @@ class Launcher(QMainWindow):
             elif isinstance(w, QComboBox):
                 upd[k] = w.currentText().strip()
             elif isinstance(w, QCheckBox):
-                if k in ("D1_PC_LAYOUT", "D1_LAUNCHER_TOWER_NPCS", "D1_LAUNCHER_DISCORD"):
+                if k in ("D1_PC_LAYOUT", "D1_LAUNCHER_TOWER_NPCS"):
                     upd[k] = "" if w.isChecked() else "0"
                 else:
                     upd[k] = "1" if w.isChecked() else ""
@@ -4087,6 +4099,7 @@ class Launcher(QMainWindow):
             # the bundled source and emulator are found by themselves: keep old paths out of linux.env
             for k in ("D1_SRC", "D1_EMU", "D1_EMU_BIN", "D1_SERVER_BIN"):
                 upd[k] = ""
+        upd.update(discord_lines(self.f["D1_LAUNCHER_DISCORD"].isChecked(), old))
         width, _x, height = self.size_choice.value().partition("x")
         upd["D1_WIDTH"], upd["D1_HEIGHT"] = ("", "") if (width, height) == ("1920", "1080") else (width, height)   # 1920x1080 is the default: no line
         if not upd["D1_FPS_FAST_GUARD"]:
