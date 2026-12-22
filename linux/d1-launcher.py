@@ -3045,7 +3045,7 @@ class Launcher(QMainWindow):
         self.stage_timer.setSingleShot(True)
         self.stage_timer.timeout.connect(self.stage_in_background)
         self.start_background_work()
-        if read_env().get("D1_LAUNCHER_START_ITEMS") == "1" and self.rb_local.isChecked():
+        if self.web is None and read_env().get("D1_LAUNCHER_START_ITEMS") == "1" and self.rb_local.isChecked():     # (with the web UI: ui_home_play)
             QTimer.singleShot(1500, lambda: self.start_items(quiet=True) if not self.items_running() else None)
 
     # ---------------------------------------------------------------- basics
@@ -3416,6 +3416,9 @@ class Launcher(QMainWindow):
         for i in range(self.session.count()):
             if self.session.itemData(i) == session:
                 self.session.setCurrentIndex(i)
+        # "Start the item manager by itself", as on Windows: with a Test server Play on This PC, so it opens that server's own Guardian (D1_STORE_SUFFIX)
+        if mode == "test-this-pc" and read_env().get("D1_LAUNCHER_START_ITEMS") == "1" and not self.items_running():
+            self.start_items(quiet=True)
         if session == "test-together":                # a button of the Test server's card, never an entry of the session list
             self.on_play(shared=session)
         else:
@@ -3445,6 +3448,16 @@ class Launcher(QMainWindow):
     def ui_save_controls(self, act):
         error = self.save_page(bridge.controls_to_env(act))
         self.ui_send(bridge.controls_message(read_env(), saved=not error, error=error))
+
+    # settings/get-game and settings/save-game: the Game page, the same way
+    def ui_get_game(self, act, saved=False, error=""):
+        env = read_env()
+        self.ui_send(bridge.game_message(env, discord_on(env), native_folder(env) is not None, MAC, saved, error))
+
+    def ui_save_game(self, act):
+        error = self.save_page({**bridge.game_to_env(act), **discord_lines(act["discord"], read_env())})
+        self.ui_get_game(act, saved=not error, error=error)
+        self.refresh_all()              # without the emulator needs the Network step
 
     def save_page(self, upd):
         """Write one settings page's keys; "" or why it did not work. The Qt Settings window then shows (and would save) the same values."""
@@ -3722,8 +3735,8 @@ class Launcher(QMainWindow):
                                     "(In orbit, The Tower, a mission). Discord's own activity sharing must be on too. On by default.",
                                     self.f["D1_LAUNCHER_DISCORD"]))
             self.f["D1_LAUNCHER_START_ITEMS"] = Switch()
-            cl.addWidget(toggle_row("Start the item manager with the launcher", "On This PC, starts the item manager when the launcher starts "
-                                    "(it ends when the launcher closes). Off by default.", self.f["D1_LAUNCHER_START_ITEMS"]))
+            cl.addWidget(toggle_row("Start the item manager with the launcher", "With a Test server Play on This PC, starts the item manager too "
+                                    "(in this older window without the web screen: when the launcher starts). It ends when the launcher closes. Off by default.", self.f["D1_LAUNCHER_START_ITEMS"]))
             if native_folder(read_env()) is not None:
                 self.f["D1_LAUNCHER_NATIVE"] = Switch()
                 cl.addWidget(toggle_row("Run without the emulator (experimental)", "Plays with d1native, built from this source's native folder on the "
@@ -4617,7 +4630,7 @@ class Launcher(QMainWindow):
             if not quiet:
                 QMessageBox.warning(self, "Items", "Could not find where the game's data is. Set your game folder in Setup first.")
             else:
-                self.say("items: not started with the launcher (the game's data was not found; set the game folder in Setup)")
+                self.say("items: not started by itself (the game's data was not found; set the game folder in Setup)")
             return
         penv = QProcessEnvironment.systemEnvironment()
         for line in r.stdout.splitlines():
@@ -4663,7 +4676,7 @@ class Launcher(QMainWindow):
             return
         self.items_timer.stop()
         if getattr(self, "items_quiet", False):
-            self.say("items: the item manager is up (started with the launcher)")
+            self.say("items: the item manager is up (started by itself, Settings)")
             return
         QDesktopServices.openUrl(QUrl(self.items_url))
         self.set_banner("Item manager opened in your browser. It ends when this launcher closes.", "ok")

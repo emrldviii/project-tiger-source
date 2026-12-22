@@ -371,7 +371,41 @@ std::string encodeControlsMessage(const LauncherSettings& s, bool saved, std::st
     return msg.dump(0);
 }
 
+std::string encodeGameMessage(const LauncherSettings& s, bool hasNative, bool saved, std::string_view error) {
+    Json payload = Json::object();
+    payload["discord"] = Json::boolean(s.discord);
+    payload["native"] = Json::boolean(s.native);
+    payload["towerNpcs"] = Json::boolean(s.towerNpcs);
+    payload["startItems"] = Json::boolean(s.startItems);
+    if (!hasNative) {
+        Json list;
+        std::string ignored;
+        Json::parse(R"(["native"])", list, ignored);  // Json has no array factory
+        payload["unsupported"] = std::move(list);
+    }
+    payload["saved"] = Json::boolean(saved);
+    payload["error"] = Json::string(sanitizeBridgeText(error));
+    Json msg = Json::object();
+    msg["type"] = Json::string("state/game");
+    msg["payload"] = std::move(payload);
+    return msg.dump(0);
+}
+
 namespace {
+// The settings/save-game payload, as displayFromJson does it.
+std::string gameFromJson(const Json* p, LauncherSettings& out) {
+    const auto flag = [&](const char* key, bool& to) {
+        const Json* v = p->find(key);
+        if (!v || v->type() != Json::Type::Bool) return false;
+        to = v->asBool();
+        return true;
+    };
+    if (!p || !p->isObject() || !flag("discord", out.discord) || !flag("native", out.native) || !flag("towerNpcs", out.towerNpcs) || !flag("startItems", out.startItems)) {
+        return "settings/save-game requires every Game setting";
+    }
+    return {};
+}
+
 // The settings/save-controls payload, as displayFromJson does it.
 std::string controlsFromJson(const Json* p, LauncherSettings& out) {
     const auto flag = [&](const char* key, bool& to) {
@@ -595,6 +629,15 @@ BridgeAction parseClientAction(std::string_view jsonText) {
     if (kind == "settings/save-controls") {
         act.error = controlsFromJson(doc.find("payload"), act.controls);
         if (act.error.empty()) act.type = ActionType::SaveControls;
+        return act;
+    }
+    if (kind == "settings/get-game") {
+        act.type = ActionType::GetGame;
+        return act;
+    }
+    if (kind == "settings/save-game") {
+        act.error = gameFromJson(doc.find("payload"), act.game);
+        if (act.error.empty()) act.type = ActionType::SaveGame;
         return act;
     }
     if (kind == "tools/teleport" || kind == "tools/open-items") {

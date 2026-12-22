@@ -390,6 +390,22 @@ int main() {
             setControlsKnobs(file, c);
             EXPECT(file.at("D1_PC_LAYOUT").empty() && file.at("D1_MOUSE_LOOK").empty() && file.at("D1_KBM_PROMPTS").empty() && !settingsFromKnobs(file).pcLayout);
         }
+        {  // the Game page saves its own keys only; Discord turned on drops an older D1_DISCORD=0, another value of the tester's own stays
+            std::map<std::string, std::string> file = {{"D1_LAUNCHER_LANGUAGE", "4"}, {"D1_FPS", "120"}, {"D1_DISCORD", "0"}};
+            LauncherSettings g = settingsFromKnobs(file);
+            EXPECT(!g.discord);
+            g.discord = true;
+            g.native = true;
+            setGameKnobs(file, g);
+            EXPECT(settingsFromKnobs(file).discord && settingsFromKnobs(file).native && settingsFromKnobs(file).towerNpcs && !file.count("D1_DISCORD"));
+            EXPECT(file.at("D1_LAUNCHER_LANGUAGE") == "4" && file.at("D1_FPS") == "120" && !file.count("D1_PC_LAYOUT") && !file.count("D1_LAUNCHER_WIDTH"));
+            file["D1_DISCORD"] = "1";
+            setGameKnobs(file, g);
+            EXPECT(file.at("D1_DISCORD") == "1");
+            g.discord = false;
+            setGameKnobs(file, g);
+            EXPECT(!settingsFromKnobs(file).discord);
+        }
         {  // the Display page saves its own keys only
             std::map<std::string, std::string> file = {{"D1_LAUNCHER_LANGUAGE", "4"}, {"D1_MOUSE_LOOK_SENS", "0.6"}, {"D1_LAUNCHER_DISCORD", "0"}, {"D1_FPS", "60"}};
             LauncherSettings d;

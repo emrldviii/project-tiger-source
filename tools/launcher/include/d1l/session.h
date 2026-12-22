@@ -162,6 +162,8 @@ LauncherSettings settingsFromKnobs(const std::map<std::string, std::string>& kno
 void setDisplayKnobs(std::map<std::string, std::string>& knobs, const LauncherSettings& s);
 // The same for the Controls group (the PC layout with the mouse layers it brings, key prompts, sensitivities, invert Y).
 void setControlsKnobs(std::map<std::string, std::string>& knobs, const LauncherSettings& s);
+// The same for the Game group (Discord, without the emulator, Tower characters, the item manager). Discord turned on drops an older D1_DISCORD=0.
+void setGameKnobs(std::map<std::string, std::string>& knobs, const LauncherSettings& s);
 // Launcher-only keys in the settings file (not emulator knobs; Start-D1Session.ps1 leaves them out).
 constexpr const char* kKnobWidth = "D1_LAUNCHER_WIDTH";
 constexpr const char* kKnobHeight = "D1_LAUNCHER_HEIGHT";

@@ -467,6 +467,12 @@ void setControlsKnobs(std::map<std::string, std::string>& knobs, const LauncherS
     }
 }
 
+void setGameKnobs(std::map<std::string, std::string>& knobs, const LauncherSettings& s) {
+    const auto all = settingsToKnobs(s);
+    for (const char* key : {kKnobDiscord, kKnobNative, kKnobTowerNpcs, kKnobStartItems}) knobs[key] = all.at(key);
+    if (const auto old = knobs.find("D1_DISCORD"); old != knobs.end() && (old->second.empty() || (s.discord && old->second == "0"))) knobs.erase(old);
+}
+
 int monitorFpsCap(int refreshHz) {
     return refreshHz <= 1 ? -1 : std::clamp(refreshHz - 3, 30, 1000);  // 0 and 1 are what Windows reports for "hardware default"
 }

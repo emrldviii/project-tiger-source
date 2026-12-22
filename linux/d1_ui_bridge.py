@@ -26,6 +26,8 @@ HANDLERS = {
     "settings/save-display": "ui_save_display",
     "settings/get-controls": "ui_get_controls",
     "settings/save-controls": "ui_save_controls",
+    "settings/get-game": "ui_get_game",
+    "settings/save-game": "ui_save_game",
     "tools/teleport": "ui_tools_teleport",
     "tools/open-items": "ui_tools_open_items",
     "friends/action": "ui_friends_action",
@@ -95,6 +97,8 @@ def parse_action(text):
         return None, display_problem(p)
     if kind == "settings/save-controls" and controls_problem(p):
         return None, controls_problem(p)
+    if kind == "settings/save-game" and not all(isinstance(p.get(k), bool) for k in GAME_KEYS):
+        return None, "settings/save-game requires every Game setting"
     if kind == "tools/teleport" and not isinstance(p.get("enabled"), bool):
         return None, "tools/teleport requires payload.enabled"
     if kind == "friends/action":
@@ -149,6 +153,9 @@ def display_to_env(p):
             "D1_FULLSCREEN": p["fullscreen"], "D1_FPS": "" if p["fps"] == -1 else str(p["fps"]),
             "D1_FPS_FAST_GUARD": str(p["guard"]) if p["guard"] else "", "D1_FPS_FLOOR": str(p["floorFps"]) if p["guard"] and p["floorFps"] else "",
             "D1_OVERLAY": "1" if p["showFps"] else "", "D1_LAUNCHER_FPS60": "1" if p["fps60"] else ""}
+
+
+GAME_KEYS = ("discord", "native", "towerNpcs", "startItems")
 
 
 def sensitivity_ok(v):
@@ -251,6 +258,20 @@ def display_message(env, mac=False, saved=False, error=""):
 def controls_message(env, saved=False, error=""):
     """The state/controls message, as display_message."""
     return message("state/controls", {**controls_from_env(env), "saved": bool(saved), "error": sanitize(error)})
+
+
+def game_message(env, discord, has_native, mac=False, saved=False, error=""):
+    """The state/game message, as display_message. `discord`: the switch as the start scripts read it (discord_on in d1-launcher.py). The page
+    leaves out what is not there: d1native without its files, and on macOS the Tower characters (d1-mac.sh does not place them)."""
+    gone = [k for k, there in (("native", has_native), ("towerNpcs", not mac)) if not there]
+    return message("state/game", {"discord": bool(discord), "native": env.get("D1_LAUNCHER_NATIVE") == "1", "towerNpcs": env.get("D1_LAUNCHER_TOWER_NPCS") != "0",
+                                  "startItems": env.get("D1_LAUNCHER_START_ITEMS") == "1", "unsupported": gone, "saved": bool(saved), "error": sanitize(error)})
+
+
+def game_to_env(p):
+    """The settings file lines for a checked settings/save-game payload, less Discord's (discord_lines in d1-launcher.py); "" removes the line."""
+    return {"D1_LAUNCHER_NATIVE": "1" if p["native"] else "", "D1_LAUNCHER_TOWER_NPCS": "" if p["towerNpcs"] else "0",
+            "D1_LAUNCHER_START_ITEMS": "1" if p["startItems"] else ""}
 
 
 def byte_text(n):

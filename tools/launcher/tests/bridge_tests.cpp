@@ -168,6 +168,16 @@ int main() {
         const std::string keys = encodeControlsMessage(a.controls, true, "");
         EXPECT(has(keys, R"("type":"state/controls")") && has(keys, R"("lookSens":"1.5")") && has(keys, R"("saved":true)"));
 
+        // the Game page
+        EXPECT(parseClientAction(R"({"type":"settings/get-game"})").type == ActionType::GetGame);
+        a = parseClientAction(R"({"type":"settings/save-game","payload":{"discord":false,"native":true,"towerNpcs":false,"startItems":true}})");
+        EXPECT(a.type == ActionType::SaveGame && !a.game.discord && a.game.native && !a.game.towerNpcs && a.game.startItems);
+        EXPECT(parseClientAction(R"({"type":"settings/save-game","payload":{"discord":1,"native":true,"towerNpcs":false,"startItems":true}})").type == ActionType::Invalid);
+        EXPECT(parseClientAction(R"({"type":"settings/save-game","payload":{"discord":true}})").type == ActionType::Invalid);
+        EXPECT(parseClientAction(R"({"type":"settings/save-game"})").type == ActionType::Invalid);
+        EXPECT(has(encodeGameMessage(a.game, false, true, ""), R"("unsupported":["native"])") && has(encodeGameMessage(a.game, false, true, ""), R"("native":true)"));
+        EXPECT(!has(encodeGameMessage(a.game, true, true, ""), "unsupported") && has(encodeGameMessage(a.game, true, true, ""), R"("type":"state/game")"));
+
         for (const char* t : {"settings", "setup", "report-send", "report-save", "activities", "known-issues"}) {
             a = parseClientAction(std::string(R"({"type":"home/open","payload":{"target":")") + t + R"("}})");
             EXPECT(a.type == ActionType::HomeOpen && a.target == t);
