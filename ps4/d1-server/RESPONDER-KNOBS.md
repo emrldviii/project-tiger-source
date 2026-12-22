@@ -157,6 +157,7 @@ cargo run --manifest-path ps4/d1-server/Cargo.toml --bin d1-responder -- --knobs
 | `D1_MM_CONFIG_FILE` | `<unset>` | MP(H): the kind-4 matchmaking configurations (ps4/fixtures/56578/matchmaking/configurations.json) |
 | `D1_MM_MIN_PLAYERS` | `<unset>` | MP(H) test servers: lets a matchmade activity start with fewer players (the client's min player count, 1..16, never raised); not the original's value |
 | `D1_MM_START_WAIT_S` | `<unset>` | MP(H) test servers: lets a matchmade activity start with fewer players (the client's lockdown wait in seconds, 0..600); not the original's value |
+| `D1_MM_WAIT_FOR_LOADING` | `<unset>` | MP(H): 1 = a player going to a social space that another player is still loading waits up to 60 s for it instead of starting their own; not the original's value |
 | `D1_MP_ACCOUNTS` | `<unset>` | MP(H): explicit online id -> account SOID bindings, <online id>=<soid>,... |
 | `D1_MP_ONE_PLAYER` | `0` | MP(H): 1 = this server has one player: whatever online id signs on is the store's own player (private hosted sets) |
 | `D1_MP_FIRETEAM_CAP` | `3` | MP(H): the fireteam cap with no activity selected |

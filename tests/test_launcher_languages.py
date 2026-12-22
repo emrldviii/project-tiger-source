@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The game languages a copy has data for (linux/d1_ui_bridge.py package_languages), read from package headers (offline, synthetic files)."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -121,6 +122,22 @@ class LauncherWiring(unittest.TestCase):
             dirs2, _k = L.game_package_dirs({"D1_GAME": str(game), "D1_UPDATE": str(Path(tmp) / "other")})
             self.assertEqual(dirs2[1], Path(tmp) / "other" / "packages")
 
+    def test_a_patch_folder_is_the_update_when_there_is_no_update_folder(self):
+        L = load()
+        with tempfile.TemporaryDirectory() as tmp:
+            game, upd, patch = (Path(tmp) / n for n in ("g", "g-UPDATE", "g-patch"))
+            (game / "packages").mkdir(parents=True)
+            (patch / "packages").mkdir(parents=True)
+            pkg(game / "packages", "a_en.pkg", 1)
+            pkg(patch / "packages", "b_de.pkg", 4)
+            dirs, key = L.game_package_dirs({"D1_GAME": str(game) + "/"})
+            self.assertEqual(dirs[1], patch / "packages")
+            self.assertEqual(B.package_languages(dirs), [1, 4])
+            (upd / "packages").mkdir(parents=True)
+            dirs2, key2 = L.game_package_dirs({"D1_GAME": str(game)})
+            self.assertEqual(dirs2[1], upd / "packages")                              # both: -UPDATE, as the emulator probes it first
+            self.assertNotEqual(key2, key)
+
     def test_the_scan_runs_off_the_window_thread_and_the_page_gets_the_list_when_it_is_ready(self):
         L = load()
         with tempfile.TemporaryDirectory() as tmp:
@@ -169,7 +186,7 @@ class FailedScan(unittest.TestCase):
             for _ in range(5):                                                         # every later push asks again: no new scan
                 self.assertIsNone(L.Launcher.ui_languages(launcher, env))
             self.assertEqual(len(launched), 1)
-            (game / "packages" / "x").mkdir()                                          # a changed folder is tried once more
+            os.utime(game / "packages", ns=(0, 0))                                     # a changed folder is tried once more (its time set: two changes can share a clock tick)
             self.assertIsNone(L.Launcher.ui_languages(launcher, env))
             self.assertEqual(len(launched), 2)
 
