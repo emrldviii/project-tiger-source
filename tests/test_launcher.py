@@ -413,6 +413,16 @@ class SessionScript(unittest.TestCase):
                 self.assertRegex(text, r"D1_FPS\s+=\s+120")           # d1-full-game.ps1 read the generated profile
 
 
+class LauncherSettingsSave(unittest.TestCase):
+    """Save on the ImGui Settings screen (Windows only code, so checked by its text; the knob round trip is in tests/launcher_tests.cpp)."""
+
+    def test_save_starts_from_the_file_so_a_setting_without_a_row_keeps_its_value(self):
+        src = (LAUNCHER / "src" / "destiny_settings.cpp").read_text(encoding="utf-8")
+        save = src[src.index("std::string save() {"):]
+        save = save[:save.index("\n}\n")]
+        self.assertIn("d1l::LauncherSettings v = d1l::settingsFromKnobs(s.knobs);", save)      # from defaults, Save blanked D1_LAUNCHER_LANGUAGE
+
+
 class LauncherTerms(unittest.TestCase):
     """The tester terms before Play (offline: the rules are unit-tested in tests/terms_tests.cpp; here the file and where the launcher uses them)."""
 

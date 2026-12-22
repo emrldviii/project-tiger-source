@@ -205,7 +205,7 @@ std::string save() {
         }
     }
     const Resolution r = kResolutions[std::clamp(s.resolution, 0, static_cast<int>(std::size(kResolutions)) - 1)];
-    d1l::LauncherSettings v;
+    d1l::LauncherSettings v = d1l::settingsFromKnobs(s.knobs);  // a setting with no row here (the game language) keeps its saved value
     v.width = r.w;
     v.height = r.h;
     v.fullscreen = kModes[std::clamp(s.mode, 0, static_cast<int>(std::size(kModes)) - 1)].knob;
