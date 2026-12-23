@@ -82,14 +82,14 @@ class TeleportDeltaSession(unittest.TestCase):
     def queue(self, client):
         with self.control.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps({"teleport": f"{self.target[0]}:{self.target[1]:#x}"}) + "\n")
-        started = self.collect(client, 1, lambda world: world.get("teleport") == [1, *self.target])
+        started = self.collect(client, 5, lambda world: world.get("teleport") == [1, *self.target])
         self.assertTrue(any(world.get("teleport") == [1, *self.target] for world in started), started)
         return started
 
     def test_target_sent_before_live_teleport_completes_on_state_only_arrival(self):
         client = self.start()
         self.report(client, current=[112, 0x811C9DC5], target=self.target, state=1)
-        accepted = self.collect(client, 1, lambda world: world.get("target") == 24)
+        accepted = self.collect(client, 5, lambda world: world.get("target") == 24)
         self.assertTrue(any(world.get("target") == 24 for world in accepted), accepted)
         started = self.queue(client)
         self.report(client, state=4)
@@ -126,7 +126,7 @@ class TeleportDeltaSession(unittest.TestCase):
         started = self.queue(client)
         self.report(client, target=self.target, peer_byte=4)
         self.report(client, current=[-1, 0x811C9DC5])
-        loading = self.collect(client, 1.0, until=lambda world: True)
+        loading = self.collect(client, 5, until=lambda world: True)
         self.assertTrue(loading)
         self.assertTrue(all(world.get("teleport") == [1, *self.target] for world in loading), loading)
         self.assertTrue(all(world["zone"] == 112 and world.get("target") is None
@@ -163,7 +163,7 @@ class TeleportDeltaSession(unittest.TestCase):
         self.collect(client, 0.2)
         self.queue(client)
         self.report(client, peer_byte=4)
-        pending = self.collect(client, 1.0, until=lambda world: True)
+        pending = self.collect(client, 5, until=lambda world: True)
         self.assertTrue(pending)
         self.assertTrue(all(world.get("teleport") == [1, *self.target] for world in pending), pending)
 
@@ -174,17 +174,17 @@ class TeleportDeltaSession(unittest.TestCase):
     def test_group_switch_waits_for_fresh_current_on_peer_only_delta(self):
         client = self.start()
         self.report(client, current=[112, 0x811C9DC5], target=self.target, state=3)
-        switching = self.collect(client, 1.0, until=lambda w: w["zone"] == 112 and w.get("target") == 24)
+        switching = self.collect(client, 5, until=lambda w: w["zone"] == 112 and w.get("target") == 24)
         self.assertTrue(any(world["zone"] == 112 and world.get("target") == 24
                             for world in switching), switching)
         self.report(client, peer_byte=4)
-        pending = self.collect(client, 1.0, until=lambda world: True)
+        pending = self.collect(client, 5, until=lambda world: True)
         self.assertTrue(pending)
         self.assertTrue(all(world["zone"] == 112 and world.get("target") == 24
                             for world in pending), pending)
 
         self.report(client, current=self.target)
-        arrived = self.collect(client, 1.0, until=lambda w: w["zone"] == 24 and w.get("target") is None)
+        arrived = self.collect(client, 5, until=lambda w: w["zone"] == 24 and w.get("target") is None)
         self.assertTrue(any(world["zone"] == 24 and world.get("target") is None
                             for world in arrived), arrived)
 

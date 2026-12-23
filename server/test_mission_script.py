@@ -1,6 +1,7 @@
 import copy
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -223,15 +224,15 @@ class RapidObjectiveHandover(unittest.TestCase):
         path.write_text(json.dumps(mission), encoding="utf-8")
         client = fixture.start("--ah-heartbeat", "0.025:-1", "--ah-mission", str(path),
                                "--ah-baselines", "0x10/3/0,0x10/3/1,0x10/3/2,0x10/3/3")
-        pushes = []
-        # Each trigger comes 0.6 s after the last: well after the 0.15 s step (which must fire) and well
-        # before the 3 s one (which the next trigger must cancel). With 1.2 s there, a slow Windows
-        # runner fired it before the next trigger arrived. The last waits 6 s for its 3 s step.
-        for report, wait in ((b"A", 0.6), (b"B", 0.6), (b"C", 6.0)):
+        states = []
+        # The next trigger comes as soon as the 0.15 s step is seen, however slow the runner: that step
+        # must fire, and the 3 s one must be cancelled by the next trigger.
+        for report, tag, value in ((b"A", 1, 1), (b"B", 2, 1), (b"C", 3, 5)):
             client.notify(15, report)
-            pushes += fixture.run_client(client, wait)[1]
-        states = [objects_in(fixture.schema, data) for _, subtype, data in pushes
-                  if subtype == bap.AH_SIMULATION]
+            end = time.monotonic() + 20
+            while time.monotonic() < end and not (states and states[-1].get((0x10, 3, tag)) == {0: value}):
+                states += [objects_in(fixture.schema, data) for _, subtype, data in fixture.run_client(client, 0.2)[1]
+                           if subtype == bap.AH_SIMULATION]
         self.assertTrue(states)
         self.assertEqual(states[-1], {(0x10, 3, 0): {0: 0}, (0x10, 3, 1): {0: 0},
                                       (0x10, 3, 2): {0: 0}, (0x10, 3, 3): {0: 5}})

@@ -8,7 +8,7 @@ on:
     paths: ['native/**', '.github/workflows/native.yml']
 
 concurrency:
-  group: native-${{ github.event.pull_request.number || github.sha }}
+  group: native-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
