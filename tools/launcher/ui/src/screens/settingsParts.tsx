@@ -4,11 +4,12 @@
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 
-export const SETTINGS_TABS = [{ id: "display", label: "Display" }, { id: "controls", label: "Controls" }, { id: "game", label: "Game" }] as const;
+export const SETTINGS_TABS = [{ id: "display", label: "Display" }, { id: "controls", label: "Controls" }, { id: "game", label: "Game" }, { id: "servers", label: "Servers" }] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
 // What every settings page gets from the app.
 export interface SettingsNav {
+  servers: boolean;            // the Servers page is there (InitState.serversPage)
   onTab: (tab: SettingsTab) => void;
   onBack: () => void;
   onOther: () => void;         // the launcher's own Settings screen, for the groups that have no page here yet
@@ -17,13 +18,13 @@ export interface SettingsNav {
 export interface Option<T> { value: T; label: string }
 
 // `dirty`: the page has changes that are not saved. The tabs wait for Save or Cancel, so none is lost by a click.
-export function SettingsFrame({ tab, dirty, ready, nav, onSave, children }: { tab: SettingsTab; dirty: boolean; ready: boolean; nav: SettingsNav; onSave: () => void; children: ReactNode }) {
+export function SettingsFrame({ tab, dirty, ready, nav, onSave, note = "They apply the next time you start the game.", children }: { tab: SettingsTab; dirty: boolean; ready: boolean; nav: SettingsNav; onSave: () => void; note?: string; children: ReactNode }) {
   return (
     <main className="min-h-screen bg-background p-6 text-foreground">
       <h1 className="text-xl font-semibold">Settings</h1>
-      <p className="mb-4 mt-1 text-sm text-muted">They apply the next time you start the game.</p>
+      <p className="mb-4 mt-1 text-sm text-muted">{note}</p>
       <nav aria-label="Settings" className="mb-4 flex flex-wrap gap-2">
-        {SETTINGS_TABS.map((t) => (
+        {SETTINGS_TABS.filter((t) => t.id !== "servers" || nav.servers).map((t) => (
           <Button
             key={t.id}
             size="sm"

@@ -186,6 +186,28 @@ int main() {
         EXPECT(has(encodeGameMessage(a.game, false, true, ""), R"("unsupported":["native"])") && has(encodeGameMessage(a.game, false, true, ""), R"("native":true)"));
         EXPECT(!has(encodeGameMessage(a.game, true, true, ""), "unsupported") && has(encodeGameMessage(a.game, true, true, ""), R"("type":"state/game")"));
 
+        // the Servers page
+        EXPECT(parseClientAction(R"({"type":"settings/get-servers"})").type == ActionType::GetServers);
+        a = parseClientAction(R"({"type":"settings/set-servers","payload":{"servers":"local"}})");
+        EXPECT(a.type == ActionType::SetServers && a.servers == Servers::Local);
+        EXPECT(parseClientAction(R"({"type":"settings/set-servers","payload":{"servers":"hosted"}})").servers == Servers::Hosted);
+        for (const char* bad : {R"({"servers":"test"})", R"({"servers":1})", "{}"}) {
+            EXPECT(parseClientAction(std::string(R"({"type":"settings/set-servers","payload":)") + bad + "}").type == ActionType::Invalid);
+        }
+        a = parseClientAction(R"({"type":"settings/rename-guardian","payload":{"name":"Ada_1"}})");
+        EXPECT(a.type == ActionType::RenameGuardian && a.name == "Ada_1");
+        for (const char* bad : {R"({"name":"ab"})", R"({"name":"Ada Two"})", R"({"name":"d1t_ABCDEFGHJKMNPQRSTVWXYZ0123456789"})", R"({"name":5})", "{}"}) {
+            EXPECT(parseClientAction(std::string(R"({"type":"settings/rename-guardian","payload":)") + bad + "}").type == ActionType::Invalid);
+        }
+        ServersSnapshot sv;
+        sv.servers = Servers::Local;
+        sv.guardian = "Ada_1";
+        sv.error = "x d1t_ABCDEFGHJKMNPQRSTVWXYZ0123456789";
+        const std::string servers = encodeServersMessage(sv);
+        EXPECT(has(servers, R"("type":"state/servers")") && has(servers, R"("servers":"local")") && has(servers, R"("guardian":"Ada_1")") && !has(servers, "ABCDEFGH"));
+        sv.guardian = "not a name";
+        EXPECT(has(encodeServersMessage(sv), R"("guardian":"")"));
+
         for (const char* t : {"settings", "setup", "report-send", "report-save", "activities", "known-issues"}) {
             a = parseClientAction(std::string(R"({"type":"home/open","payload":{"target":")") + t + R"("}})");
             EXPECT(a.type == ActionType::HomeOpen && a.target == t);

@@ -10,7 +10,7 @@ afterEach(cleanup);
 
 const saved: GameState = { discord: true, native: false, towerNpcs: true, startItems: false, saved: false, error: "" };
 const none = () => undefined;
-const nav = { onTab: none, onBack: none, onOther: none };
+const nav = { servers: true, onTab: none, onBack: none, onOther: none };
 const NATIVE = "Run without the emulator (experimental)";
 const TOWER = "Tower characters (This PC)";
 

@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { useEffect, useState } from "react";
 import { listenToHost, postClientAction } from "@/bridge/host";
-import { parseHostMessage, type ClientAction, type ControlsState, type DisplayState, type GameState, type InfoState, type InitState, type UpdateState } from "@/bridge/messages";
+import { parseHostMessage, type ClientAction, type ControlsState, type DisplayState, type GameState, type ServersState, type InfoState, type InitState, type UpdateState } from "@/bridge/messages";
 import { ControlsScreen } from "@/screens/ControlsScreen";
 import { DisplayScreen } from "@/screens/DisplayScreen";
 import { GameScreen } from "@/screens/GameScreen";
 import { noFriends, type FriendsView } from "@/screens/FriendsPanel";
 import { HomeScreen } from "@/screens/HomeScreen";
+import { ServersScreen } from "@/screens/ServersScreen";
 import type { SettingsNav, SettingsTab } from "@/screens/settingsParts";
 import { UpdateScreen } from "@/screens/UpdateScreen";
 
@@ -29,6 +30,7 @@ export default function App() {
     releaseLabel: "Project Tiger",
     testerMode: true,
     serversMode: "hosted",
+    serversPage: false,
   });
   const [update, setUpdate] = useState<UpdateState>(initialUpdate);
   const [info, setInfo] = useState<InfoState | null>(null);  // set once the host sends state/info: the home screen
@@ -37,6 +39,7 @@ export default function App() {
   const [display, setDisplay] = useState<DisplayState | null>(null);
   const [controls, setControls] = useState<ControlsState | null>(null);
   const [game, setGame] = useState<GameState | null>(null);
+  const [servers, setServers] = useState<ServersState | null>(null);
   const [tab, setTab] = useState<SettingsTab | null>(null);  // the settings page that is open; null: the home
 
   useEffect(() => listenToHost((raw) => {
@@ -47,6 +50,7 @@ export default function App() {
     if (message?.type === "state/display") setDisplay(message.payload);
     if (message?.type === "state/controls") setControls(message.payload);
     if (message?.type === "state/game") setGame(message.payload);
+    if (message?.type === "state/servers") setServers(message.payload);
     if (message?.type === "state/friends") {
       const p = message.payload;
       setFriends((old) => (p.friends
@@ -64,6 +68,7 @@ export default function App() {
     setDisplay(null);
     setControls(null);
     setGame(null);
+    setServers(null);
     setTab(next);
     postClientAction({ type: `settings/get-${next}` });
   };
@@ -72,6 +77,7 @@ export default function App() {
     else postClientAction(action);
   };
   const nav: SettingsNav = {
+    servers: init.serversPage,
     onTab: openTab,
     onBack: () => setTab(null),
     onOther: () => { setTab(null); postClientAction({ type: "home/open", payload: { target: "settings" } }); },
@@ -79,6 +85,7 @@ export default function App() {
   if (info && tab === "display") return <DisplayScreen state={display} onAction={postClientAction} nav={nav} />;
   if (info && tab === "controls") return <ControlsScreen state={controls} onAction={postClientAction} nav={nav} />;
   if (info && tab === "game") return <GameScreen state={game} onAction={postClientAction} nav={nav} />;
+  if (info && tab === "servers") return <ServersScreen state={servers} onAction={postClientAction} nav={nav} />;
   if (info) return <HomeScreen info={info} friends={friends} releaseLabel={init.releaseLabel} testerMode={init.testerMode} onAction={homeAction} />;
   return <UpdateScreen state={update} releaseLabel={init.releaseLabel} onAction={postClientAction} />;
 }

@@ -10,7 +10,7 @@ afterEach(cleanup);
 
 const saved: ControlsState = { pcLayout: true, kbmPrompts: true, invertY: false, lookSens: "", adsSens: "0.6", saved: false, error: "" };
 const none = () => undefined;
-const nav = { onTab: none, onBack: none, onOther: none };
+const nav = { servers: true, onTab: none, onBack: none, onOther: none };
 const box = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 const save = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
 

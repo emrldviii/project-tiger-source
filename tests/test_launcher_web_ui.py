@@ -44,7 +44,7 @@ class Contract(unittest.TestCase):
             self.assertTrue(callable(getattr(L.Launcher, method, None)), f"{kind}: Launcher.{method} is missing")
 
     def test_host_messages_have_the_fields_messages_ts_declares(self):
-        self.assertEqual(set(ts_union("HostMessage")), {"init", "state/update", "state/info", "state/display", "state/controls", "state/game", "state/friends"})
+        self.assertEqual(set(ts_union("HostMessage")), {"init", "state/update", "state/info", "state/display", "state/controls", "state/game", "state/servers", "state/friends"})
         got = {
             "InitState": json.loads(B.init_message("1.2.3", "Tester release 1.2.3", True, "hosted"))["payload"],
             "UpdateState": json.loads(B.update_message("updating", "download", 5, 10, "1.2.4"))["payload"],
@@ -58,6 +58,7 @@ class Contract(unittest.TestCase):
         controls = json.loads(B.controls_message({}))["payload"]
         self.assertEqual(set(controls), ts_fields("ControlsSettings") | {"saved", "error"})
         self.assertEqual(set(B.controls_from_env({})), ts_fields("ControlsSettings"))
+        self.assertEqual(set(json.loads(B.servers_message("hosted", ""))["payload"]), ts_fields("ServersState"))
         game = json.loads(B.game_message({}, True, False, mac=True))["payload"]
         self.assertEqual(set(game), ts_fields("GameSettings") | {"unsupported", "saved", "error"})
         self.assertEqual(set(B.GAME_KEYS), ts_fields("GameSettings"))
@@ -317,6 +318,65 @@ class Host(unittest.TestCase):
         w = self.fake()
         w.save_page = lambda upd: L.Launcher.save_page(w, upd)
         return w
+
+    KEY = "d1t_ABCDEFGHJKMNPQRSTVWXYZ0123456789"
+
+    def servers_window(self, account=None, key=KEY):
+        w = self.fake(queue=[])
+        w.rb_local.isChecked.return_value = False
+        w.ui_get_servers = lambda *a, **kw: L.Launcher.ui_get_servers(w, *a, **kw)
+        for p in (patch.object(L, "read_account_cache", return_value=account), patch.object(L, "read_key", return_value=key)):
+            p.start()
+            self.addCleanup(p.stop)
+        return w
+
+    def shown(self, w):
+        return json.loads(w.ui_send.call_args.args[0])["payload"]
+
+    def test_the_servers_choice_is_kept_and_waits_for_the_game(self):
+        for bad in ("test", None, 1):
+            self.assertIsNone(B.parse_action(json.dumps({"type": "settings/set-servers", "payload": {"servers": bad}}))[0], bad)
+        w = self.servers_window()
+        L.Launcher.ui_set_servers(w, {"servers": "local"})
+        w.rb_local.setChecked.assert_called_once_with(True)
+        w.qs.setValue.assert_called_once_with("servers", "local")
+        self.assertEqual(self.shown(w)["notice"], "Saved.")
+        w = self.servers_window()
+        w.proc = object()
+        L.Launcher.ui_set_servers(w, {"servers": "local"})
+        w.rb_local.setChecked.assert_not_called()
+        self.assertEqual(self.shown(w)["error"], "Stop the game first.")
+
+    def test_the_guardian_name_is_changed_with_the_saved_key_which_stays_on_the_host(self):
+        for bad in ("ab", "Ada Two", self.KEY, 5, None):
+            self.assertIsNone(B.parse_action(json.dumps({"type": "settings/rename-guardian", "payload": {"name": bad}}))[0], bad)
+        ada = {"name": "Ada_1", "account": "a0123456789ab"}
+        for ans, field, text in (
+                ({"result": "ok", "account": {**ada, "name": "Bob"}}, "notice", "Name changed."),
+                ({"result": "rejected", "message": "That name is taken."}, "error", "That name is taken."),
+                ({"result": "rejected", "message": "no " + self.KEY}, "error", "[redacted]"),
+                ({"result": "key_refused"}, "error", "The servers did not accept the sign-in saved on this PC, so the name was not changed."),
+                ({"result": "too_many", "retry": 2, "status": 429}, "error", "You have asked too many times in a row. Try again in 2 minutes."),
+                (None, "error", "Can't reach d1reimagined.com. Check your internet connection and try again.")):
+            w = self.servers_window(ada)
+            w.ui_call = lambda fn, args, then, a=ans: (self.assertEqual((fn, args), (L.account_request, ("PUT", self.KEY, "Bob"))), then(a))
+            L.Launcher.ui_rename_guardian(w, {"name": "Bob"})
+            self.assertEqual(self.shown(w)[field], text)
+            self.assertEqual(w.set_account.called, bool(ans) and ans["result"] == "ok")
+            for call in w.ui_send.call_args_list + w.say.call_args_list:              # neither the page nor the log ever gets the key
+                self.assertNotIn("d1t_", str(call))
+            self.assertNotIn("Bob", str(w.say.call_args_list))                       # nor the log the name
+
+    def test_the_servers_page_never_asks_for_a_key(self):
+        w = self.servers_window({"name": "Ada_1", "account": "a0123456789ab"}, key="")
+        L.Launcher.ui_get_servers(w)
+        self.assertEqual((self.shown(w)["guardian"], self.shown(w)["renameWhy"]), ("Ada_1", L.RENAME_BLOCKED))
+        L.Launcher.ui_rename_guardian(w, {"name": "Bob"})
+        w.ui_call.assert_not_called()
+        self.assertEqual(self.shown(w)["error"], L.RENAME_BLOCKED)
+        self.assertNotRegex(L.RENAME_BLOCKED, r"(?i)\bkey\b")
+        self.assertNotIn("masked", ts_fields("ServersState"))
+        self.assertFalse([f for f in ts_fields("ServersState") if "key" in f.lower()])
 
     GAME = {"discord": True, "native": True, "towerNpcs": False, "startItems": True}
 

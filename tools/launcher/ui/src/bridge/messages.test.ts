@@ -18,7 +18,7 @@ const update = {
 describe("parseHostMessage", () => {
   it("accepts the typed update and init messages", () => {
     expect(parseHostMessage({ type: "state/update", payload: update })).toEqual({ type: "state/update", payload: update });
-    const init = { version: "0.1.9", releaseLabel: "Tester release 0.1.9", testerMode: true, serversMode: "hosted" };
+    const init = { version: "0.1.9", releaseLabel: "Tester release 0.1.9", testerMode: true, serversMode: "hosted", serversPage: true };
     expect(parseHostMessage({ type: "init", payload: init })).toEqual({ type: "init", payload: init });
   });
 
@@ -77,6 +77,16 @@ describe("state/game", () => {
     expect(parseHostMessage({ type: "state/game", payload: { ...g, unsupported: ["native"] } })).not.toBeNull();
     for (const bad of [{ discord: "1" }, { unsupported: ["discord"] }, { startItems: undefined }, { error: 5 }]) {
       expect(parseHostMessage({ type: "state/game", payload: { ...g, ...bad } })).toBeNull();
+    }
+  });
+});
+
+describe("state/servers", () => {
+  it("accepts the page's state and rejects bad shapes", () => {
+    const s = { servers: "hosted", thisPcWhy: "", guardian: "Ada", renameWhy: "", notice: "", error: "" };
+    expect(parseHostMessage({ type: "state/servers", payload: s })).toEqual({ type: "state/servers", payload: s });
+    for (const bad of [{ servers: "test" }, { guardian: null }, { error: 1 }, { thisPcWhy: undefined }]) {
+      expect(parseHostMessage({ type: "state/servers", payload: { ...s, ...bad } })).toBeNull();
     }
   });
 });

@@ -189,6 +189,7 @@ struct App {
     d1l::AccountAnswer accountAnswer;     // the answer of request accountAnswerGen (relayLock)
     unsigned accountAnswerGen = 0;
     bool keyDialog = false;        // the dialog on screen has "Enter key" as button 2
+    bool pageRename = false;       // the PUT under way is the Servers page's: its answer goes there, not to the ImGui dialog
     bool startOverAsked = false;   // the "Start over as a new Guardian" confirm is on screen (button 3 clears the marker)
     bool accountRetryOffered = false;  // the first-run "Can't check your Guardian name" dialog is on screen (button 4: Retry)
     bool retryPlayAsked = false;       // Retry was pressed: Play again (run after the frame)
@@ -1740,6 +1741,9 @@ void accountRequest(bool put, std::string name, std::string start) {
 }
 
 void requestAddress();
+#ifdef D1L_WEBVIEW_UI
+void postServersPage(const std::string& notice, const std::string& error);
+#endif
 
 // Before the address: who is this? On the hosted servers (Our servers and the Test server) the Play first asks for the account; a failed answer never blocks the Play.
 void requestAccount() {
@@ -1747,6 +1751,7 @@ void requestAccount() {
         requestAddress();
         return;
     }
+    app.pageRename = false;
     app.accountStage = true;
     app.phase = Phase::Checking;
     logEvent(L"account request started (our servers)");
@@ -1781,6 +1786,20 @@ void accountDone(unsigned gen, bool put) {
     d1l::RelayAnswer refused;  // the existing "Your key was not accepted" dialog
     refused.result = d1l::RelayResult::KeyRefused;
     refused.status = 401;
+#ifdef D1L_WEBVIEW_UI
+    if (put && app.pageRename) {  // the Servers page asked
+        app.pageRename = false;
+        switch (answer.result) {
+        case d1l::AccountResult::Ok:
+            setAccount(answer.account);
+            postServersPage("Name changed.", "");
+            return;
+        case d1l::AccountResult::Rejected: postServersPage("", answer.message); return;
+        case d1l::AccountResult::KeyRefused: postServersPage("", "The servers did not accept the sign-in saved on this PC, so the name was not changed."); return;
+        default: postServersPage("", d1l::accountFailedText(answer)); return;
+        }
+    }
+#endif
     if (put) {
         if (!d1l_account::isOpen()) return;
         switch (answer.result) {
@@ -2493,6 +2512,27 @@ void postWebUiState() {
     }
 }
 
+// Why the Servers page cannot change the Guardian's name now ("" when it can). It never asks for a key: our servers need none from the player.
+std::string renameBlocked() {
+    if (localServersActive()) return "Not available while you play on your own local servers.";
+    std::string key = d1_hosted::loadKey();
+    const bool none = key.empty();
+    d1_hosted::wipe(key);
+    return none ? "The name cannot be changed from this PC right now." : "";
+}
+
+void postServersPage(const std::string& notice, const std::string& error) {
+    if (!app.webUi) return;
+    d1l::ServersSnapshot s;
+    s.servers = d1_hosted::servers(d1l_wizard::testerMode());
+    s.thisPcWhy = d1l::thisPcBlockedReason(d1_hosted::underWine());
+    s.guardian = d1l_settings::savedGuardianName();
+    s.renameWhy = renameBlocked();
+    s.notice = notice;
+    s.error = error;
+    app.webUi->postMessageJson(d1l::encodeServersMessage(s));
+}
+
 bool webHomeShown();
 void syncWebHome();
 void loadDiscordState();
@@ -2580,6 +2620,30 @@ void webUiMessage(const std::string& json) {
         loadDiscordState();
         app.webUi->postMessageJson(d1l::encodeGameMessage(d1l::settingsFromKnobs(d1l::parseKnobs(readFile(file))), webHasNative(), ok,
                                                          ok ? "" : "The settings file could not be written."));
+        break;
+    }
+    case d1l::ActionType::GetServers:
+        postServersPage("", "");
+        break;
+    case d1l::ActionType::SetServers: {
+        if (app.phase != Phase::Choose || !webHomeShown()) break;
+        const std::string blocked = action.servers == d1l::Servers::Local ? d1l::thisPcBlockedReason(d1_hosted::underWine()) : "";
+        std::string error;
+        if (!blocked.empty()) error = blocked;
+        else if (d1_hosted::saveServers(action.servers, error)) d1l_wizard::reloadServers();
+        logEvent(error.empty() ? L"settings: servers changed" : L"settings: the servers choice was not changed");
+        postWebUiState();  // Setup's state and Missions & strikes follow the choice
+        postServersPage(error.empty() ? "Saved." : "", error);
+        break;
+    }
+    case d1l::ActionType::RenameGuardian: {
+        if (app.phase != Phase::Choose || !webHomeShown()) break;
+        if (const std::string why = renameBlocked(); !why.empty()) {
+            postServersPage("", why);
+            break;
+        }
+        app.pageRename = true;
+        accountRequest(true, action.name, {});
         break;
     }
     case d1l::ActionType::TestTool:
@@ -2984,6 +3048,7 @@ void runPending() {
         }
     }
     if (d1l_account::Submit sub; d1l_account::takeSubmit(sub)) {  // Create / Save name was pressed: the request is made off the UI thread
+        app.pageRename = false;
         accountRequest(true, sub.name, sub.start);
         invalidate();
     }

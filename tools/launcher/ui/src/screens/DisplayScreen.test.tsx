@@ -12,7 +12,7 @@ afterEach(cleanup);
 const saved: DisplayState = { width: 1920, height: 1080, fullscreen: "", fps: -1, guard: 0, floorFps: 0, showFps: false, fps60: false, saved: false, error: "" };
 const settings = { width: 1920, height: 1080, fullscreen: "", fps: -1, guard: 0, floorFps: 0, showFps: false, fps60: false };
 const none = () => undefined;
-const nav = { onTab: none, onBack: none, onOther: none };
+const nav = { servers: true, onTab: none, onBack: none, onOther: none };
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 
 describe("DisplayScreen", () => {

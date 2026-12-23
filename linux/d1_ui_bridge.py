@@ -28,6 +28,9 @@ HANDLERS = {
     "settings/save-controls": "ui_save_controls",
     "settings/get-game": "ui_get_game",
     "settings/save-game": "ui_save_game",
+    "settings/get-servers": "ui_get_servers",
+    "settings/set-servers": "ui_set_servers",
+    "settings/rename-guardian": "ui_rename_guardian",
     "tools/teleport": "ui_tools_teleport",
     "tools/open-items": "ui_tools_open_items",
     "friends/action": "ui_friends_action",
@@ -99,6 +102,10 @@ def parse_action(text):
         return None, controls_problem(p)
     if kind == "settings/save-game" and not all(isinstance(p.get(k), bool) for k in GAME_KEYS):
         return None, "settings/save-game requires every Game setting"
+    if kind == "settings/set-servers" and p.get("servers") not in ("hosted", "local"):
+        return None, "settings/set-servers requires payload.servers of hosted or local"
+    if kind == "settings/rename-guardian" and not name_ok(p.get("name")):
+        return None, "settings/rename-guardian requires a valid payload.name"
     if kind == "tools/teleport" and not isinstance(p.get("enabled"), bool):
         return None, "tools/teleport requires payload.enabled"
     if kind == "friends/action":
@@ -235,7 +242,7 @@ def message(kind, payload):
 
 def init_message(version, release_label, tester_mode, servers_mode):
     return message("init", {"version": sanitize(version), "releaseLabel": sanitize(release_label), "testerMode": bool(tester_mode),
-                            "serversMode": servers_mode if servers_mode in ("hosted", "local") else "hosted"})
+                            "serversMode": servers_mode if servers_mode in ("hosted", "local") else "hosted", "serversPage": True})
 
 
 def info_message(rotation="", players="", status="", news="", teleport=False, language=1, setup="", setup_state="", setup_next="", setup_hint="",
@@ -272,6 +279,12 @@ def game_to_env(p):
     """The settings file lines for a checked settings/save-game payload, less Discord's (discord_lines in d1-launcher.py); "" removes the line."""
     return {"D1_LAUNCHER_NATIVE": "1" if p["native"] else "", "D1_LAUNCHER_TOWER_NPCS": "" if p["towerNpcs"] else "0",
             "D1_LAUNCHER_START_ITEMS": "1" if p["startItems"] else ""}
+
+
+def servers_message(servers, guardian, rename_why="", notice="", error=""):
+    """The state/servers message (ServersState in messages.ts). There is no field for the tester key, on purpose."""
+    return message("state/servers", {"servers": "local" if servers == "local" else "hosted", "thisPcWhy": "", "guardian": guardian if name_ok(guardian) else "",
+                                     "renameWhy": sanitize(rename_why), "notice": sanitize(notice), "error": sanitize(error)})
 
 
 def byte_text(n):

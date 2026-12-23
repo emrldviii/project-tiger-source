@@ -147,6 +147,7 @@ std::string encodeInitMessage(const InitSnapshot& init) {
     payload["version"] = Json::string(sanitizeBridgeText(init.version));
     payload["releaseLabel"] = Json::string(sanitizeBridgeText(init.releaseLabel));
     payload["testerMode"] = Json::boolean(init.testerMode);
+    payload["serversPage"] = Json::boolean(init.testerMode);  // as the ImGui Servers tab
     payload["serversMode"] = Json::string(serversKnobValue(init.serversMode));
 
     Json msg = Json::object();
@@ -388,6 +389,20 @@ std::string encodeGameMessage(const LauncherSettings& s, bool hasNative, bool sa
     payload["error"] = Json::string(sanitizeBridgeText(error));
     Json msg = Json::object();
     msg["type"] = Json::string("state/game");
+    msg["payload"] = std::move(payload);
+    return msg.dump(0);
+}
+
+std::string encodeServersMessage(const ServersSnapshot& s) {
+    Json payload = Json::object();
+    payload["servers"] = Json::string(s.servers == Servers::Local ? "local" : "hosted");
+    payload["thisPcWhy"] = Json::string(sanitizeBridgeText(s.thisPcWhy));
+    payload["guardian"] = Json::string(accountNameOk(s.guardian) ? s.guardian : std::string());
+    payload["renameWhy"] = Json::string(sanitizeBridgeText(s.renameWhy));
+    payload["notice"] = Json::string(sanitizeBridgeText(s.notice));
+    payload["error"] = Json::string(sanitizeBridgeText(s.error));
+    Json msg = Json::object();
+    msg["type"] = Json::string("state/servers");
     msg["payload"] = std::move(payload);
     return msg.dump(0);
 }
@@ -648,6 +663,32 @@ BridgeAction parseClientAction(std::string_view jsonText) {
     if (kind == "settings/save-game") {
         act.error = gameFromJson(doc.find("payload"), act.game);
         if (act.error.empty()) act.type = ActionType::SaveGame;
+        return act;
+    }
+    if (kind == "settings/get-servers") {
+        act.type = ActionType::GetServers;
+        return act;
+    }
+    if (kind == "settings/set-servers") {
+        const Json* payload = doc.find("payload");
+        const Json* to = payload ? payload->find("servers") : nullptr;
+        if (!to || !to->isString() || (to->asString() != "hosted" && to->asString() != "local")) {
+            act.error = "settings/set-servers requires payload.servers of hosted or local";
+            return act;
+        }
+        act.type = ActionType::SetServers;
+        act.servers = to->asString() == "local" ? Servers::Local : Servers::Hosted;
+        return act;
+    }
+    if (kind == "settings/rename-guardian") {
+        const Json* payload = doc.find("payload");
+        const Json* to = payload ? payload->find("name") : nullptr;
+        if (!to || !to->isString() || !accountNameOk(to->asString())) {
+            act.error = "settings/rename-guardian requires a valid payload.name";
+            return act;
+        }
+        act.type = ActionType::RenameGuardian;
+        act.name = to->asString();
         return act;
     }
     if (kind == "tools/teleport" || kind == "tools/open-items") {
