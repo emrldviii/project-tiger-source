@@ -2,8 +2,10 @@
 """Settings > "Match my monitor" (D1_FPS=monitor) on Linux and macOS, offline: the start scripts turn it into a number as the Windows launcher
 does (monitorFpsCap and resolveMonitorFps in tools/launcher/src/session.cpp)."""
 from pathlib import Path
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,8 +23,11 @@ class MonitorRate(unittest.TestCase):
         """D1_FPS in the game's environment, after the script's own lines and a profile with the default 60."""
         sets = "".join(f"export {k}={v!r}\n" for k, v in (("D1_FPS", fps), ("D1_LAUNCHER_MONITOR_HZ", hz)) if v is not None)
         code = ("set -euo pipefail\n" + sets + _func(text, "resolve_monitor_fps") + "\n}\nresolve_monitor_fps\nexport_discord_knobs() { :; }\n" + _func(text, "apply_emu_env")
-                 + "\n}\napply_emu_env /dev/stdin\nprintenv D1_FPS\n")
-        r = subprocess.run([BASH, "-c", code], input="D1_FPS=60\n", capture_output=True, text=True, timeout=30, env={"PATH": "/usr/bin:/bin"})
+                 + "\n}\napply_emu_env emulator.env\nprintenv D1_FPS\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("D1_")}
+        with tempfile.TemporaryDirectory() as tmp:          # a real file, by its name: the Windows runner's bash has no /dev/stdin
+            (Path(tmp) / "emulator.env").write_text("D1_FPS=60\n", encoding="utf-8", newline="\n")
+            r = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30, cwd=tmp, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
 
