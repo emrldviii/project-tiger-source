@@ -825,6 +825,17 @@ u64 d1vk_mem_table(void) { return vk.table_dev; }
 void d1vk_sync_memory(void) { sync_memory(); }
 
 // ------------------------------------------------------------------------------------------
+// Is this one of FUNCS that takes a device, queue or command buffer? Only those may come from
+// vkGetDeviceProcAddr: the driver answers NULL for the others, but a layer (frame generation, an
+// overlay) can hand out its own hook, which then gets the loader's handle instead of the one it knows
+// and says, for one, that the GPU can't present to the window.
+static int device_level(const char* name) {
+    static const char* const inst[] = {"vkGetPhysicalDevice", "vkEnumerate", "vkCreateInstance", "vkCreateDevice"};
+    for (unsigned i = 0; i < sizeof inst / sizeof *inst; i++)
+        if (!strncmp(name, inst[i], strlen(inst[i]))) return 0;
+    return 1;
+}
+
 static int dev_init(void) {
     void* lib = dlopen("libvulkan.so.1", RTLD_NOW);
     if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW);
@@ -940,7 +951,7 @@ static int dev_init(void) {
     CK(vkCreateDevice(vk.pd, &dci, NULL, &vk.dev));
     // the device's own functions, without the loader's step in between
     PFN_vkGetDeviceProcAddr gdpa = (PFN_vkGetDeviceProcAddr)gipa(vk.inst, "vkGetDeviceProcAddr");
-#define X(n) { PFN_vkVoidFunction f = gdpa ? gdpa(vk.dev, #n) : NULL; if (f) n = (PFN_##n)f; }
+#define X(n) { PFN_vkVoidFunction f = gdpa && device_level(#n) ? gdpa(vk.dev, #n) : NULL; if (f) n = (PFN_##n)f; }
     FUNCS(X)
 #undef X
     vk.timeline = f12.timelineSemaphore;
@@ -985,8 +996,8 @@ static int dev_init(void) {
 static int win_init(void) {
     if (d1_window_vk_surface(vk.inst, &vk.surface)) { d1_log("[vk] could not create a window surface"); return -1; }
     VkBool32 pres = 0;
-    vkGetPhysicalDeviceSurfaceSupportKHR(vk.pd, vk.qfam, vk.surface, &pres);
-    if (!pres) { d1_log("[vk] %s cannot present to this window from its drawing queue", vk.name); return -1; }
+    VkResult sr = vkGetPhysicalDeviceSurfaceSupportKHR(vk.pd, vk.qfam, vk.surface, &pres);
+    if (sr || !pres) { d1_log("[vk] %s cannot present to this window from its drawing queue (%d)", vk.name, sr); return -1; }
     // swapchain format: BGRA8, sRGB preferred (the game's display buffers are sRGB)
     VkSurfaceFormatKHR fm[256];
     u32 nfm = 256;

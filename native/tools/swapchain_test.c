@@ -67,6 +67,11 @@ static void check(VkResult first, VkResult second, int attempts) {
     assert(idx == (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR ? 1 : UINT32_MAX));
 }
 int main(void) {
+    // which functions may be asked of vkGetDeviceProcAddr (a layer can answer for the others wrongly)
+    assert(!device_level("vkGetPhysicalDeviceSurfaceSupportKHR") && !device_level("vkGetPhysicalDeviceFormatProperties"));
+    assert(!device_level("vkEnumeratePhysicalDevices") && !device_level("vkCreateInstance") && !device_level("vkCreateDevice"));
+    assert(device_level("vkGetDeviceQueue") && device_level("vkCreateSwapchainKHR") && device_level("vkQueuePresentKHR") && device_level("vkCmdDraw"));
+
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR = caps;
     vkCreateSwapchainKHR = create;
     vkGetSwapchainImagesKHR = images;
