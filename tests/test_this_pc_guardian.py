@@ -250,6 +250,8 @@ class StoreDirTests(unittest.TestCase):
             for script in ("linux/d1-linux.sh", "macos/d1-mac.sh"):
                 r = subprocess.run([find_bash(), str(ROOT / script), "store-dir", "orbit"], capture_output=True, text=True, timeout=60, env=env)
                 self.assertEqual((r.returncode, r.stdout.strip()), (0, f"{tmp}/.d1reimagined/player-store"), (script, r.stderr))
+                r = subprocess.run([find_bash(), str(ROOT / script), "store-dir", "orbit"], capture_output=True, text=True, timeout=60, env={**env, "D1_STORE_SUFFIX": "-test"})
+                self.assertEqual(r.stdout.strip(), f"{tmp}/.d1reimagined/player-store-test", script)
             out = Path(tmp) / "profile"
             subprocess.run([sys.executable, "-I", str(ROOT / "macos" / "d1-profile.py"), str(ROOT / "tools/launcher/session-base.env"), str(out), f"REPO={ROOT}", "FIXTURES=/f",
                             f"PROFILES={ROOT}/ps4/profiles", "RUN=/r", "BIN=/b", "STAGING=/s", "ROOT=/x", "TOOLS=/t", "WORKSPACE=/w"], check=True, capture_output=True, timeout=60)
@@ -257,6 +259,24 @@ class StoreDirTests(unittest.TestCase):
             # with no Guardian saved the servers offer the game's character creation: this is what Start over counts on, on all three systems
             self.assertIn("D1_CREATE_IF_NEW=1", server)
             self.assertIn("D1_STORE=1", server)
+
+
+@unittest.skipUnless(find_bash(), "needs bash")
+class TestServerStoreTests(unittest.TestCase):
+    """The Test server on This PC has its own Guardian (D1_STORE_SUFFIX=-test from the launcher) on Linux and macOS, as on Windows."""
+
+    def test_the_servers_get_the_folder_with_the_suffix_and_this_pc_keeps_its_own(self):
+        for script in (LINUX_SH, MAC_SH):
+            text = script.read_text(encoding="utf-8")
+            (line,) = [x for x in text.splitlines() if "D1_STORE_SUFFIX" in x and "export D1_STORE_DIR=" in x]
+            run = text[text.index("\ncmd_run() {"):]
+            self.assertLess(run.index('done < "$out/profile/server.env"'), run.index(line), script.name)      # after the profile, which unsets D1_STORE_DIR
+            self.assertLess(run.index(line), run.index("/d1-responder\" --bind"), script.name)               # before the servers start
+            for before, want in (("", "/h/.d1reimagined/player-store"), ("D1_STORE_DIR=/other/store", "/other/store")):
+                for suffix in ("", "-test"):
+                    code = f'set -euo pipefail\nHOME=/h\n{before}\nD1_STORE_SUFFIX="{suffix}"\n{line}\nprintf "%s" "${{D1_STORE_DIR:-unset}}"\n'
+                    r = subprocess.run([find_bash(), "-c", code], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+                    self.assertEqual((r.returncode, r.stdout), (0, want + suffix if suffix else (want if before else "unset")), (script.name, r.stderr))
 
 
 if __name__ == "__main__":

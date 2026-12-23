@@ -390,6 +390,8 @@ EOF
         [[ -n "$kv" ]] || continue; k="${kv%%=*}"; v="${kv#*=}"
         if [[ -z "$v" ]]; then unset "$k"; else export "$k=$v"; fi
     done < "$out/profile/server.env"
+    # D1_STORE_SUFFIX (the launcher's "Test server on This PC"): a Guardian of its own, in the store folder with the suffix added (as d1-linux.sh)
+    [[ -n "${D1_STORE_SUFFIX:-}" ]] && export D1_STORE_DIR="${D1_STORE_DIR:-$HOME/.d1reimagined/player-store}$D1_STORE_SUFFIX"
     # D1_CREATE_GUARDIAN=1: the game's own character creation at sign-in, until a Guardian has been created, instead of the ready-made
     # Titan (the same opt-in as linux/d1-linux.sh; the responder's D1_CREATE_IF_NEW; after the profile, so its lines cannot turn it off)
     if [[ "${D1_CREATE_GUARDIAN:-}" == 1 ]]; then
@@ -936,7 +938,7 @@ cmd_store_dir() {
     done < "$tmp/profile/server.env"
     rm -rf "$tmp"
     (( found )) || dir="${D1_STORE_DIR:-}"
-    printf '%s\n' "${dir:-$HOME/.d1reimagined/player-store}"
+    printf '%s\n' "${dir:-$HOME/.d1reimagined/player-store}${D1_STORE_SUFFIX:-}"
 }
 
 # Exit 0 when a This PC session is running, from any source (its servers, or their ports taken by something), else 1.
