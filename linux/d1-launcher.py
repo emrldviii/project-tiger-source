@@ -562,7 +562,7 @@ def failed_text(ans):
     return f"The servers gave an answer Destiny does not understand (status {ans['status']}). Try again in a little while."
 
 
-RENAME_BLOCKED = "Changing the name needs your tester key. Save it in Setup first."      # the Servers page has no box for the key
+RENAME_BLOCKED = "Save your tester key first, in Other settings."      # the Servers page has no box for the key
 KEY_REFUSED_TEXT = ("The servers did not accept your tester key. Check that you pasted all of it, or get a new key: "
                     "type /tester-key in our Discord.")
 
@@ -3491,7 +3491,7 @@ class Launcher(QMainWindow):
             elif r == "rejected":
                 self.ui_get_servers(error=ans["message"])
             elif r == "key_refused":
-                self.ui_get_servers(error="The servers did not accept your tester key, so the name was not changed. Check the key in Setup.")
+                self.ui_get_servers(error="The servers did not accept your tester key. Check it in Other settings.")
             else:
                 self.ui_get_servers(error=failed_text(ans or {"result": r}))
         self.ui_call(account_request, ("PUT", key, act["name"]), answered)

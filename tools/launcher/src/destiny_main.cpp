@@ -1795,7 +1795,7 @@ void accountDone(unsigned gen, bool put) {
             postServersPage("Name changed.", "");
             return;
         case d1l::AccountResult::Rejected: postServersPage("", answer.message); return;
-        case d1l::AccountResult::KeyRefused: postServersPage("", "The servers did not accept your tester key, so the name was not changed. Check the key in Setup."); return;
+        case d1l::AccountResult::KeyRefused: postServersPage("", "The servers did not accept your tester key. Check it in Other settings."); return;
         default: postServersPage("", d1l::accountFailedText(answer)); return;
         }
     }
@@ -2512,13 +2512,13 @@ void postWebUiState() {
     }
 }
 
-// Why the Servers page cannot change the Guardian's name now ("" when it can). The page has no box for the key: Setup has it.
+// Why the Servers page cannot change the Guardian's name now ("" when it can). The page has no box for the key: Other settings has it.
 std::string renameBlocked() {
     if (localServersActive()) return "Not available while you play on your own local servers.";
     std::string key = d1_hosted::loadKey();
     const bool none = key.empty();
     d1_hosted::wipe(key);
-    return none ? "Changing the name needs your tester key. Save it in Setup first." : "";
+    return none ? "Save your tester key first, in Other settings." : "";
 }
 
 void postServersPage(const std::string& notice, const std::string& error) {

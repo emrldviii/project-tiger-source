@@ -62,12 +62,12 @@ describe("ServersScreen", () => {
   });
 
   it("has no name box without a Guardian, and never a box for the key", () => {
-    const { container, rerender } = render(<ServersScreen state={{ ...saved, guardian: "", renameWhy: "Changing the name needs your tester key. Save it in Setup first." }} onAction={none} nav={nav} />);
+    const { container, rerender } = render(<ServersScreen state={{ ...saved, guardian: "", renameWhy: "Save your tester key first, in Other settings." }} onAction={none} nav={nav} />);
     expect(screen.queryByRole("textbox")).toBeNull();
-    rerender(<ServersScreen state={{ ...saved, renameWhy: "Changing the name needs your tester key. Save it in Setup first." }} onAction={none} nav={nav} />);
+    rerender(<ServersScreen state={{ ...saved, renameWhy: "Save your tester key first, in Other settings." }} onAction={none} nav={nav} />);
     expect(box().disabled).toBe(true);
     expect(container.querySelectorAll("input:not([type=radio])")).toHaveLength(1);  // the name
-    expect(screen.getByText(/Save it in Setup first/)).toBeTruthy();
+    expect(screen.getByText(/Save your tester key first, in Other settings/)).toBeTruthy();
   });
 
   it("is a tab only where the install can choose its servers", () => {

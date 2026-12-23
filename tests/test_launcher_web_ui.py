@@ -355,7 +355,7 @@ class Host(unittest.TestCase):
                 ({"result": "ok", "account": {**ada, "name": "Bob"}}, "notice", "Name changed."),
                 ({"result": "rejected", "message": "That name is taken."}, "error", "That name is taken."),
                 ({"result": "rejected", "message": "no " + self.KEY}, "error", "[redacted]"),
-                ({"result": "key_refused"}, "error", "The servers did not accept your tester key, so the name was not changed. Check the key in Setup."),
+                ({"result": "key_refused"}, "error", "The servers did not accept your tester key. Check it in Other settings."),
                 ({"result": "too_many", "retry": 2, "status": 429}, "error", "You have asked too many times in a row. Try again in 2 minutes."),
                 (None, "error", "Can't reach d1reimagined.com. Check your internet connection and try again.")):
             w = self.servers_window(ada)
@@ -375,7 +375,8 @@ class Host(unittest.TestCase):
         w.ui_call.assert_not_called()
         self.assertEqual(self.shown(w)["error"], L.RENAME_BLOCKED)
         cpp = (ROOT / "tools" / "launcher" / "src" / "destiny_main.cpp").read_text(encoding="utf-8")
-        self.assertIn(f'"{L.RENAME_BLOCKED}"', cpp)          # the same words on Windows
+        for words in (L.RENAME_BLOCKED, "The servers did not accept your tester key. Check it in Other settings."):          # the same words on Windows
+            self.assertIn(f'"{words}"', cpp)
         self.assertNotIn("masked", ts_fields("ServersState"))
         self.assertFalse([f for f in ts_fields("ServersState") if "key" in f.lower()])
 
