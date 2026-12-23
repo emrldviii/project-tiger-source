@@ -175,6 +175,8 @@ if (-not $testServer) { foreach ($k in $testOnlyKnobs) { $knobs[$k] = '' } }
 # saves wrote D1_VIDEO=0 at that size. The lab profiles (lab-base.env) keep them off; this script's sessions are the launcher's.
 # The emulator takes D1_FPS over a frame rate saved in config.json, and the launcher writes the render size for the session.
 $knobs['D1_VIDEO'] = '1'
+# d1native's button prompts have a setting of their own (F10), so the switch being off must be said: nothing set means that one decides.
+if ($nativeRun -and -not $knobs['D1_KBM_PROMPTS']) { $knobs['D1_KBM_PROMPTS'] = '0' }
 # Discord rich presence ("Destiny 1 Reimagined", with the session as its state line): on unless the settings say
 # D1_DISCORD=0; a D1_DISCORD_STATE or D1_DISCORD_APP_ID there wins. An emulator build without these knobs ignores them.
 # The Settings switch "Show what I'm playing in Discord" is D1_LAUNCHER_DISCORD (0 = off; the launcher's own key, so it is in $own).

@@ -3,6 +3,7 @@
 // The window stays black until there is a renderer; it exists to receive keyboard/mouse input.
 // A gamepad works without the window having focus.
 #define _GNU_SOURCE
+#include <math.h>
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -173,6 +174,11 @@ static void poll_pad(PadState* s) {
     u8 l2 = trig8(pSDL_GetGamepadAxis(pad, 4)), r2 = trig8(pSDL_GetGamepadAxis(pad, 5));
     if (l2 > s->l2) s->l2 = l2;
     if (r2 > s->r2) s->r2 = r2;
+    // the prompts follow what was used last: a button, or a stick or trigger pushed well past its rest
+    int used = l2 > 100 || r2 > 100;
+    for (unsigned i = 0; i < sizeof map / sizeof *map && !used; i++) used = pSDL_GetGamepadButton(pad, map[i].sdl);
+    for (int a = 0; a < 4 && !used; a++) used = abs((int)pSDL_GetGamepadAxis(pad, a)) > 16000;
+    if (used) d1_prompts_input(1);
 }
 
 // Keyboard and mouse (settings.c has the layout; d1mouse.c feeds the mouse to the game's own look
@@ -228,6 +234,13 @@ static void poll_keyboard(PadState* s) {
         else if (ac->axis == AX_RY) s->ry = v;
     }
     if (k[41]) s->buttons |= menu ? B_CIRCLE : B_OPTIONS;  // Esc
+    u16 tri = d1_spare_key(SPARE_TRIANGLE);
+    if (tri && tri < n && k[tri]) s->buttons |= B_TRIANGLE;
+    if (menu) {
+        u16 l2 = d1_spare_key(SPARE_L2), r2 = d1_spare_key(SPARE_R2);
+        if (l2 && l2 < n && k[l2]) s->buttons |= B_L2;
+        if (r2 && r2 < n && k[r2]) s->buttons |= B_R2;
+    }
     if (g_set.mouse) {
         if (menu) {
             if (g_mb & 1) s->buttons |= B_CROSS;
@@ -364,6 +377,7 @@ static void handle_event(const u8* ev) {
         u32 sc = *(const u32*)(ev + 24);
         int repeat = ev[37];
         if (repeat) break;
+        d1_prompts_input(0);
         if (sc == 67) {  // F10: the settings panel
             int was = d1_ui_open();
             d1_ui_toggle();
@@ -384,9 +398,11 @@ static void handle_event(const u8* ev) {
         if (d1_ui_open()) { float k = point_scale(); d1_ui_mouse_move(f0 * k, f1 * k); }
         // d1_mouse_add stamps accepted relative motion here, on the event thread.
         else if (g_focus && g_rel == 1) d1_mouse_add(f2, f3);
+        if (g_focus && fabsf(f2) + fabsf(f3) > 8) d1_prompts_input(0);  // (a knock on the desk doesn't count)
         break;
     case 0x401: case 0x402: {  // mouse button
         int b = ev[24], down = ev[25];
+        if (down) d1_prompts_input(0);
         memcpy(&f0, ev + 28, 4); memcpy(&f1, ev + 32, 4);
         if (d1_ui_open()) {
             float k = point_scale();

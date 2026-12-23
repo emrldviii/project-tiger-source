@@ -127,12 +127,11 @@ void d1_ui_frame_presented(void) {
 // ---- font ----
 static stbtt_bakedchar g_chars[96];
 static u8* g_atlas;
-static int g_aw, g_ah, g_px, g_font_tried, g_font_ok;
+static int g_aw, g_ah, g_px, g_font_ok;
 static u8* g_ttf;
 static int g_line;  // line height in pixels
 
 static void font_load(void) {
-    g_font_tried = 1;
     char path[512] = "";
     FILE* p = popen("fc-match -f '%{file}' 'sans-serif:style=Regular' 2>/dev/null", "r");
     if (p) { if (!fgets(path, sizeof path, p)) path[0] = 0; pclose(p); }
@@ -155,8 +154,45 @@ static void font_load(void) {
     }
     if (!g_ttf) d1_log("[ui] no font found (fontconfig's sans-serif, Noto, DejaVu, Liberation): the F10 panel has no text");
 }
+static pthread_once_t g_font_once = PTHREAD_ONCE_INIT;
+static void font_ready(void) { pthread_once(&g_font_once, font_load); }
+
+// The panel's font for d1prompts.c's keys (any thread): a label's width at `em` pixels, and its
+// coverage drawn into a w*h mask from x with its baseline at y. Width 0: no font.
+float d1_ui_label_width(const char* s, float em) {
+    font_ready();
+    stbtt_fontinfo f;
+    if (!g_ttf || !stbtt_InitFont(&f, g_ttf, 0)) return 0;
+    float k = stbtt_ScaleForMappingEmToPixels(&f, em), w = 0;
+    for (; *s; s++) { int adv, lsb; stbtt_GetCodepointHMetrics(&f, (u8)*s, &adv, &lsb); w += adv * k; }
+    return w;
+}
+void d1_ui_label_draw(const char* s, float em, float x, float y, u8* mask, int w, int h) {
+    font_ready();
+    stbtt_fontinfo f;
+    if (!g_ttf || !stbtt_InitFont(&f, g_ttf, 0)) return;
+    float k = stbtt_ScaleForMappingEmToPixels(&f, em);
+    for (; *s; s++) {
+        int adv, lsb, x0, y0, x1, y1, ix = (int)floorf(x), iy = (int)floorf(y);
+        float fx = x - ix, fy = y - iy;
+        stbtt_GetCodepointHMetrics(&f, (u8)*s, &adv, &lsb);
+        stbtt_GetCodepointBitmapBoxSubpixel(&f, (u8)*s, k, k, fx, fy, &x0, &y0, &x1, &y1);
+        int gw = x1 - x0, gh = y1 - y0;
+        u8* g = gw > 0 && gh > 0 ? malloc((size_t)gw * gh) : NULL;
+        if (g) {
+            stbtt_MakeCodepointBitmapSubpixel(&f, g, gw, gh, gw, k, k, fx, fy, (u8)*s);
+            for (int j = 0; j < gh; j++)
+                for (int i = 0; i < gw; i++) {
+                    int px = ix + x0 + i, py = iy + y0 + j;
+                    if (px >= 0 && py >= 0 && px < w && py < h && g[j * gw + i] > mask[py * w + px]) mask[py * w + px] = g[j * gw + i];
+                }
+            free(g);
+        }
+        x += adv * k;
+    }
+}
 static void font_bake(int px) {
-    if (!g_font_tried) font_load();
+    font_ready();
     if (!g_ttf || px == g_px) return;
     g_aw = g_ah = px > 28 ? 1024 : 512;
     free(g_atlas);
@@ -377,6 +413,10 @@ static void tab_audio(void) {
     if (slider("Volume", &v, 0, 100, "%.0f %%")) g_set.volume = (int)(v + 0.5f);
 }
 static void tab_controls(int area_h) {
+    if (d1_prompts_available()) {
+        static const char* const names[] = {"Last used", "Keyboard & mouse", "Controller"};
+        options("Buttons in the game's prompts", names, 3, &g_set.prompts);
+    }
     heading("Keys");
     label("Click a key and press the new one (Esc cancels). Right-click clears.", COL_DIM);
     int top = cy, rowh = g_line + U(8);

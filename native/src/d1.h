@@ -85,6 +85,13 @@ int d1_pointer_guard(u64 va, const u8* span, u32 site_len, enum D1GuardReg reg,
                      const u8* compare, u32 clen, const u8* normal, u32 nlen, u64 normal_va,
                      const u8* skip_code, u32 slen, u64 skip_va, u64* counter);
 void d1_guards_install(void);       // d1guard.c
+void d1_prompts_install(void);      // d1prompts.c: keys and mouse buttons in the game's prompts
+void d1_prompts_input(int pad);     // which was used last: 0 keyboard or mouse, 1 the controller
+int d1_prompts_available(void);
+int d1_prompts_classify(const u8* rgba, int n);         // which pad button an n*n texture shows, or -1
+int d1_prompts_button(int button);                      // the picture to show for it now, or -1: the game's own
+void d1_prompts_button_draw(int pic, u8* rgba, int n);  // draws that picture
+void d1_prompts_report(void);      // logs the symbols drawn as text (with a frame capture)
 void d1_guards_poll(void);
 void d1_rate_boot(void);            // d1rate.c: fixed sim rate + decoupled render rate
 int d1_rate_sim(void);              // d1rate.c: fixed simulation tick rate (Hz)

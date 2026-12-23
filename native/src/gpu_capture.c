@@ -585,6 +585,7 @@ void d1_capture_request(void) {
         int n = e ? atoi(e) : 1;
         g_more = n > 1 ? (n > 16 ? 15 : n - 1) : 0;
         d1_log("[capture] the next %d frame(s) will be captured", g_more + 1);
+        d1_prompts_report();
     }
     pthread_mutex_unlock(&g_lock);
 }

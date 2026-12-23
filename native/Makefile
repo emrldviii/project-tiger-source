@@ -14,7 +14,7 @@ CFLAGS ?= -O3 -g
 CFLAGS += -fPIE -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Wno-missing-field-initializers -mstackrealign -fno-omit-frame-pointer -Ibuild -Isrc
 LDFLAGS += -pthread -pie -ldl -lm
 NAMES ?=
-SRCS := src/loader.c src/fsr.c src/d1rate.c src/detour.c src/d1guard.c src/settings.c src/ui.c src/d1mouse.c src/d1tele.c src/shadnet.c src/gcn_tile.c src/hle_kernel.c src/hle_system.c src/hle_av.c src/hle_gpu.c src/input.c src/hle_net.c src/gpu_capture.c \
+SRCS := src/loader.c src/fsr.c src/d1rate.c src/detour.c src/d1guard.c src/settings.c src/ui.c src/d1mouse.c src/d1tele.c src/d1prompts.c src/shadnet.c src/gcn_tile.c src/hle_kernel.c src/hle_system.c src/hle_av.c src/hle_gpu.c src/input.c src/hle_net.c src/gpu_capture.c \
         src/vk.c src/draw.c src/render.c src/gcn.c src/gcn_translate.c src/spirv.c
 
 SRCS += src/d1interp.c
@@ -194,7 +194,7 @@ CHECK_INTERP := audio_port_lifetime_test controls_replay_test display_cap_test e
 CHECK_PLATFORM ?= $(if $(filter Windows_NT,$(OS)),windows,linux)
 ifeq ($(CHECK_PLATFORM),windows)
 # These tests use Linux interfaces/adapters or a Vulkan software device on Linux CI.
-CHECK_SKIP := longjmp_test fsr_test xlate_vktest settings_path_test http_body_test shader_lookup_test shader_reuse_test $(filter-out preview_test,$(CHECK_INTERP))
+CHECK_SKIP := longjmp_test fsr_test xlate_vktest settings_path_test http_body_test shader_lookup_test shader_reuse_test button_picture_test $(filter-out preview_test,$(CHECK_INTERP))
 CHECK_SUFFIX := .exe
 CHECK_WIN_FLAGS := -Isrc/win32 -include d1_win.h
 CHECK_WIN_LIBS := -pthread -lshell32 -lws2_32
@@ -223,8 +223,9 @@ run-offline-settings_path_test: build/check/settings_path_test
 build/check/http_body_test: src/hle_net.c
 build/check/shader_lookup_test: src/render.c
 build/check/pad_select_test$(CHECK_SUFFIX): src/pad_select.h
+build/check/button_picture_test: src/d1prompts.c src/d1.h src/settings.h
 # Same-translation-unit tests retain only the offline functions they exercise.
-build/check/http_body_test build/check/render_guard_test build/check/shader_lookup_test build/check/shader_reuse_test: CHECK_EXTRA := -ffunction-sections -fdata-sections -Wl,--gc-sections
+build/check/button_picture_test build/check/http_body_test build/check/render_guard_test build/check/shader_lookup_test build/check/shader_reuse_test: CHECK_EXTRA := -ffunction-sections -fdata-sections -Wl,--gc-sections
 build/check/render_guard_test: CHECK_SOURCES := src/detour.c
 build/check/render_guard_test: CHECK_LIBS := -pthread -ldl
 build/check/render_guard_test: src/loader.c src/d1guard.c src/detour.c src/d1.h

@@ -35,14 +35,39 @@ int main(void) {
     d1_settings_load();
     assert(g_set.stats == 0);
 
+    // the launcher's "Keyboard keys in the game's prompts": off is the controller, on is F10's choice or the last used
+    static const int prompts[3][3] = {{0, 2, 0}, {1, 2, 1}, {2, 2, 0}};  // saved, with it off, with it on
+    for (int i = 0; i < 3; i++) {
+        g_set.prompts = prompts[i][0];
+        d1_settings_save();
+        for (int on = 0; on < 2; on++) {
+            setenv("D1_KBM_PROMPTS", on ? "1" : "0", 1);
+            d1_settings_load();
+            assert(g_set.prompts == prompts[i][1 + on]);
+            d1_settings_save();  // not kept
+            unsetenv("D1_KBM_PROMPTS");
+            d1_settings_load();
+            assert(g_set.prompts == prompts[i][0]);
+        }
+    }
+    setenv("D1_KBM_PROMPTS", "0", 1);
+    d1_settings_load();
+    g_set.prompts = 1;  // changed in F10: kept
+    d1_settings_save();
+    unsetenv("D1_KBM_PROMPTS");
+    d1_settings_load();
+    assert(g_set.prompts == 1);
+    g_set.prompts = 0;
+
     d1_ui_toggle();
     g_set.fps = 120;
     g_set.fullscreen = 1;
     g_set.stats = 2;
+    g_set.prompts = 1;
     g_wait_bind = 0;
     d1_ui_key(5);
     d1_settings_load();
-    assert(g_set.fps == 120 && g_set.fullscreen == 1 && g_set.stats == 2 && g_set.keys[0][0] == 5);
+    assert(g_set.fps == 120 && g_set.fullscreen == 1 && g_set.stats == 2 && g_set.prompts == 1 && g_set.keys[0][0] == 5);
 
     // End successive drags by releasing the mouse, closing with F10, and pressing Esc.
     for (int i = 0; i < 3; i++) {

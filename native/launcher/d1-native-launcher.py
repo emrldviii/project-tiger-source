@@ -3532,6 +3532,8 @@ class Launcher(QMainWindow):
             cl.addWidget(toggle_row("Invert vertical look", "", self.nf["invert_y"]))
             form = QFormLayout()
             form.setVerticalSpacing(12)
+            self.nf["prompts"] = PillChoice([("Last used", "0"), ("Keyboard and mouse", "1"), ("Controller", "2")])
+            label_row(form, "Button prompts", self.nf["prompts"], "The game's prompts show your keys and mouse buttons, or the controller's buttons.")
             for key, title, ph, hint in (("look_sensitivity", "Look sensitivity", "1.0", "0.1 to 5."),
                                          ("ads_multiplier", "While aiming", "0.75", "Times the look sensitivity, 0.1 to 2."),
                                          ("cursor_speed", "Menu cursor speed", "1.0", "0.2 to 4.")):
@@ -3865,7 +3867,7 @@ class Launcher(QMainWindow):
 
     def load_native_settings(self):
         ini = read_ini()
-        defaults = {"fps": "60", "stats": "0", "fps_guard": "1", "fsr": "1", "mouse": "1", "invert_y": "0"}
+        defaults = {"fps": "60", "stats": "0", "fps_guard": "1", "fsr": "1", "mouse": "1", "invert_y": "0", "prompts": "0"}
         for k, w in self.nf.items():
             val = ini.get(k, defaults.get(k, ""))
             if k == "fullscreen" and not val:

@@ -13,6 +13,8 @@ typedef struct {
 } D1Action;
 #define D1_NACT 26
 extern const D1Action d1_actions[D1_NACT];
+enum { SPARE_L2, SPARE_R2, SPARE_TRIANGLE };
+u16 d1_spare_key(int button);  // a key for a pad button that may have none (L2 and R2: in menus only); 0 when it is taken
 
 typedef struct {
     int fps, fps_guard;           // frame rate (-1 not set, 0 "Max" with interpolation); guard: lower it when the engine can't keep up
@@ -27,6 +29,7 @@ typedef struct {
     int invert_y;
     int volume;                   // 0..100
     int stats;                    // 0 off, 1 FPS, 2 full
+    int prompts;                  // button prompts: 0 whichever was used last, 1 keyboard and mouse, 2 controller
     u16 keys[D1_NACT][2];         // SDL scancodes
 } D1Settings;
 extern D1Settings g_set;

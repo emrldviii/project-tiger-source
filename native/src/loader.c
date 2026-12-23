@@ -1299,6 +1299,7 @@ int main(int argc, char** argv) {
     d1_guards_install();
     d1_rate_boot();
     d1_mouse_install();  // after it: which look path depends on whether interpolation came up
+    d1_prompts_install();
     d1_shadnet_start();
     for (int i = 0; i < g_num_modules; i++) protect_module(&g_modules[i]);
     install_crash_handler();

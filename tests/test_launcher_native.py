@@ -6,6 +6,7 @@ The native functions are extracted from the real d1-linux.sh and run with a fake
 from pathlib import Path
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -170,6 +171,34 @@ class NativePrepare(unittest.TestCase):
                 r = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": str(t), "D1_PLAYER_NAME": "Tester"})
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn(f"folder={t}/{want} base={t}/game\n", (t / "emulator.log").read_text(), names)
+
+    @unittest.skipIf(os.name == "nt", "runs the Linux start script")
+    def test_d1native_is_told_when_the_key_prompts_are_off(self):
+        # the real start_emulator and apply_emu_env, with a d1native that prints what it gets. Only this launcher's own native start says
+        # "off": the separate native launcher (no native_start) and the emulator keep what is set, or nothing.
+        funcs = "".join(_func(SH, n) + "\n}\n" for n in ("apply_emu_env", "start_emulator"))
+        for native, own, want in (("1", {}, "0"), ("1", {"D1_KBM_PROMPTS": "1"}, "1"), ("1", {"D1_KBM_PROMPTS": "1", "D1_PC_LAYOUT": "0"}, "0"),
+                                  ("", {}, "none"), ("", {"D1_KBM_PROMPTS": "1"}, "1")):
+            with tempfile.TemporaryDirectory() as tmp:
+                t = Path(tmp).resolve()
+                (t / "knobs").write_text("D1_VIDEO=1\n")
+                script(t / "d1native-emu.sh", '#!/bin/sh\necho "prompts=${D1_KBM_PROMPTS-none}"\n')
+                code = (f'set -euo pipefail\nD1_GAME="{t}/game"\nD1_UPDATE=""\nD1_SRC="{t}"\nD1_EMU="{t}"\nD1_EMU_BIN="{t}/d1native-emu.sh"\nEMU_EXE="$D1_EMU_BIN"\n'
+                        f'NET=lab; OFFSET=0; LAB_IP=10.77.0.2; pids=()\n[[ -z "{native}" ]] || native_start=1\nclient_patch() {{ echo p.xml; }}\nset_npid() {{ :; }}\n'
+                        'apply_language() { :; }\nexport_discord_knobs() { :; }\n' + HELPERS + funcs + f'start_emulator "{t}" "{t}/knobs"\nwait "$EMU_PID"\n')
+                r = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": str(t), **own})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(f"prompts={want}\n", (t / "emulator.log").read_text(), (native, own))
+        self.assertIn("native_start=1", _func(SH, "native_prepare"))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is not installed")
+    def test_windows_tells_d1native_the_same(self):
+        lines = [x for x in (ROOT / "tools" / "launcher" / "Start-D1Session.ps1").read_text(encoding="utf-8").splitlines() if x.startswith("if ($nativeRun -and -not $knobs['D1_KBM_PROMPTS'])")]
+        self.assertEqual(len(lines), 1)
+        for native, knob, want in (("$true", None, "0"), ("$true", "", "0"), ("$true", "1", "1"), ("$false", None, ""), ("$false", "1", "1")):
+            code = "$ErrorActionPreference='Stop'; $knobs=[ordered]@{}; " + ("" if knob is None else f"$knobs['D1_KBM_PROMPTS']='{knob}'; ") + f"$nativeRun={native}; {lines[0]}; \"[$($knobs['D1_KBM_PROMPTS'])]\""
+            r = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-Command", code], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.stdout.strip(), f"[{want}]", (native, knob, r.stderr))
 
     def test_contained_with_d1native_has_its_own_message(self):
         def net(want, emu_bin):

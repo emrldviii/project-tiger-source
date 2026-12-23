@@ -19,6 +19,8 @@ static struct { u8 unused[0x350]; float xy[2]; } menu_cursor;
 int d1_mem_valid(u64 addr,u64 len) { return addr==(uintptr_t)menu_cursor.xy && len==sizeof menu_cursor.xy; }
 static bool keys[512];
 static int panel;
+static int prompts_pad=-1; // what the prompts were last told was used
+void d1_prompts_input(int pad) { prompts_pad=pad; }
 
 static const bool *key_state(int *n) { *n=512; return keys; }
 
@@ -89,5 +91,17 @@ int main(void) {
     assert(menu_cursor.xy[0]==20 && menu_cursor.xy[1]==40 && !g_dx && !g_dy);
     event(0x400,0,4,-7); on_cursor(regs,NULL);
     assert(menu_cursor.xy[0]==24 && menu_cursor.xy[1]==33 && !g_dx && !g_dy);
+    // The prompts follow the mouse, but not a nudge of it, and not while another window has the focus.
+    prompts_pad=1; event(0x400,0,2,1); assert(prompts_pad==1);
+    event(0x400,0,12,-4); assert(!prompts_pad);
+    prompts_pad=1; event(0x20F,0,0,0); event(0x400,0,12,-4); assert(prompts_pad==1); event(0x20E,0,0,0);
+    // Pad buttons left without a key: V is triangle once neither weapon action has one, Z and X are
+    // L2 and R2 in menus only, and none of them takes a key that an action has.
+    event(0x402,1,0,0); d1_settings_default_keys(); g_cursor_ms=0; s=sample(); assert(!s.buttons);
+    keys[29]=1; assert(!sample().buttons); g_cursor_ms=now_ms(); assert(sample().buttons==B_L2); keys[29]=0;
+    keys[27]=1; assert(sample().buttons==B_R2); keys[27]=0; g_cursor_ms=0;
+    memset(g_set.keys[11],0,sizeof g_set.keys[11]); memset(g_set.keys[12],0,sizeof g_set.keys[12]);
+    keys[25]=1; assert(sample().buttons==B_TRIANGLE);
+    g_set.keys[grenade][0]=25; assert(!d1_spare_key(SPARE_TRIANGLE) && sample().buttons==B_L1); keys[25]=0;
     puts("PASS: movement/fire, pending look angles, remap, menu cursor/buttons and same-batch focus replay");
 }
