@@ -31,9 +31,6 @@ bool takeTermsWithdrawRequest();
 bool takeRenameRequest();
 // The name now shown (account.json), for the dialog's box; "" when there is none.
 std::string guardianName();
-// The first-playthrough marker (d1l/first_playthrough.h, %APPDATA%reimaginedirst-playthrough.txt): present once the first story has reached the Tower.
-bool firstPlaythroughDone();
-void markFirstPlaythrough();   // writes today's date
 // True once after "Start over on This PC": the caller asks to confirm, then sets the saved Guardian aside.
 bool takeStartOverRequest();
 // The Guardian name the servers gave this key (account.json cache); "" when none is saved. Settings need not be open.

@@ -118,12 +118,11 @@ class LauncherPlay(unittest.TestCase):
             self.assertEqual(play(session, True, True), session)
             self.assertEqual(play(session, False), session)
 
-    def test_the_start_uses_it_before_an_activity_or_the_first_story_watch_and_there_is_no_switch(self):
+    def test_the_start_uses_it_before_an_activity_and_there_is_no_switch(self):
         text = LAUNCHER.read_text(encoding="utf-8")
         start = text[text.index("    def start_play("):text.index("    def on_stop(")]
         choose = start.index("session = play_session(session, hosted, self.ui_mode in bridge.TEST_MODES)")
         self.assertLess(choose, start.index("activity = self.activity"))
-        self.assertLess(choose, start.index("self.watch ="))
         self.assertNotIn("PLAY_TOGETHER", text)      # a settings file that still holds the old key is simply not read
         self.assertNotIn("Play together (beta)", text)
 
@@ -132,7 +131,7 @@ class NativeAndFallbackWindow(unittest.TestCase):
     def test_the_native_launcher_joins_the_shared_set_and_has_no_switch(self):
         text = (REPO / "native" / "launcher" / "d1-native-launcher.py").read_text(encoding="utf-8")
         start = text[text.index("    def start_play("):text.index("    def on_stop(")]
-        self.assertLess(start.index('session = "together"'), start.index("self.watch ="))
+        self.assertLess(start.index('session = "together"'), start.index("self.plan(hosted)"))
         self.assertNotIn("PLAY_TOGETHER", text)
 
     def test_no_button_offers_an_activity_that_would_start_plain_orbit(self):

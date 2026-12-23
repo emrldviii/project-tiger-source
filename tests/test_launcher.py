@@ -447,6 +447,17 @@ class LauncherTerms(unittest.TestCase):
         self.assertIn("lastValue(stateText, kTermsVersionKey) == terms.version", core)                    # equal exactly, not a prefix or a later version
         self.assertIn("d1l::termsAcceptedLines(readFile(file))", self.main)  # "last session" never drops it
 
+    def test_no_launcher_keeps_a_first_story_marker(self):
+        """Where a new Guardian starts is up to the game and the servers: Play signs in to Orbit, and only a missing name stops a first Play."""
+        root = LAUNCHER.parents[1]
+        files = [f for d in ("src", "include") for f in (LAUNCHER / d).rglob("*") if f.suffix in (".cpp", ".h")]
+        for f in [*files, root / "linux" / "d1-launcher.py", root / "native" / "launcher" / "d1-native-launcher.py"]:
+            text = f.read_text(encoding="utf-8")
+            for old in ("first-playthrough", "first_playthrough", "firstPlaythrough", "TowerMatcher", "first_done"):
+                self.assertNotIn(old, text, f.name)
+        account = self.main[self.main.index("void accountDone(unsigned gen, bool put) {"):]
+        self.assertIn("default:  // too many requests, paused, no connection, an answer not understood\n        if (d1l_settings::savedGuardianName().empty()) {", account)
+
     def test_the_terms_never_lock_play_the_first_play_asks_and_either_answer_goes_ahead(self):
         home = (LAUNCHER / "src" / "home_ui.cpp").read_text(encoding="utf-8")
         header = (LAUNCHER / "include" / "d1l" / "terms.h").read_text(encoding="utf-8")

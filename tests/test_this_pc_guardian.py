@@ -165,18 +165,17 @@ class StartOverTests(unittest.TestCase):
                 answer["asked"] = (buttons, default)
                 return 1 if answer["yes"] else 2
 
-        self.saved = (L.QMessageBox, L.local_store_dir, L.local_session_running, L.first_done)
+        self.saved = (L.QMessageBox, L.local_store_dir, L.local_session_running)
         L.QMessageBox = Box
         self.store = Path(self.tmp.name) / "player-store"
         L.local_store_dir = lambda script, session: self.store
         L.local_session_running = lambda script: False
-        L.first_done = lambda: True
         self.win = types.SimpleNamespace(proc=None, items_proc=None, script=Path("d1-linux.sh"), say=lambda *_: None,
                                          set_banner=lambda *_: None, session=types.SimpleNamespace(currentData=lambda: "auto"),
                                          f={"D1_CREATE_GUARDIAN": types.SimpleNamespace(value=lambda: "1")})
 
     def tearDown(self):
-        L.QMessageBox, L.local_store_dir, L.local_session_running, L.first_done = self.saved
+        L.QMessageBox, L.local_store_dir, L.local_session_running = self.saved
         self.tmp.cleanup()
 
     def start_over(self):

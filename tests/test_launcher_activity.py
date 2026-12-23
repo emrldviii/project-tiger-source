@@ -218,10 +218,11 @@ class LauncherSource(unittest.TestCase):
         self.assertIn('L"--activity"', main)
         self.assertIn('startTest(d1l::Session::Mission1, pick.index)', main)
         home = (LAUNCHER / 'src' / 'home_ui.cpp').read_text(encoding='utf-8')
-        # the home screen has Play only (the picker stays for the command line): no shortcut tiles, Play follows the first-playthrough rule
+        # the home screen has Play only (the picker stays for the command line): no shortcut tiles, Play signs in to Orbit
         self.assertNotIn('Jump straight in', home)
         self.assertNotIn('kShowShortcuts', home)
-        self.assertIn('d1l::sessionForPlay(', home)
+        self.assertIn('act.session = d1l::Session::Orbit;', home)
+        self.assertNotIn('Session::Mission1', home)
         picker = (LAUNCHER / 'src' / 'activity_picker.cpp').read_text(encoding='utf-8')
         self.assertIn('if ((play || enter) && canPlay)', picker)   # Enter and a double-click are gated like the Play button
         self.assertIn('d1l::labMarker(', picker)                     # an untested row says so beside its name

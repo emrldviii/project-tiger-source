@@ -380,6 +380,20 @@ class Host(unittest.TestCase):
         self.assertNotIn("masked", ts_fields("ServersState"))
         self.assertFalse([f for f in ts_fields("ServersState") if "key" in f.lower()])
 
+    def test_automatic_play_is_orbit_and_only_a_missing_name_stops_a_play_the_servers_cannot_check(self):
+        w = self.fake(ui_mode="this-pc")
+        w.rb_hosted.isChecked.return_value = False
+        w.session.currentData.return_value = "auto"
+        w.blockers.return_value = []
+        L.Launcher.on_play(w)
+        w.start_play.assert_called_once_with(False, "orbit")
+        ans = {"result": "unreachable", "status": 0}
+        for saved, starts in (({"name": "Ada_1", "account": "a0123456789ab"}, True), (None, False)):
+            w = self.fake()
+            with patch.object(L, "read_account_cache", return_value=saved), patch.object(L, "QMessageBox") as box:
+                L.Launcher.on_account(w, ans, "orbit")
+            self.assertEqual((w.start_play.called, box.called), (starts, not starts))
+
     def test_start_over_sets_this_pcs_guardian_aside_after_the_page_asked(self):
         for bad in ({}, {"confirmed": False}, {"confirmed": 1}, {"confirmed": "true"}):
             self.assertIsNone(B.parse_action(json.dumps({"type": "settings/start-over", "payload": bad}))[0], bad)

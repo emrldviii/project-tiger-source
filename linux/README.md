@@ -219,9 +219,8 @@ would rather not change it, build the emulator from the `d1` branch and use the 
 A Linux release zip is the normal release with the Windows-only parts swapped for Linux ones (`linux/LINUX-RELEASE.md`): the
 emulator is `bin/linux/shadPS4.AppImage` and the servers are in `bin/linux/servers/`. When `linux/` sits next to a
 `RELEASE.txt` and a `bin/linux/` folder, `d1-linux.sh` uses those and needs only `D1_GAME`; `D1_USE_OWN=1` keeps your own settings
-instead. `d1-launcher.py`, a Qt window laid out like the Windows launcher, runs the same commands. The home screen has the Play card ("Automatic" on This PC: A Guardian Rises
-then the Tower until the first story has been through, then Orbit; the marker is `~/.config/d1reimagined/first-playthrough.txt`, an ISO date written when
-the emulator log shows the Tower), the "What works now" card (`tools/launcher/what-works.txt` of the release) and a row of buttons: **Options**, **Setup**
+instead. `d1-launcher.py`, a Qt window laid out like the Windows launcher, runs the same commands. The home screen has the Play card ("Automatic" signs in to Orbit;
+where a new Guardian starts is up to the game and the servers), the "What works now" card (`tools/launcher/what-works.txt` of the release) and a row of buttons: **Options**, **Setup**
 (with how many checks pass), **Copy report** (keys and addresses removed), **Send report...**, **Items**, **Known issues** and
 **Diagnostics** (pick a run, open its folder, clean up, check for updates). The gear opens Options too. Enter plays from the home screen.
 
@@ -277,7 +276,7 @@ the emulator log shows the Tower), the "What works now" card (`tools/launcher/wh
 - On the project's servers Play first asks for your account: the Guardian name other players see (and "Start fresh" or "Jump in" the first time), as the
   Windows launcher does; Options > Servers > Change name... changes it.
 - **Missions & strikes** (Test server only, a pick starts there; experimental) lists the story missions, strikes and raids of `tools/launcher/activities.tsv` and plays the
-  chosen one: `d1-linux.sh hosted mission1 INDEX`. It does not touch the first-story marker.
+  chosen one: `d1-linux.sh hosted mission1 INDEX`.
 - **Items** on This PC starts `tools/item_manager/item_manager.py` with the launcher's own `python3` (the tool needs nothing else)
   and opens its page, `http://127.0.0.1:8777`, in your browser: look at and change what your Guardian carries while the game runs (`d1-linux.sh
   items-env` tells it where this script's runs and the game's data are). The first start downloads the item names. It ends when the launcher closes.

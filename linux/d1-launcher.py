@@ -639,75 +639,11 @@ def write_account_cache(acct):
         fh.write("\n")
 
 
-# ---------------------------------------------------------------- the first story (the Windows launcher's one Play button, release 0.1.13)
-# Until the player has been through A Guardian Rises and reached the Tower, Play starts that (the Mission 1 session); after that every
-# Play signs in to Orbit and the player uses the Director, as in the original game. "Been through" is a marker file with one ISO date,
-# written while the game runs as soon as the emulator's log shows the Tower (the rule of d1l::TowerMatcher in tools/launcher).
-FIRST_MARK = CONF_DIR / "first-playthrough.txt"
-AGR_MARK = b"activity_index=164"
-TOWER_MARKS = (b"requesting activity host startup [activity HASH(0xdf283afb) (activity_index=1,",
-               b"requesting activity host startup [activity HASH(0x6eaf0959) (activity_index=165,")
-INWORLD_MARK = b"Entering state 'activity:in_world'"
-CARD_FIRST = "Your first time: A Guardian Rises, then the Tower."
-CARD_AFTER = "Sign in to Orbit and choose where to go from the Director."
+# ---------------------------------------------------------------- the home screen
+CARD_TEXT = "Sign in to Orbit and choose where to go from the Director."
 ITEMS_PORT = 8777           # item_manager.py's own default (D1_ITEM_MANAGER_PORT changes it)
 BRAND = "Project Tiger"       # the name in the window's top bar
 KNOWN_ISSUES_URL = "https://github.com/p3n1cillin/project-tiger-source/blob/main/docs/KNOWN-ISSUES.md"
-
-
-def first_done():
-    """True when the marker's first non-blank line is a plausible ISO date; a missing or damaged marker offers the first story again."""
-    try:
-        text = FIRST_MARK.read_text(errors="replace")
-    except OSError:
-        return False
-    text = text.lstrip("\ufeff \t\r\n")
-    line = (text.splitlines() or [""])[0].rstrip(" \t")
-    m = re.fullmatch(r"([0-9]{4})-([0-9]{2})-([0-9]{2})", line)
-    return bool(m) and 2000 <= int(m[1]) <= 2999 and 1 <= int(m[2]) <= 12 and 1 <= int(m[3]) <= 31
-
-
-def write_first_marker():
-    CONF_DIR.mkdir(parents=True, exist_ok=True)
-    FIRST_MARK.write_text(time.strftime("%Y-%m-%d") + "\n")
-
-
-class TowerMatcher:
-    """In ONE emulator log, in this order and on separate lines: A Guardian Rises asked for, then the Tower (or on our servers the
-    reveal, which they serve the Tower under) asked for, then the next 'activity:in_world'. Counting in_world lines is not the rule."""
-
-    def __init__(self):
-        self.carry = b""
-        self.stage = 0          # 0 waiting for the first story, 1 for the Tower, 2 for in_world, 3 reached
-
-    def reset(self):
-        self.__init__()
-
-    @property
-    def reached(self):
-        return self.stage >= 3
-
-    def _line(self, text):
-        if self.stage >= 3:
-            return
-        marks = (AGR_MARK,) if self.stage == 0 else TOWER_MARKS if self.stage == 1 else (INWORLD_MARK,)
-        if any(m in text for m in marks):
-            self.stage += 1     # one stage per line: the next mark must be on a later line
-
-    def feed(self, piece):
-        while piece and self.stage < 3:
-            nl = piece.find(b"\n")
-            if nl < 0:
-                self.carry = self.carry + piece if len(self.carry) + len(piece) <= (1 << 20) else b""
-                return
-            self._line(self.carry + piece[:nl])
-            self.carry = b""
-            piece = piece[nl + 1:]
-
-    def finish(self):
-        if self.carry:
-            self._line(self.carry)
-        self.carry = b""
 
 
 def read_what_works(src):
@@ -2950,7 +2886,6 @@ class Launcher(QMainWindow):
         self.play_run_folder = None
         self.play_output = ""
         self.output_line = ""
-        self.watch = None          # the first-story watch of a running Mission 1 session
         self.player_name = ""      # this Play's Guardian name on the project's servers ("" = D1Guardian)
         self.items_proc = None     # the item manager (tools/item_manager), started by the Items button
         self.items_url = ""
@@ -3059,9 +2994,6 @@ class Launcher(QMainWindow):
         self.hosted_items_timer.start(1500)
         self.items_timer = QTimer(self)
         self.items_timer.timeout.connect(self.items_tick)
-        self.watch_timer = QTimer(self)
-        self.watch_timer.timeout.connect(self.poll_first_story)
-        self.watch_timer.start(3000)
         self.load_what_works()
         self.update_guardian_label()
         geo = self.qs.value("geometry")
@@ -4530,10 +4462,6 @@ class Launcher(QMainWindow):
                     self.play_run_folder = self.last_run_folder
                 if self.current_label.startswith("Play: project's servers"):
                     self.hosted_run = self.last_run_folder
-                if self.watch is not None and self.current_label.startswith("Play"):
-                    # a new run (a retry after "servers full" makes one): its own emulator log, read from the start
-                    self.watch.update(path=Path(self.last_run_folder) / "emulator.log", pos=0)
-                    self.watch["matcher"].reset()
                 self.refresh_runs()
             fm = friendly(line)
             if fm:
@@ -4549,10 +4477,6 @@ class Launcher(QMainWindow):
         self.on_output(final=True)
         self.say(f"--- finished (exit {code})")
         label = self.current_label
-        if label.startswith("Play"):
-            self.poll_first_story(ended=True)
-            if not self.queue or self.stopping:
-                self.watch = None
         self.proc = None
         if self.stopping:
             self.queue = []
@@ -4588,14 +4512,10 @@ class Launcher(QMainWindow):
             cb()
         self.next_step()
 
-    # ---------------------------------------------------------------- the first story, the Play card, the What works panel
+    # ---------------------------------------------------------------- the Play card, the What works panel
     def update_card(self):
-        if self.session.currentData() == "auto":
-            shared = play_session("auto", self.rb_hosted.isChecked(), self.ui_mode in bridge.TEST_MODES) == "together"
-            self.card_label.setText(CARD_AFTER if shared or first_done() else CARD_FIRST)
-            self.card_label.setVisible(True)
-        else:
-            self.card_label.setVisible(False)
+        self.card_label.setText(CARD_TEXT)
+        self.card_label.setVisible(self.session.currentData() == "auto")
 
     def load_what_works(self):
         sections = read_what_works(read_env().get("D1_SRC", ""))
@@ -4605,36 +4525,6 @@ class Launcher(QMainWindow):
             f"<p style='color:#c7cede;margin:10px 0 4px 0'><b>{mark.get(h.strip().lower(), '•')}&nbsp; {html.escape(h.upper())}</b></p>"
             "<ul style='margin-top:0'>" + "".join(f"<li style='color:#c7cede;margin-bottom:6px'>{html.escape(t)}</li>" for t in items) + "</ul>"
             for h, items in sections))
-
-    def poll_first_story(self, ended=False):
-        w = self.watch
-        if w is None or w["path"] is None or w["written"]:
-            return
-        try:
-            size = w["path"].stat().st_size
-        except OSError:
-            return
-        if size < w["pos"]:                       # the log started again
-            w["matcher"].reset()
-            w["pos"] = 0
-        if size > w["pos"]:
-            try:
-                with open(w["path"], "rb") as f:
-                    f.seek(w["pos"])
-                    data = f.read(min(size - w["pos"], 16 << 20))
-            except OSError:
-                return
-            w["pos"] += len(data)
-            w["matcher"].feed(data)
-        if ended:
-            w["matcher"].finish()
-        if not w["matcher"].reached:
-            return
-        w["written"] = True
-        if not first_done():
-            write_first_marker()
-            self.say("first story: the client reached the Tower; Play goes to Orbit from now on")
-            self.update_card()
 
     # ---------------------------------------------------------------- the item manager (This PC servers)
     def items_running(self):
@@ -4807,7 +4697,7 @@ class Launcher(QMainWindow):
             self.set_banner("The servers did not accept your tester key.", "bad")
             QMessageBox.warning(self, "Your key was not accepted", KEY_REFUSED_TEXT)
             self.tabs.setCurrentIndex(1)
-        elif not first_done() and not read_account_cache():
+        elif not read_account_cache():
             # the first Play needs the name the servers have for you: no name, no game. Retry asks again.
             self.say("account not known on a first run: the Play stops here")
             box = QMessageBox(self)
@@ -4988,7 +4878,7 @@ class Launcher(QMainWindow):
         self.qs.setValue("servers", "hosted" if hosted else "local")
         self.qs.setValue("play_start", session)
         if session == "auto":
-            session = "orbit" if first_done() else "mission1"
+            session = "orbit"          # where a new Guardian starts is up to the game and the servers
         if shared and hosted:
             session = shared
         bl = self.blockers(hosted)
@@ -5016,10 +4906,6 @@ class Launcher(QMainWindow):
                                     + "\n  ".join(l for l, _ in items) + "\n\nDo it now, then start the game? "
                                     "You may be asked for your password.") != QMessageBox.StandardButton.Yes:
                 return
-        # a Mission 1 start before the first story is done is watched for the Tower (the marker is written when the log shows it)
-        # (an activity from Missions & strikes does not touch the marker: the Windows launcher's rule)
-        self.watch = {"matcher": TowerMatcher(), "path": None, "pos": 0, "written": False} \
-            if session == "mission1" and not first_done() and not activity else None
         if hosted and activity:
             items.append((f"Play: project's servers, {session} activity {activity}", self.script_cmd("hosted", session, str(activity))))
         elif hosted:

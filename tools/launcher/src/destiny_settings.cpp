@@ -16,7 +16,6 @@
 #include "d1l/account.h"
 #include "d1l/bindings.h"
 #include "d1l/file_guard.h"
-#include "d1l/first_playthrough.h"
 #include "d1l/hosted.h"
 #include "d1l/json.h"
 #include "d1l/session.h"
@@ -536,27 +535,6 @@ float serversPage(ImDrawList* dl, ImVec2 min, ImVec2) {
 }
 
 }  // namespace
-
-namespace {
-std::wstring firstPlaythroughFile() {
-    const std::wstring appdata = d1lw::envVar(L"APPDATA");
-    return appdata.empty() ? std::wstring() : appdata + L"\\d1reimagined\\first-playthrough.txt";
-}
-}  // namespace
-
-bool firstPlaythroughDone() {
-    const std::wstring file = firstPlaythroughFile();
-    return !file.empty() && d1l::firstPlaythroughDone(d1lw::readFile(file));
-}
-
-void markFirstPlaythrough() {
-    const std::wstring file = firstPlaythroughFile();
-    if (file.empty()) return;
-    SYSTEMTIME t;
-    GetLocalTime(&t);
-    d1lw::makeDirs(file.substr(0, file.find_last_of(L'\\')));
-    d1lw::writeFile(file, d1l::firstPlaythroughText(t.wYear, t.wMonth, t.wDay));  // best effort: a failure only means the first story is offered once more
-}
 
 bool takeStartOverRequest() {
     const bool asked = s.startOverRequest;
