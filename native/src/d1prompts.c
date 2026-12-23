@@ -522,11 +522,19 @@ int d1_prompts_classify(const u8* p, int n) {
         if (d < best_d) { best_d = d; best = k; }
     }
 #undef SHAPE
-    static atomic_int noted;
+    // each picture is logged once: the game loads the same ones again and again (one thread at a time gets here)
+    static u64 said[64];
+    static int nsaid;
+    u64 it = (u64)in << 32 | (u32)n << 24 | (u32)R << 16 | (u32)G << 8 | (u32)B;
+    for (int i = 0; i < nsaid; i++) if (said[i] == it) return best;
+    if (nsaid == 64) return best;
+    said[nsaid++] = it;
     static const char* const names[] = {"cross", "circle", "square", "triangle"};
     if (best >= 0) d1_log("[prompts] button texture %dx%d: %s, colour %d %d %d", n, n, names[best - IC_CROSS], R, G, B);
-    else if (atomic_fetch_add(&noted, 1) < 20)
-        d1_log("[prompts] a %dx%d picture is close to a button, but none I know: colour %d %d %d, shape %dx%d at %d,%d, %d pixels, off by %.4f", n, n, R, G, B, w, h, x0, y0, in, near_d);
+    else if (near_d < 9)
+        d1_log("[prompts] no button: %dx%d picture, colour %d %d %d, shape %dx%d at %d,%d, %d pixels, off by %.4f", n, n, R, G, B, w, h, x0, y0, in, near_d);
+    else
+        d1_log("[prompts] no button, by its colour: %dx%d picture, colour %d %d %d, shape %dx%d at %d,%d, %d pixels", n, n, R, G, B, w, h, x0, y0, in);
     return best;
 }
 // The picture to show for that button now, or -1 for the game's own

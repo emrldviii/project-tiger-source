@@ -5,7 +5,8 @@
 #include <assert.h>
 
 D1Settings g_set;
-void d1_log(const char* fmt, ...) { (void)fmt; }
+static int logged;
+void d1_log(const char* fmt, ...) { (void)fmt; logged++; }
 
 static u8 px[64 * 64 * 4];
 static float line(float x, float y, float ax, float ay, float bx, float by) {
@@ -53,6 +54,11 @@ int main(void) {
             assert(shown(0, teal, n, disc) == -1 && shown(3, blue, n, disc) == -1 && shown(1, blue, n, disc) == -1 && shown(0, red, n, disc) == -1);
             assert(shown(4, red, n, disc) == -1 && shown(5, blue, n, disc) == -1 && shown(4, teal, n, disc) == -1);
         }
+    // a picture loaded again is not logged again, and there is an end to it
+    assert(logged > 0 && logged <= 64);
+    int before = logged;
+    for (int i = 0; i < 100; i++) assert(shown(2, pink, 42, 1) == IC_SQUARE);
+    assert(logged == before);
     puts("PASS: button pictures");
     return 0;
 }
