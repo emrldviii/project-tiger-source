@@ -204,12 +204,19 @@ int main() {
             EXPECT(parseClientAction(std::string(R"({"type":"settings/start-over","payload":)") + bad + "}").type == ActionType::Invalid);
         }
         EXPECT(parseClientAction(R"({"type":"settings/start-over"})").type == ActionType::Invalid);
+        a = parseClientAction(R"({"type":"settings/save-key","payload":{"key":" d1t_ABC "}})");
+        EXPECT(a.type == ActionType::SaveKey && a.key == " d1t_ABC ");  // as pasted: the caller checks it
+        for (const char* bad : {R"({"key":5})", R"({"key":null})", "{}"}) {
+            EXPECT(parseClientAction(std::string(R"({"type":"settings/save-key","payload":)") + bad + "}").type == ActionType::Invalid);
+        }
         ServersSnapshot sv;
         sv.servers = Servers::Local;
         sv.guardian = "Ada_1";
         sv.error = "x d1t_ABCDEFGHJKMNPQRSTVWXYZ0123456789";
         const std::string servers = encodeServersMessage(sv);
-        EXPECT(has(servers, R"("type":"state/servers")") && has(servers, R"("servers":"local")") && has(servers, R"("guardian":"Ada_1")") && !has(servers, "ABCDEFGH"));
+        EXPECT(has(servers, R"("type":"state/servers")") && has(servers, R"("servers":"local")") && has(servers, R"("guardian":"Ada_1")") && !has(servers, "ABCDEFGH") && has(servers, R"("keySaved":false)"));
+        sv.keySaved = true;
+        EXPECT(has(encodeServersMessage(sv), R"("keySaved":true)"));
         sv.guardian = "not a name";
         EXPECT(has(encodeServersMessage(sv), R"("guardian":"")"));
 

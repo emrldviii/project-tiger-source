@@ -8,7 +8,7 @@ import { ServersScreen } from "./ServersScreen";
 
 afterEach(cleanup);
 
-const saved: ServersState = { servers: "hosted", thisPcWhy: "", guardian: "Ada_1", renameWhy: "", notice: "", error: "" };
+const saved: ServersState = { servers: "hosted", thisPcWhy: "", keySaved: true, guardian: "Ada_1", renameWhy: "", notice: "", error: "" };
 const none = () => undefined;
 const nav = { servers: true, onTab: none, onBack: none, onOther: none };
 const box = () => screen.getByLabelText<HTMLInputElement>("Guardian name");
@@ -61,13 +61,45 @@ describe("ServersScreen", () => {
     expect([box().value, status()]).toEqual(["Ada_1", "Saved."]);
   });
 
-  it("has no name box without a Guardian, and never a box for the key", () => {
-    const { container, rerender } = render(<ServersScreen state={{ ...saved, guardian: "", renameWhy: "Save your tester key first, in Other settings." }} onAction={none} nav={nav} />);
+  it("has no name box without a Guardian, and says why a name cannot be changed", () => {
+    const why = "Save your tester key first.";
+    const { rerender } = render(<ServersScreen state={{ ...saved, guardian: "" }} onAction={none} nav={nav} />);
     expect(screen.queryByRole("textbox")).toBeNull();
-    rerender(<ServersScreen state={{ ...saved, renameWhy: "Save your tester key first, in Other settings." }} onAction={none} nav={nav} />);
-    expect(box().disabled).toBe(true);
-    expect(container.querySelectorAll("input:not([type=radio])")).toHaveLength(1);  // the name
-    expect(screen.getByText(/Save your tester key first, in Other settings/)).toBeTruthy();
+    rerender(<ServersScreen state={{ ...saved, keySaved: false, renameWhy: why }} onAction={none} nav={nav} />);
+    expect([box().disabled, screen.getByText(why) !== null]).toEqual([true, true]);
+  });
+
+  it("sends the key once and forgets it at once", () => {
+    const onAction = vi.fn();
+    const none_yet: ServersState = { ...saved, keySaved: false };
+    const keyBox = () => screen.getByLabelText<HTMLInputElement>("Tester key");
+    const { container, rerender } = render(<ServersScreen state={none_yet} onAction={onAction} nav={nav} />);
+    expect([keyBox().type, button("Save key").disabled]).toEqual(["password", true]);
+    fireEvent.change(keyBox(), { target: { value: "d1t_abc" } });
+    expect(button("Display").disabled).toBe(true);
+    fireEvent.click(button("Save key"));
+    fireEvent.keyDown(keyBox(), { key: "Enter" });  // empty now: nothing more is sent
+    expect(onAction.mock.calls).toEqual([[{ type: "settings/save-key", payload: { key: "d1t_abc" } }]]);
+    expect([keyBox().value, container.innerHTML.includes("d1t_abc")]).toEqual(["", false]);
+    rerender(<ServersScreen state={{ ...none_yet, error: "That key is too short." }} onAction={onAction} nav={nav} />);
+    expect([status(), keyBox().value]).toEqual(["That key is too short.", ""]);
+    rerender(<ServersScreen state={{ ...saved, notice: "Your key is saved." }} onAction={onAction} nav={nav} />);
+    expect([screen.queryByLabelText("Tester key"), status()]).toEqual([null, "Your key is saved."]);
+  });
+
+  it("changes a saved key: Enter saves the key and not the name, a refused one leaves the box, Cancel closes it", () => {
+    const onAction = vi.fn();
+    const { rerender } = render(<ServersScreen state={saved} onAction={onAction} nav={nav} />);
+    fireEvent.change(box(), { target: { value: "Bob" } });
+    fireEvent.click(button("Change key..."));
+    const keyBox = screen.getByLabelText<HTMLInputElement>("Tester key");
+    fireEvent.change(keyBox, { target: { value: "d1t_abc" } });
+    expect(fireEvent.keyDown(keyBox, { key: "Enter" })).toBe(false);  // the form is not submitted
+    expect(onAction.mock.calls).toEqual([[{ type: "settings/save-key", payload: { key: "d1t_abc" } }]]);
+    rerender(<ServersScreen state={{ ...saved, error: "That key is too short." }} onAction={onAction} nav={nav} />);
+    expect([screen.queryByLabelText("Tester key") !== null, box().value]).toEqual([true, "Bob"]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]);
+    expect(screen.queryByLabelText("Tester key")).toBeNull();
   });
 
   it("starts over on This PC only, and only after Are you sure", () => {

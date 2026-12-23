@@ -1797,7 +1797,7 @@ void accountDone(unsigned gen, bool put) {
             postServersPage("Name changed.", "");
             return;
         case d1l::AccountResult::Rejected: postServersPage("", answer.message); return;
-        case d1l::AccountResult::KeyRefused: postServersPage("", "The servers did not accept your tester key. Check it in Other settings."); return;
+        case d1l::AccountResult::KeyRefused: postServersPage("", "The servers did not accept your tester key. Save the right one under Tester key."); return;
         default: postServersPage("", d1l::accountFailedText(answer)); return;
         }
     }
@@ -2541,13 +2541,10 @@ void postWebUiState() {
     }
 }
 
-// Why the Servers page cannot change the Guardian's name now ("" when it can). The page has no box for the key: Other settings has it.
+// Why the Servers page cannot change the Guardian's name now ("" when it can).
 std::string renameBlocked() {
     if (localServersActive()) return "Not available while you play on your own local servers.";
-    std::string key = d1_hosted::loadKey();
-    const bool none = key.empty();
-    d1_hosted::wipe(key);
-    return none ? "Save your tester key first, in Other settings." : "";
+    return d1_hosted::keyState().present ? "" : "Save your tester key first.";
 }
 
 void postServersPage(const std::string& notice, const std::string& error) {
@@ -2555,6 +2552,7 @@ void postServersPage(const std::string& notice, const std::string& error) {
     d1l::ServersSnapshot s;
     s.servers = d1_hosted::servers(d1l_wizard::testerMode());
     s.thisPcWhy = d1l::thisPcBlockedReason(d1_hosted::underWine());
+    s.keySaved = d1_hosted::keyState().present;
     s.guardian = d1l_settings::savedGuardianName();
     s.renameWhy = renameBlocked();
     s.notice = notice;
@@ -2574,7 +2572,7 @@ bool webHasNative() {
 
 void webUiMessage(const std::string& json) {
     if (!app.webUi) return;
-    const d1l::BridgeAction action = d1l::parseClientAction(json);
+    d1l::BridgeAction action = d1l::parseClientAction(json);
     switch (action.type) {
     case d1l::ActionType::UiReady:
         app.webUi->markUiReady();
@@ -2663,6 +2661,17 @@ void webUiMessage(const std::string& json) {
         logEvent(error.empty() ? L"settings: servers changed" : L"settings: the servers choice was not changed");
         postWebUiState();  // Setup's state and Missions & strikes follow the choice
         postServersPage(error.empty() ? "Saved." : "", error);
+        break;
+    }
+    case d1l::ActionType::SaveKey: {  // checked and kept as Setup's key box does; neither the page nor the log gets it back
+        std::string why;
+        const bool busy = app.phase != Phase::Choose || !webHomeShown();
+        const bool ok = !busy && d1l_wizard::keepKey(action.key, why);
+        d1_hosted::wipe(action.key);
+        if (busy) break;
+        logEvent(ok ? L"settings: tester key saved" : L"settings: the tester key was not saved");
+        postWebUiState();  // Setup's state follows
+        postServersPage(ok ? "Your key is saved." : "", why);
         break;
     }
     case d1l::ActionType::StartOver: {

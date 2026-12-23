@@ -20,18 +20,25 @@ export function ServersScreen({ state, onAction, nav }: ServersScreenProps) {
   const [name, setName] = useState(state?.guardian ?? "");
   const [sure, setSure] = useState(false);      // "Start over" was pressed: are you sure?
   const [asking, setAsking] = useState(false);  // a new name is with the servers
+  const [key, setKey] = useState("");           // the typed or pasted tester key, until it is sent
+  const [changeKey, setChangeKey] = useState(false);  // "Change key" was pressed: the box is there although a key is saved
   const saved = state?.guardian ?? "";
   // Every answer ends the wait. Only a new name on the host replaces the box: a refused one stays, to correct it, and so does one half typed
   // while the servers are switched.
   useEffect(() => { setAsking(false); setSure(false); }, [state]);
   useEffect(() => { setName(saved); }, [saved]);
+  useEffect(() => { if (state && !state.error) setChangeKey(false); }, [state]);  // a refused key leaves the box there
 
   const changed = state !== null && saved !== "" && name !== saved;
+  const keyBox = state !== null && (!state.keySaved || changeKey);
+  const dirty = changed || key !== "";
+  // The box is emptied as the key is sent: from then on only the host has it.
+  const saveKey = () => { if (key.trim() !== "") { onAction({ type: "settings/save-key", payload: { key } }); setKey(""); } };
   const canSave = changed && guardianNameOk(name) && !asking;
   const rename = () => { if (canSave) { setAsking(true); onAction({ type: "settings/rename-guardian", payload: { name } }); } };
 
   return (
-    <SettingsFrame tab="servers" dirty={changed} ready={state !== null} nav={nav} onSave={rename} note="These apply at once.">
+    <SettingsFrame tab="servers" dirty={dirty} ready={state !== null} nav={nav} onSave={rename} note="These apply at once.">
       {state ? (
         <>
           <Choices
@@ -44,6 +51,39 @@ export function ServersScreen({ state, onAction, nav }: ServersScreenProps) {
             {state.thisPcWhy || "\"This PC\" needs the one-time network setup and prepared game data."} Setup prepares what is chosen here. Each Play button on the home
             screen chooses its own servers.
           </p>
+          <div className="mb-5">
+            {keyBox ? (
+              <>
+                <label htmlFor="tester-key" className="mb-2 block text-sm font-semibold">Tester key</label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    id="tester-key"
+                    type="password"
+                    value={key}
+                    maxLength={200}
+                    autoFocus={changeKey}
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-describedby="key-note"
+                    onChange={(e) => setKey(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveKey(); } }}
+                    className="h-9 w-96 max-w-full rounded-md border border-border bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  />
+                  <Button disabled={key.trim() === ""} onClick={saveKey}>Save key</Button>
+                  {key !== "" || changeKey ? <Button variant="outline" onClick={() => { setKey(""); setChangeKey(false); }}>Cancel</Button> : null}
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 className="mb-2 text-sm font-semibold">Tester key</h2>
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="text-sm">A key is saved on this computer.</p>
+                  <Button variant="outline" onClick={() => setChangeKey(true)}>Change key...</Button>
+                </div>
+              </>
+            )}
+            <p id="key-note" className="mt-1 text-xs text-muted">Our servers ask for it. Type /tester-key in our Discord to get one, and keep it to yourself.</p>
+          </div>
           <div className="mb-5">
             <label htmlFor="guardian" className="mb-2 block text-sm font-semibold">Guardian name</label>
             {saved === "" ? (
@@ -93,7 +133,7 @@ export function ServersScreen({ state, onAction, nav }: ServersScreenProps) {
           ) : null}
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" onClick={nav.onBack}>Back</Button>
-            <p role="status" className="text-sm">{asking ? "Asking the servers..." : state.error || (changed ? "" : state.notice)}</p>
+            <p role="status" className="text-sm">{asking ? "Asking the servers..." : state.error || (dirty ? "" : state.notice)}</p>
           </div>
         </>
       ) : null}

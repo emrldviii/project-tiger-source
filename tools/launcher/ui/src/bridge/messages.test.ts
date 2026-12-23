@@ -83,9 +83,9 @@ describe("state/game", () => {
 
 describe("state/servers", () => {
   it("accepts the page's state and rejects bad shapes", () => {
-    const s = { servers: "hosted", thisPcWhy: "", guardian: "Ada", renameWhy: "", notice: "", error: "" };
+    const s = { servers: "hosted", thisPcWhy: "", keySaved: true, guardian: "Ada", renameWhy: "", notice: "", error: "" };
     expect(parseHostMessage({ type: "state/servers", payload: s })).toEqual({ type: "state/servers", payload: s });
-    for (const bad of [{ servers: "test" }, { guardian: null }, { error: 1 }, { thisPcWhy: undefined }]) {
+    for (const bad of [{ servers: "test" }, { guardian: null }, { error: 1 }, { thisPcWhy: undefined }, { keySaved: "d1t_" }, { keySaved: undefined }]) {
       expect(parseHostMessage({ type: "state/servers", payload: { ...s, ...bad } })).toBeNull();
     }
   });

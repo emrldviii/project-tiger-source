@@ -196,9 +196,54 @@ def data_dir(env=None):
     return Path(env.get("D1_DATA") or default)
 
 
+def key_text(text):
+    """A pasted key without the blanks, quotes (straight, curly, the backtick Discord uses for code) and byte order mark around it."""
+    return "".join(text.split()).strip("\"'`\u2018\u2019\u201c\u201d\u200b\ufeff")
+
+
+def key_problem(text):
+    """Why `text` is not a tester key ("" when it is one), in the words of keyProblemText (tools/launcher/src/hosted.cpp); never quotes it."""
+    t = key_text(text)
+    if valid_key_text(text):
+        return ""
+    if not t:
+        return "Paste your tester key first."
+    if t[:4].lower() != "d1t_"[:len(t)]:
+        return "That is not a tester key. A key starts with d1t_."
+    if len(t) < 36:
+        return "That key is too short. Copy all of it from Discord."
+    if len(t) > 36:
+        return "That is longer than a key. Copy only the key from Discord."
+    return "That key has a character a key never has. Copy it again from Discord."
+
+
+def store_key(text):
+    """Check and keep a pasted tester key, readable by this user only; "" or why not (never the key). Written beside the file, then renamed
+    over it, as on Windows: a failure never leaves half a key, and the old one stays until the new one is in place."""
+    why = key_problem(text)
+    if why:
+        return why
+    tmp = KEYFILE.with_name(KEYFILE.name + ".tmp")
+    try:
+        CONF_DIR.mkdir(parents=True, exist_ok=True)
+        tmp.unlink(missing_ok=True)
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as fh:
+            fh.write(valid_key_text(text) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, KEYFILE)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return "Destiny could not keep your key on this PC."
+    return ""
+
+
 def valid_key_text(text):
     """The launcher's rule: d1t_ in lower case, then 32 characters 0-9 A-Z without I L O U (any case typed)."""
-    t = "".join(text.split()).strip("\"'")
+    t = key_text(text)
     if len(t) != 36 or t[:4].lower() != "d1t_":
         return None
     rest = t[4:].upper()
@@ -562,7 +607,7 @@ def failed_text(ans):
     return f"The servers gave an answer Destiny does not understand (status {ans['status']}). Try again in a little while."
 
 
-RENAME_BLOCKED = "Save your tester key first, in Other settings."      # the Servers page has no box for the key
+RENAME_BLOCKED = "Save your tester key first."
 KEY_REFUSED_TEXT = ("The servers did not accept your tester key. Check that you pasted all of it, or get a new key: "
                     "type /tester-key in our Discord.")
 
@@ -3496,12 +3541,19 @@ class Launcher(QMainWindow):
         self.ui_get_game(act, saved=not error, error=error)
         self.refresh_all()              # without the emulator needs the Network step
 
-    # settings/get-servers, set-servers and rename-guardian: the Servers page; each applies at once. The page has no box
-    # for the tester key and is never given it
+    # settings/get-servers, set-servers, save-key and rename-guardian: the Servers page; each applies at once. The page sends a new tester
+    # key once and is only ever told whether one is saved
     def ui_get_servers(self, act=None, notice="", error=""):
-        acct = read_account_cache()
-        self.ui_send(bridge.servers_message("local" if self.rb_local.isChecked() else "hosted", acct["name"] if acct else "",
-                                            "" if read_key() else RENAME_BLOCKED, notice, error))
+        acct, saved = read_account_cache(), bool(read_key())
+        self.ui_send(bridge.servers_message("local" if self.rb_local.isChecked() else "hosted", acct["name"] if acct else "", saved,
+                                            "" if saved else RENAME_BLOCKED, notice, error))
+
+    def ui_save_key(self, act):
+        why = store_key(act["key"])
+        self.say("the tester key was not saved" if why else "tester key saved")
+        if not why:
+            self.key_changed()
+        self.ui_get_servers(notice="" if why else "Your key is saved.", error=why)
 
     def ui_set_servers(self, act):
         if self.proc is not None or self.queue:
@@ -3526,7 +3578,7 @@ class Launcher(QMainWindow):
             elif r == "rejected":
                 self.ui_get_servers(error=ans["message"])
             elif r == "key_refused":
-                self.ui_get_servers(error="The servers did not accept your tester key. Check it in Other settings.")
+                self.ui_get_servers(error="The servers did not accept your tester key. Save the right one under Tester key.")
             else:
                 self.ui_get_servers(error=failed_text(ans or {"result": r}))
         self.ui_call(account_request, ("PUT", key, act["name"]), answered)
@@ -4310,16 +4362,13 @@ class Launcher(QMainWindow):
 
     def save_key(self, edit=None):
         edit = edit if isinstance(edit, QLineEdit) else self.key_edit
-        key = valid_key_text(edit.text())
-        if not key:
-            QMessageBox.warning(self, "Tester key", "That is not a tester key: d1t_ followed by 32 characters "
-                                "(0-9 and A-Z without I, L, O, U). Copy it again from Discord.")
+        why = store_key(edit.text())
+        if why:
+            QMessageBox.warning(self, "Tester key", why)
             return
-        CONF_DIR.mkdir(parents=True, exist_ok=True)
-        fd = os.open(KEYFILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(key + "\n")
-        os.chmod(KEYFILE, 0o600)
+        self.key_changed()
+
+    def key_changed(self):
         self.key_edit.clear()
         self.play_key.clear()
         self.update_key_state()
