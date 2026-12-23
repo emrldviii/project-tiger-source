@@ -658,6 +658,7 @@ def key_saved():
 # hidden in a bug report; the log says "account set (a0123456789ab)" with the account id only.
 ACCOUNT_URL = "https://d1reimagined.com/api/tester/account"
 ACCOUNT_FILE = CONF_DIR / "account.json"        # display only: refreshed at every Play on the project's servers
+ACCOUNT_BEFORE = CONF_DIR / "account-before.json"     # the account of the key before this one: read only to keep its name out of reports
 NAME_HINT = "3 to 16 letters, digits, _ or -"
 BODY_MAX = 65536
 
@@ -763,9 +764,18 @@ def account_request(method, key, name="", start=""):
     return parse_account(status, raw, ra, method == "PUT")
 
 
-def read_account_cache():
+def forget_account():
+    """Another tester key is saved: the kept account is not its own. Set aside, not deleted: earlier logs hold that name, and scrub() hides it."""
     try:
-        d = json.loads(ACCOUNT_FILE.read_text())
+        if read_account_cache():
+            os.replace(ACCOUNT_FILE, ACCOUNT_BEFORE)
+    except OSError:
+        pass
+
+
+def read_account_cache(file=None):
+    try:
+        d = json.loads((file or ACCOUNT_FILE).read_text())
     except (OSError, ValueError):
         return None
     return d if isinstance(d, dict) and name_ok(d.get("name")) and account_id_ok(d.get("account")) else None
@@ -951,9 +961,9 @@ def scrub(text):
     text = text.replace(home, "~")
     for pat, rep in SECRET_PATTERNS:
         text = pat.sub(rep, text)
-    acct = read_account_cache()
-    if acct:                                  # the Guardian name is shown to the tester, never put in a report
-        text = text.replace(acct["name"], "(hidden)")
+    for acct in (read_account_cache(), read_account_cache(ACCOUNT_BEFORE)):
+        if acct:                              # the Guardian name is shown to the tester, never put in a report
+            text = text.replace(acct["name"], "(hidden)")
     return text
 
 
@@ -4015,13 +4025,17 @@ class Launcher(QMainWindow):
                                 "(0-9 and A-Z without I, L, O, U). Copy it again from Discord.")
             return
         CONF_DIR.mkdir(parents=True, exist_ok=True)
+        before = read_key()
         fd = os.open(KEYFILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(key + "\n")
         os.chmod(KEYFILE, 0o600)
+        if key != before:
+            forget_account()
         self.key_edit.clear()
         self.play_key.clear()
         self.update_key_state()
+        self.update_guardian_label()
         self.refresh_all()
         self.set_banner("Tester key saved.", "ok")
 

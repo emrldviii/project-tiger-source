@@ -188,6 +188,7 @@ struct App {
     std::atomic<unsigned> accountGen{0};  // which account request counts
     d1l::AccountAnswer accountAnswer;     // the answer of request accountAnswerGen (relayLock)
     unsigned accountAnswerGen = 0;
+    unsigned accountKeyChanges = 0;       // d1_hosted::keyChanges() when the request that counts was made
     bool keyDialog = false;        // the dialog on screen has "Enter key" as button 2
     bool pageRename = false;       // the PUT under way is the Servers page's: its answer goes there, not to the ImGui dialog
     bool startOverAsked = false;   // the "Start over on This PC?" confirm is on screen (button 3 sets the Guardian aside)
@@ -1728,6 +1729,7 @@ void accountRequest(bool put, std::string name, std::string start) {
         return;
     }
     const unsigned gen = ++app.accountGen;
+    app.accountKeyChanges = d1_hosted::keyChanges();
     HWND window = app.window;
     std::thread([gen, window, put, name = std::move(name), start = std::move(start), key = std::move(key)]() mutable {
         d1l::AccountAnswer answer = put ? d1_hosted::putAccount(key, name, start) : d1_hosted::fetchAccount(key);
@@ -1771,6 +1773,11 @@ void accountDone(unsigned gen, bool put) {
         app.accountAnswer = {};
     }
     if (gen != app.accountGen.load()) return;  // cancelled or replaced meanwhile
+    if (put && app.pageRename && app.accountKeyChanges != d1_hosted::keyChanges()) {  // another key was saved meanwhile: not about its account
+        app.pageRename = false;
+        logEvent(L"account change outcome: dropped, another tester key was saved meanwhile");
+        return;
+    }
     {
         // The outcome as a word and the HTTP status class only: never the name.
         using R = d1l::AccountResult;

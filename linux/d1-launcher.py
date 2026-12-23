@@ -223,7 +223,7 @@ def store_key(text):
     why = key_problem(text)
     if why:
         return why
-    tmp = KEYFILE.with_name(KEYFILE.name + ".tmp")
+    tmp, before = KEYFILE.with_name(KEYFILE.name + ".tmp"), read_key()
     try:
         CONF_DIR.mkdir(parents=True, exist_ok=True)
         tmp.unlink(missing_ok=True)
@@ -238,6 +238,8 @@ def store_key(text):
         except OSError:
             pass
         return "Destiny could not keep your key on this PC."
+    if valid_key_text(text) != before:
+        forget_account()
     return ""
 
 
@@ -531,6 +533,7 @@ def key_saved():
 # hidden in a bug report; the log says "account set (a0123456789ab)" with the account id only.
 ACCOUNT_URL = "https://d1reimagined.com/api/tester/account"
 ACCOUNT_FILE = CONF_DIR / "account.json"        # display only: refreshed at every Play on the project's servers
+ACCOUNT_BEFORE = CONF_DIR / "account-before.json"     # the account of the key before this one: read only to keep its name out of reports
 NAME_HINT = "3 to 16 letters, digits, _ or -"
 BODY_MAX = 65536
 
@@ -668,9 +671,18 @@ def friends_call(key, op, name=""):
         return 0, b""
 
 
-def read_account_cache():
+def forget_account():
+    """Another tester key is saved: the kept account is not its own. Set aside, not deleted: earlier logs hold that name, and scrub() hides it."""
     try:
-        d = json.loads(ACCOUNT_FILE.read_text())
+        if read_account_cache():
+            os.replace(ACCOUNT_FILE, ACCOUNT_BEFORE)
+    except OSError:
+        pass
+
+
+def read_account_cache(file=None):
+    try:
+        d = json.loads((file or ACCOUNT_FILE).read_text())
     except (OSError, ValueError):
         return None
     return d if isinstance(d, dict) and name_ok(d.get("name")) and account_id_ok(d.get("account")) else None
@@ -855,9 +867,9 @@ def scrub(text):
     text = text.replace(home, "~")
     for pat, rep in SECRET_PATTERNS:
         text = pat.sub(rep, text)
-    acct = read_account_cache()
-    if acct:                                  # the Guardian name is shown to the tester, never put in a report
-        text = text.replace(acct["name"], "(hidden)")
+    for acct in (read_account_cache(), read_account_cache(ACCOUNT_BEFORE)):
+        if acct:                              # the Guardian name is shown to the tester, never put in a report
+            text = text.replace(acct["name"], "(hidden)")
     return text
 
 
@@ -3571,6 +3583,8 @@ class Launcher(QMainWindow):
             return
 
         def answered(ans):
+            if read_key() != key:           # another key was saved meanwhile: this answer is not about its account
+                return
             r = ans["result"] if ans else "unreachable"
             if r == "ok":
                 self.set_account(ans["account"])
@@ -4372,6 +4386,7 @@ class Launcher(QMainWindow):
         self.key_edit.clear()
         self.play_key.clear()
         self.update_key_state()
+        self.update_guardian_label()
         self.refresh_all()
         self.set_banner("Tester key saved.", "ok")
 
@@ -4835,7 +4850,13 @@ class Launcher(QMainWindow):
         self.set_banner("Checking your Guardian name...", "info")
         self.play_btn.setEnabled(False)
         th = AccountThread(self, "GET", key)
-        th.done.connect(lambda ans, s=session: self.on_account(ans, s))
+        def answered(ans):
+            if read_key() == key:
+                self.on_account(ans, session)
+                return
+            self.play_btn.setEnabled(self.proc is None and self.script is not None)       # another key was saved meanwhile
+            self.set_banner("Your tester key has changed. Press Play again.", "warn")
+        th.done.connect(answered)
         self.acct_thread = th
         th.start()
 

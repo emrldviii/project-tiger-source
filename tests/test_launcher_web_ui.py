@@ -375,6 +375,7 @@ class Host(unittest.TestCase):
         w.ui_call.assert_not_called()
         self.assertEqual(self.shown(w)["error"], L.RENAME_BLOCKED)
         cpp = (ROOT / "tools" / "launcher" / "src" / "destiny_main.cpp").read_text(encoding="utf-8")
+        self.assertIn("app.accountKeyChanges != d1_hosted::keyChanges()", cpp[cpp.index("void accountDone(unsigned gen, bool put) {"):cpp.index("// The GET before a hosted Play.")])
         for words in (L.RENAME_BLOCKED, "The servers did not accept your tester key. Save the right one under Tester key."):          # the same words on Windows
             self.assertIn(f'"{words}"', cpp)
         self.assertEqual([f for f in ts_fields("ServersState") if "key" in f.lower() or "mask" in f.lower()], ["keySaved"])       # yes or no, nothing of the key
@@ -385,7 +386,7 @@ class Host(unittest.TestCase):
             self.assertEqual((act, why), (None, "settings/save-key requires payload.key"))
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "conf" / "tester-key.txt"
-            with patch.object(L, "CONF_DIR", file.parent), patch.object(L, "KEYFILE", file):
+            with patch.object(L, "CONF_DIR", file.parent), patch.object(L, "KEYFILE", file), patch.object(L, "ACCOUNT_FILE", file.with_name("none")):
                 other = self.KEY[:-1] + "8"
                 for pasted, kept in ((f"`{self.KEY.lower()}`\n", self.KEY), (f"\u201c{other}\u201d", other), (other[:-1], other), ("", other)):
                     w = self.fake(queue=[])
@@ -407,6 +408,45 @@ class Host(unittest.TestCase):
                 with patch.object(L.os, "replace", side_effect=OSError(28, "full")):
                     self.assertEqual(L.store_key(self.KEY), "Destiny could not keep your key on this PC.")
                 self.assertEqual((file.read_text(), [p.name for p in file.parent.iterdir()]), (other + "\n", [file.name]))
+
+    def test_another_key_forgets_the_account_and_drops_an_answer_that_is_on_its_way(self):
+        other = self.KEY[:-1] + "8"
+        ada, bob = ({"name": n, "account": "a0123456789ab"} for n in ("Ada_1", "Bob_2"))
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name, value in (("CONF_DIR", d), ("KEYFILE", d / "tester-key.txt"), ("ACCOUNT_FILE", d / "account.json"), ("ACCOUNT_BEFORE", d / "account-before.json")):
+                p = patch.object(L, name, value)
+                p.start()
+                self.addCleanup(p.stop)
+            self.assertEqual(L.store_key(self.KEY), "")
+            L.write_account_cache(ada)
+            self.assertEqual(L.store_key(self.KEY.lower()), "")                    # the same key again: the name stays
+            self.assertEqual(L.read_account_cache()["name"], "Ada_1")
+            w = self.fake(queue=[])
+            w.rb_local.isChecked.return_value = False
+            w.ui_get_servers = lambda *a, **kw: L.Launcher.ui_get_servers(w, *a, **kw)
+            w.set_account = lambda acct: L.write_account_cache(acct)
+            answers = []
+            w.ui_call = lambda fn, args, then: answers.append(then)
+            L.Launcher.ui_rename_guardian(w, {"name": "Bob_2"})                    # asked with the first key
+            L.Launcher.ui_save_key(w, {"key": other})
+            self.assertEqual((self.shown(w)["guardian"], self.shown(w)["notice"]), ("", "Your key is saved."))
+            sent = w.ui_send.call_count
+            answers[0]({"result": "ok", "account": bob})
+            self.assertEqual((w.ui_send.call_count, L.read_account_cache()), (sent, None))
+            self.assertEqual(L.scrub("Ada_1 joined"), "(hidden) joined")           # earlier logs still hold the name
+            L.Launcher.ui_rename_guardian(w, {"name": "Bob_2"})                    # asked with the key that is saved
+            answers[1]({"result": "ok", "account": bob})
+            self.assertEqual((self.shown(w)["guardian"], self.shown(w)["notice"]), ("Bob_2", "Name changed."))
+            self.assertEqual(L.scrub("Ada_1 and Bob_2"), "(hidden) and (hidden)")
+            # the account asked for by a Play is dropped in the same way
+            with patch.object(L, "AccountThread") as thread:
+                for key, goes_on in ((other, True), (self.KEY, False)):
+                    L.Launcher.check_account(w, "orbit")
+                    self.assertEqual(L.store_key(key), "")
+                    w.on_account.reset_mock()
+                    thread.return_value.done.connect.call_args.args[0]({"result": "ok", "account": bob})
+                    self.assertEqual(w.on_account.called, goes_on)
 
     def test_what_is_wrong_with_a_key_is_said_in_the_same_words_on_windows(self):
         cpp = (ROOT / "tools" / "launcher" / "src" / "hosted.cpp").read_text(encoding="utf-8")

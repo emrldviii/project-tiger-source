@@ -83,8 +83,12 @@ describe("ServersScreen", () => {
     expect([keyBox().value, container.innerHTML.includes("d1t_abc")]).toEqual(["", false]);
     rerender(<ServersScreen state={{ ...none_yet, error: "That key is too short." }} onAction={onAction} nav={nav} />);
     expect([status(), keyBox().value]).toEqual(["That key is too short.", ""]);
+    expect(document.activeElement).toBe(keyBox());
+    fireEvent.change(keyBox(), { target: { value: "d1t_abcd" } });
+    fireEvent.click(button("Save key"));
     rerender(<ServersScreen state={{ ...saved, notice: "Your key is saved." }} onAction={onAction} nav={nav} />);
     expect([screen.queryByLabelText("Tester key"), status()]).toEqual([null, "Your key is saved."]);
+    expect(document.activeElement).toBe(button("Change key..."));
   });
 
   it("changes a saved key: Enter saves the key and not the name, a refused one leaves the box, Cancel closes it", () => {
@@ -98,8 +102,17 @@ describe("ServersScreen", () => {
     expect(onAction.mock.calls).toEqual([[{ type: "settings/save-key", payload: { key: "d1t_abc" } }]]);
     rerender(<ServersScreen state={{ ...saved, error: "That key is too short." }} onAction={onAction} nav={nav} />);
     expect([screen.queryByLabelText("Tester key") !== null, box().value]).toEqual([true, "Bob"]);
+    expect(document.activeElement).toBe(screen.getByLabelText("Tester key"));
     fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]);
-    expect(screen.queryByLabelText("Tester key")).toBeNull();
+    expect([screen.queryByLabelText("Tester key"), document.activeElement]).toEqual([null, button("Change key...")]);
+    fireEvent.click(button("Change key..."));
+    fireEvent.change(screen.getByLabelText("Tester key"), { target: { value: "d1t_abcd" } });
+    fireEvent.click(button("Save key"));
+    rerender(<ServersScreen state={{ ...saved, guardian: "", notice: "Your key is saved." }} onAction={onAction} nav={nav} />);
+    expect([screen.queryByRole("textbox"), document.activeElement]).toEqual([null, button("Change key...")]);  // another key: no name yet
+    button("Back").focus();
+    rerender(<ServersScreen state={{ ...saved, servers: "local", notice: "Saved." }} onAction={onAction} nav={nav} />);
+    expect(document.activeElement).toBe(button("Back"));  // an answer that is not about the key leaves the focus alone
   });
 
   it("starts over on This PC only, and only after Are you sure", () => {

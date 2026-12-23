@@ -34,6 +34,25 @@ class NativeSettingsTests(unittest.TestCase):
         for name in ("load_what_works", "say", "set_banner", "refresh_all", "ensure_script"):
             setattr(page, name, Mock())
 
+    def test_another_tester_key_forgets_the_account_and_reports_go_on_hiding_its_name(self):
+        app, page = self.app, self.page
+        for name, file in (("KEYFILE", "tester-key.txt"), ("ACCOUNT_FILE", "account.json"), ("ACCOUNT_BEFORE", "account-before.json")):
+            setattr(app, name, app.CONF_DIR / file)
+        page.key_edit = page.play_key = page.key_state = page.guardian_label = Mock()
+        key = "d1t_ABCDEFGHJKMNPQRSTVWXYZ0123456789"
+        edit = app.QLineEdit()
+
+        def save(text):
+            edit.text = lambda: text
+            page.save_key(edit)
+            return (app.read_account_cache() or {}).get("name")
+
+        save(key)
+        app.write_account_cache({"name": "Ada_1", "account": "a0123456789ab"})
+        self.assertEqual(save(key), "Ada_1")            # the same key again
+        self.assertIsNone(save(key[:-1] + "8"))
+        self.assertEqual(app.scrub("Ada_1 joined"), "(hidden) joined")
+
     def test_reopen_refreshes_f10_choices_and_save_only_writes_edits(self):
         self.app.write_ini({"fps": "60", "stats": "0", "key.1": "12 0"})
         self.page.go(2)
