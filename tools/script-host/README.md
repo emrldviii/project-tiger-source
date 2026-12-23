@@ -52,6 +52,13 @@ A squad placed with no objective is left alone (a script or generator gap), unle
 tools/task-report.mjs [--only a,b] [--lines]`) runs every world folder under ps4/scripts/56578 offline and prints, per world, the squads
 placed, those whose task came from the script, from each rule, none, and those with no objective. Offline: nothing here says a squad moves.
 
+## Known orders (`D1_SCRIPTS_KNOWN_ORDERS=1`; off when unset)
+
+`ps4/fixtures/56578/scripts/known-orders.tsv` holds, from 56578 reference notes (one source), the objective and task a squad is placed with,
+as row indices; `-1` is "placed with none". It is the first rule after the script's own `set_objective` / `set_task`, needs no other knob,
+and a squad placed with none gets no order from any later rule. A script that names another objective than the table's falls to the rules
+of the other sections. Only placement orders are listed, not later changes. Offline: nothing here says a squad moves.
+
 ## Nearest-area orders (`D1_SCRIPTS_NEAREST_ORDERS=1` or a table path; off when unset)
 
 A precomputed table fills only squads that the rules above and below leave without a task: `ps4/fixtures/56578/scripts/nearest-orders.tsv`, written by

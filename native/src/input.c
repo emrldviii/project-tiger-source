@@ -17,6 +17,7 @@
 #include <sys/time.h>
 
 #include "d1.h"
+#include "pad_select.h"
 #include "settings.h"
 #include "ui.h"
 
@@ -152,7 +153,8 @@ static void poll_pad(PadState* s) {
         int n = 0;
         u32* ids = pSDL_GetGamepads(&n);
         if (ids && n > 0) {
-            pad = pSDL_OpenGamepad(ids[0]);
+            const char* fallback = getenv("D1_PAD_TRY_ALL");
+            pad = d1_open_pad(ids, n, fallback, pSDL_OpenGamepad);
             if (pad) d1_log("[input] gamepad: %s", pSDL_GetGamepadName(pad));
         }
         if (ids) pSDL_free(ids);

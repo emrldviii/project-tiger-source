@@ -131,3 +131,57 @@ clean:
 	rm -rf build d1native gcndis gcnxlate xlate_vktest
 
 .PHONY: all clean
+
+# Discover offline programs by convention. New standalone tests need no registration;
+# add a build rule for extra sources or a run rule for a special fixture. longjmp_test
+# requires a private libc.prx. lock_test checks Win32 semantics, not POSIX locks.
+CHECK_TESTS := $(notdir $(basename $(wildcard tools/*test.c)))
+CHECK_PLATFORM ?= $(if $(filter Windows_NT,$(OS)),windows,linux)
+ifeq ($(CHECK_PLATFORM),windows)
+# These tests use Linux interfaces/adapters or a Vulkan software device on Linux CI.
+CHECK_SKIP := longjmp_test display_cap_test fsr_test input_latency_test interp_test normalized_test settings_test xlate_vktest settings_path_test http_body_test shader_lookup_test shader_reuse_test stage_key_test
+CHECK_SUFFIX := .exe
+CHECK_WIN_FLAGS := -Isrc/win32 -include d1_win.h
+CHECK_WIN_LIBS := -pthread -lshell32 -lws2_32
+else ifeq ($(CHECK_PLATFORM),linux)
+CHECK_SKIP := longjmp_test lock_test interp_test preview_test input_latency_test normalized_test display_cap_test settings_test
+# Keep the existing multi-mode and fresh-directory runners.
+check: check-interp check-settings
+else
+$(error unsupported CHECK_PLATFORM=$(CHECK_PLATFORM))
+endif
+
+CHECK_NAMES := $(filter-out $(CHECK_SKIP),$(CHECK_TESTS))
+CHECK_RUNS := $(addprefix run-offline-,$(CHECK_NAMES))
+.PHONY: check $(CHECK_RUNS)
+check: $(CHECK_RUNS)
+$(filter-out run-offline-xlate_vktest run-offline-settings_path_test,$(CHECK_RUNS)): run-offline-%: build/check/%$(CHECK_SUFFIX)
+	./$<
+
+run-offline-xlate_vktest: xlate_vktest
+	./$<
+
+run-offline-settings_path_test: build/check/settings_path_test
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; env -i ./$< "$$tmp"
+
+# Changes to embedded implementation files must rebuild the corresponding tests.
+build/check/http_body_test: src/hle_net.c
+build/check/shader_lookup_test: src/render.c
+build/check/pad_select_test$(CHECK_SUFFIX): src/pad_select.h
+# Same-translation-unit tests retain only the offline functions they exercise.
+build/check/http_body_test build/check/shader_lookup_test build/check/shader_reuse_test: CHECK_EXTRA := -ffunction-sections -fdata-sections -Wl,--gc-sections
+build/check/shader_reuse_test: CHECK_SOURCES := $(XLATE)
+build/check/shader_reuse_test: CHECK_LIBS := -pthread
+build/check/shader_reuse_test: src/render.c src/render_int.h src/d1.h src/gcn.h src/gcn_translate.h src/spirv.h $(XLATE)
+build/check/gcn_tile_test$(CHECK_SUFFIX): CHECK_EXTRA := -DGCN_TILE_REFERENCE
+build/check/gcn_tile_test$(CHECK_SUFFIX): CHECK_SOURCES := src/gcn_tile.c
+build/check/gcn_tile_test$(CHECK_SUFFIX): src/gcn_tile.c src/gcn_tile.h
+build/check/settings_path_test: CHECK_SOURCES := src/settings.c
+build/check/settings_path_test: src/settings.c src/settings.h
+build/check/fsr_test: CHECK_SOURCES := src/fsr.c src/spirv.c
+build/check/fsr_test: CHECK_LIBS := -lvulkan
+build/check/fsr_test: src/fsr.c src/spirv.c
+
+build/check/%$(CHECK_SUFFIX): tools/%.c
+	@mkdir -p build/check
+	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG $(CHECK_WIN_FLAGS) $(CHECK_EXTRA) -o $@ $< $(CHECK_SOURCES) $(CHECK_LIBS) $(CHECK_WIN_LIBS) -lm

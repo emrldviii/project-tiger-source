@@ -191,13 +191,15 @@ export class ActivitySession {
     // OPT-IN (D1_SCRIPTS_DEFAULT_TASK): a default task for placed squads that have an objective and no task; undefined (nothing changes) unless asked for.
     // OPT-IN (D1_SCRIPTS_DEFAULT_OBJECTIVE = "1" | "base"): the same hook also gives a placed squad with no objective one (and so a task, whether or not the task knob is on).
     // OPT-IN (D1_SCRIPTS_NEAREST_ORDERS): precomputed nearest-area orders (tools/nearest-orders.mjs), through the same hook.
-    this.defaultTask = (options.defaultTask || options.defaultObjective || options.nearestOrders) && !this.standIn
+    // OPT-IN (D1_SCRIPTS_KNOWN_ORDERS): the orders squads are known to be placed with, ahead of every rule above, through the same hook.
+    this.defaultTask = (options.defaultTask || options.defaultObjective || options.nearestOrders || options.knownOrders) && !this.standIn
       ? new DefaultTask({
           bundles: this.bundles,
           first: false, // rule "first" is our guess and sent squads to the wrong room (src/default_task.mjs)
           fnv1: this.api.fnv1,
           log: (line) => this.log(line),
           objectiveMode: options.defaultObjective || undefined,
+          known: options.knownOrders,
           orders: options.nearestOrders,
           tasks: Boolean(options.defaultTask),
           types: this.types,

@@ -177,7 +177,9 @@ Useful environment variables:
 d1native opens a window through SDL3, loaded at runtime, and shows the game's picture in it
 (`D1_GPU=null` shows the old info screen instead: live status, the controller state as the game
 sees it, and the last 40 log lines). It takes keyboard and mouse input. A
-gamepad is picked up automatically (hot-plug works) and doesn't need window focus.
+gamepad is picked up automatically and doesn't need window focus. By default only the first
+gamepad SDL lists is tried. Set `D1_PAD_TRY_ALL=1` to try the others in order if it cannot be
+opened. This changes discovery only; it is not a fix for a freeze when a controller is plugged in.
 `D1_NO_WINDOW=1` runs without a window.
 
 Keyboard and mouse follow Destiny 2's PC defaults wherever D1 has the same action (the layout

@@ -2435,6 +2435,9 @@ pub struct ScriptBridge {
     /// Stream O2: the scripts' phases, wipes and completion as activity-framework events, for the
     /// instance's `activity_driver::RunDriver` ([`Self::take_framework_events`]).
     framework_events: Vec<crate::encounter_framework::Event>,
+    /// The incidents that open a chest ([`crate::activity_driver::chest_incidents`]). One client reports it, on its own
+    /// connection or a public area's; as a framework event every member's run hears of it, so everybody is paid.
+    chests: std::collections::BTreeSet<u32>,
     /// `D1_AH_SCRIPTS_SCOREBOARD=1`: the kind-15 scoreboard row goes out at the completion.
     scoreboard: bool,
     /// `D1_AH_STATUS_FILE`: the live mission state as JSON for the lab bot (observes only; `None` = off).
@@ -2750,6 +2753,7 @@ impl ScriptBridge {
             wipe_row_warned: false,
             index_overflow_logged: false,
             framework_events: Vec::new(),
+            chests: crate::activity_driver::chest_incidents(),
             scoreboard: on(scoreboard_knob()),
             status: if ambient { None } else { crate::status_file::StatusFile::from_env(Instant::now()) },
             ambient: None,
@@ -2992,6 +2996,11 @@ impl ScriptBridge {
     /// Lab/tests: replaces the knob (`D1_AH_SCRIPTS_RELIST_PRIVATE_SLICES`).
     pub fn set_relist_private_slices(&mut self, on: bool) {
         self.relist_private_slices = on;
+    }
+
+    /// Tests: the chests' incidents, without an installed framework.
+    pub fn set_chests(&mut self, incidents: impl IntoIterator<Item = u32>) {
+        self.chests = incidents.into_iter().collect();
     }
 
     /// Lab/tests: replaces the knob (`D1_AH_SCRIPTS_PUBLIC_INCIDENTS`).
@@ -3932,6 +3941,13 @@ impl ScriptBridge {
             }
             if t == known::TUTORIAL_WEAPON_SPECIAL.index {
                 self.tutorial_special_weapon();
+            }
+            if self.chests.contains(&t) {
+                tracing::info!(
+                    "⭐ script bridge: a chest was opened (incident {t}{}); every member's run is told",
+                    if via_public { ", on a public area's connection" } else { "" }
+                );
+                self.framework_events.push(crate::encounter_framework::Event::ChestOpened(t));
             }
             if t == known::PLAYER_TRIGGER.index {
                 if let Some((group, kind, index)) = crate::state::trigger_report(image) {
@@ -8576,6 +8592,60 @@ pub(crate) mod tests {
             RecordingRewards(self.1.clone()).activity_ended(c, hash)?;
             self.0.activity_ended(c, hash)
         }
+    }
+
+    /// Every connection runs the activity framework for its own player only, and the client that opens a chest is the only one to
+    /// report it. Two connections of one shared instance: whoever opens it, and on whichever connection the report comes in, each
+    /// player is paid, once a week.
+    #[test]
+    fn a_chest_one_member_opens_pays_the_player_of_every_connection() {
+        use crate::activity_driver::{character_id, RunDriver};
+        use crate::encounter_framework::{ActivityLibrary, Effect};
+        use crate::shared_scripts::{ScriptHandle, SharedScripts};
+        const MISSION: u64 = 0xD1A0_0000_0000_7EB9; // synthetic id
+        let lib = ActivityLibrary::load(&ActivityLibrary::default_dir()).expect("the committed activity library");
+        let def = lib.activities.iter().find(|a| a.id == "raid-vault-of-glass").cloned().expect("the Vault of Glass definition");
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let reg = SharedScripts::new();
+        let make = || {
+            let mut b = bridge(&shared, false);
+            b.set_public_incidents(true);
+            b.set_chests(lib.chest_incidents());
+            b
+        };
+        let members: [ScriptHandle; 2] = [reg.join(MISSION, make), reg.join(MISSION, || panic!("the instance already has its bridge"))];
+        let store = Arc::new(crate::checkpoints::MemoryCheckpointStore::new());
+        let mut t = Instant::now();
+        let mut runs = Vec::new();
+        for (h, n) in members.iter().zip([7u8, 8]) {
+            h.on_client_message(&join(n), 165, MISSION, t);
+            // As state.rs starts it: this connection's own joins, and the store everybody shares.
+            let me = CharacterRef { identity: vec![n; 0x28] };
+            runs.push((RunDriver::start(&lib, store.clone(), None, def.activity_hashes[0], std::slice::from_ref(&me), true, 1_000).unwrap().0, character_id(&me)));
+        }
+        // What each connection's run makes of what its handle has for it.
+        let mut hear = |t: Instant| -> Vec<Vec<Effect>> {
+            members.iter().for_each(|h| drop(h.sensor_due(t)));
+            members.iter().zip(&mut runs).map(|(h, (run, _))| h.take_framework_events().into_iter().flat_map(|e| run.feed(e)).collect()).collect()
+        };
+        let who = [7u8, 8].map(|n| character_id(&CharacterRef { identity: vec![n; 0x28] }));
+        let paid = |c: &crate::encounter_framework::ChestDef| {
+            let items: Vec<u32> = c.rewards.iter().flat_map(|r| r.items.iter().copied()).collect();
+            who.map(|character| vec![Effect::Rewards { character, encounter: c.id.clone(), items: items.clone() }]).to_vec()
+        };
+        let locked = |c: &crate::encounter_framework::ChestDef| who.map(|character| vec![Effect::RewardsLocked { character, encounter: c.id.clone() }]).to_vec();
+        assert!(hear(t).iter().all(Vec::is_empty));
+        // The second member opens one; then the first one does as well.
+        members[1].on_client_message(&incident(def.chests[0].incident, None), 165, MISSION, t);
+        assert_eq!(hear(t), paid(&def.chests[0]));
+        members[0].on_client_message(&incident(def.chests[0].incident, None), 165, MISSION, t);
+        assert_eq!(hear(t), locked(&def.chests[0]));
+        // Another chest's report comes in on a public area's connection.
+        assert!(interaction_links().deliver_incidents(MISSION, &image_of(incident(def.chests[1].incident, None)), None));
+        t += Duration::from_secs(1);
+        assert_eq!(hear(t), paid(&def.chests[1]));
+        members[0].on_client_message(&incident(1851, None), 165, MISSION, t);
+        assert!(hear(t).iter().all(Vec::is_empty), "an orb, a material: no chest");
     }
 
     /// Stream O3 (integration review, finding 9): two connections of one shared instance share one

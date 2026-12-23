@@ -57,13 +57,14 @@ class CreationBlockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as src:
             for session in ("orbit", "mission1"):
                 with self.subTest(script=script.name, session=session):
+                    # The same isolated opt-in environment is the oracle for every off value.
+                    on = run_block(block, session, "1", src)
                     if always:   # Linux offers creation on every This PC run: D1_CREATE_GUARDIAN changes nothing
                         for create in (None, "", "0"):
-                            self.assertEqual(run_block(block, session, create, src), run_block(block, session, "1", src), f"create={create!r}")
+                            self.assertEqual(run_block(block, session, create, src), on, f"create={create!r}")
                     else:
                         for create in (None, "", "0"):   # creation off: the environment is unchanged
                             self.assertEqual(run_block(block, session, create, src), {}, f"create={create!r}")
-                    on = run_block(block, session, "1", src)
                     self.assertEqual(on.get("D1_CREATE_IF_NEW"), "1")
                     if session == "mission1":   # the Mission 1 session has no store of its own: it gets the Orbit session's knobs
                         for k in ("D1_STORE", "D1_CREATION_FLAGS", "D1_STORE_CONTROL", "D1_CHARACTER_USER_DATA"):
