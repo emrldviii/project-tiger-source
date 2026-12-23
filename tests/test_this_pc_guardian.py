@@ -12,7 +12,8 @@ import sys
 import tempfile
 import types
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_launcher_live_updates import L  # the launcher module, loaded with stand-in Qt classes
@@ -150,7 +151,7 @@ class StartOverTests(unittest.TestCase):
 
         class Box:
             class StandardButton:
-                Yes, No = "yes", "no"
+                Yes, No = 1, 2          # flags, as Qt's are
 
             @staticmethod
             def information(_w, title, text): shown.append(("info", text))
@@ -159,7 +160,10 @@ class StartOverTests(unittest.TestCase):
             def warning(_w, title, text): shown.append(("warn", text))
 
             @staticmethod
-            def question(_w, title, text): shown.append(("ask", text)); return "yes" if answer["yes"] else "no"
+            def question(_w, title, text, buttons, default):
+                shown.append(("ask", text))
+                answer["asked"] = (buttons, default)
+                return 1 if answer["yes"] else 2
 
         self.saved = (L.QMessageBox, L.local_store_dir, L.local_session_running, L.first_done)
         L.QMessageBox = Box
@@ -201,6 +205,7 @@ class StartOverTests(unittest.TestCase):
         self.answer["yes"] = False
         self.start_over()
         self.assertTrue((self.store / "a").is_file())
+        self.assertEqual(self.answer["asked"], (1 | 2, 2))      # Yes and No, and Enter is No: it keeps the Guardian
 
     def test_refuses_while_any_session_runs(self):
         self.store.mkdir()
@@ -216,6 +221,18 @@ class StartOverTests(unittest.TestCase):
         self.win.proc = object()
         self.start_over()
         self.assertTrue((self.store / "a").is_file())
+        # what the player can do about it, in the same words as on Windows
+        said = self.shown[-1][1]
+        self.assertEqual(said, "Close the game first. If you opened the item manager, close Destiny and open it again.")
+        self.assertIn(f'"{said}"', (ROOT / "tools" / "launcher" / "src" / "destiny_main.cpp").read_text(encoding="utf-8"))
+
+    def test_the_kept_folder_is_named_from_the_home_folder_on_every_system(self):
+        for kind, home, inside, outside in ((PurePosixPath, "/h/player", "/h/player/.d1reimagined/player-store.1", "/mnt/x/player-store.1"),
+                                            (PureWindowsPath, r"C:\h\player", r"C:\h\player\.d1reimagined\player-store.1", r"D:\x\player-store.1")):
+            with mock.patch.object(L.Path, "home", return_value=kind(home)):
+                self.assertIn(" ~/.d1reimagined/player-store.1. ", L.start_over_done(kind(inside)))
+                self.assertIn(f" {outside}. ", L.start_over_done(kind(outside)))
+                self.assertIn(f" {home}2", L.start_over_done(kind(home + "2") / "s"))          # a name that only begins like it is not inside
 
     def test_unknown_store_is_reported_not_guessed(self):
         L.local_store_dir = lambda script, session: None

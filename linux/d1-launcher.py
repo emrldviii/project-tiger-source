@@ -1111,7 +1111,7 @@ START_OVER_ASK = ("Your This PC Guardian (gear and progress) is set aside, and t
 def start_over_store(w):
     """(the player store of This PC's own Guardian, "", False) for "Start over on This PC", else (None, why not, whether that is a fault)."""
     if w.proc is not None or (w.items_proc is not None and w.items_proc.state() != QProcess.ProcessState.NotRunning):
-        return None, "Stop the game and the item manager first.", False
+        return None, "Close the game first. If you opened the item manager, close Destiny and open it again.", False
     if w.script is None:
         return None, f"The {SCRIPT_NAME} script was not found, so the This PC Guardian cannot be located.", False
     if local_session_running(w.script):
@@ -1141,9 +1141,7 @@ def put_guardian_aside(store):
 
 
 def start_over_done(aside):
-    where = str(aside)
-    home = str(Path.home())
-    where = "~" + where[len(home):] if where.startswith(home + "/") else where
+    where = "~/" + aside.relative_to(Path.home()).as_posix() if aside.is_relative_to(Path.home()) else str(aside)
     return f"Done. Your Guardian is kept in {where}. The next Play on This PC opens character creation."
 
 
@@ -4857,7 +4855,8 @@ class Launcher(QMainWindow):
         if store is None:
             (QMessageBox.warning if bad else QMessageBox.information)(self, title, why)
             return
-        if QMessageBox.question(self, title + "?", START_OVER_ASK) != QMessageBox.StandardButton.Yes:
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        if QMessageBox.question(self, title + "?", START_OVER_ASK, yes | no, no) != yes:          # Enter keeps the Guardian, as on the page
             return
         done, why = put_guardian_aside(store)
         if not done:

@@ -2053,7 +2053,7 @@ std::wstring lastLogLine() {
 
 std::string startOverThisPc(std::string& error) {
     if (app.phase != Phase::Choose || d1items::isUp()) {
-        error = "Stop the game and the item manager first.";
+        error = "Close the game first. If you opened the item manager, close Destiny and open it again.";
         return {};
     }
     for (const ProcessEntry& p : allProcesses()) {  // a session started elsewhere (a terminal, another copy) uses the same folder
