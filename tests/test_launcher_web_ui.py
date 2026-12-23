@@ -411,19 +411,19 @@ class Host(unittest.TestCase):
         def why(**kw):
             return B.parse_action(json.dumps({"type": "settings/save-display", "payload": {**self.DISPLAY, **kw}}))[1]
         self.assertEqual(why(), "")
-        for good in ({"fps": -1}, {"fps": 0}, {"fps": 1000}, {"fullscreen": ""}, {"guard": 0, "floorFps": 0}):
+        for good in ({"fps": -2}, {"fps": -1}, {"fps": 0}, {"fps": 1000}, {"fullscreen": ""}, {"guard": 0, "floorFps": 0}):
             self.assertEqual(why(**good), "", good)
-        for bad in ({"fps": 5}, {"fps": 1001}, {"fps": 60.5}, {"fps": "60"}, {"fps": None}, {"fps": True}, {"fps": -2}, {"width": 100}, {"height": 5000},
+        for bad in ({"fps": 5}, {"fps": 1001}, {"fps": 60.5}, {"fps": "60"}, {"fps": None}, {"fps": True}, {"fps": -3}, {"width": 100}, {"height": 5000},
                     {"fullscreen": "window\nD1_X=1"}, {"fullscreen": ["off"]}, {"guard": 3}, {"floorFps": 61}, {"showFps": 1}, {"fps60": None}):
             self.assertNotEqual(why(**bad), "", bad)
         self.assertIsNone(B.parse_action(json.dumps({"type": "settings/save-display"}))[0])
 
     def test_display_values_survive_the_settings_file(self):
-        for change in ({}, {"width": 1920, "height": 1080}, {"fps": -1}, {"fps": 0}, {"guard": 0, "floorFps": 0}, {"showFps": False, "fps60": False}, {"fullscreen": ""}):
+        for change in ({}, {"width": 1920, "height": 1080}, {"fps": -2}, {"fps": -1}, {"fps": 0}, {"guard": 0, "floorFps": 0}, {"showFps": False, "fps60": False}, {"fullscreen": ""}):
             p = {**self.DISPLAY, **change}
             self.assertEqual(B.display_from_env({k: v for k, v in B.display_to_env(p).items() if v}), p, change)
         # what the page cannot show reads as the default, never as an error
-        odd = B.display_from_env({"D1_FPS": "monitor", "D1_LAUNCHER_WIDTH": "x", "D1_FULLSCREEN": "?", "D1_FPS_FAST_GUARD": "9", "D1_FPS_FLOOR": "5"})
+        odd = B.display_from_env({"D1_FPS": "screen", "D1_LAUNCHER_WIDTH": "x", "D1_FULLSCREEN": "?", "D1_FPS_FAST_GUARD": "9", "D1_FPS_FLOOR": "5"})
         self.assertEqual(odd, B.display_from_env({}))
         self.assertEqual(B.display_from_env({"D1_FPS": "5"})["fps"], -1)
 

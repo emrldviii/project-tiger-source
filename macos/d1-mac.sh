@@ -67,6 +67,18 @@ END='# <<< D1 local redirects'
 CONF_DIR="$HOME/.config/d1reimagined"
 CONF="$CONF_DIR/mac.env"
 [[ -f "$CONF" ]] && set -a && . "$CONF" && set +a
+# "Match my monitor" (D1_FPS=monitor, the Windows launcher's word): the cap is the monitor's refresh rate minus 3, 30 to 1000, so the present queue
+# stays empty (monitorFpsCap in tools/launcher/src/session.cpp). The launcher gives the rate for each start (D1_LAUNCHER_MONITOR_HZ); without a
+# known one (this script run by hand, or 0 or 1) there is no cap and the session's default stays. The emulator only ever sees a number.
+resolve_monitor_fps() {
+    [[ "${D1_FPS:-}" == monitor ]] || return 0
+    local hz="${D1_LAUNCHER_MONITOR_HZ:-}" cap
+    unset D1_FPS
+    [[ "$hz" =~ ^[1-9][0-9]{0,4}$ ]] && (( hz > 1 )) || return 0
+    cap=$(( hz - 3 )); (( cap >= 30 )) || cap=30; (( cap <= 1000 )) || cap=1000
+    export D1_FPS="$cap"
+}
+resolve_monitor_fps
 D1_DATA="${D1_DATA:-$HOME/Library/Application Support/D1Reimagined}"
 D1_GAME="${D1_GAME:-}"; [[ "$D1_GAME" == /*[^/]/ ]] && D1_GAME="${D1_GAME%/}"
 if [[ -z "${D1_UPDATE:-}" && ! -d "${D1_GAME:-}-UPDATE" && -d "${D1_GAME:-}-patch" ]]; then D1_UPDATE="$D1_GAME-patch"; fi

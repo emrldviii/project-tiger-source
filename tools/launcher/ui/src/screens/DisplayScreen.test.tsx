@@ -49,9 +49,10 @@ describe("DisplayScreen", () => {
   });
 
   it("leaves out what the host does not apply", () => {
-    render(<DisplayScreen state={{ ...saved, unsupported: ["size", "fpsMonitor", "fps60"] }} onAction={none} nav={nav} />);
-    for (const label of ["2560 × 1440", "Match my monitor", "Frame rate above 30 (experimental)"]) expect(screen.queryByLabelText(label)).toBeNull();
+    render(<DisplayScreen state={{ ...saved, unsupported: ["size", "fps60"] }} onAction={none} nav={nav} />);
+    for (const label of ["2560 × 1440", "Frame rate above 30 (experimental)"]) expect(screen.queryByLabelText(label)).toBeNull();
     expect(screen.getByLabelText("Borderless")).toBeTruthy();
+    expect(screen.getByLabelText("Match my monitor")).toBeTruthy();
   });
 
   it("keeps the choices after a save that failed and says Saved after one that worked", () => {

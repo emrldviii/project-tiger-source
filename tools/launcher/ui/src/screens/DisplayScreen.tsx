@@ -75,7 +75,7 @@ export function DisplayScreen({ state, onAction, nav }: DisplayScreenProps) {
           <Choices title="Window mode" options={MODES} value={draft.fullscreen} onChange={(fullscreen) => change({ fullscreen })} />
           <Choices
             title="Frame rate target"
-            options={withSaved(can("fpsMonitor") ? RATES : RATES.filter((r) => r.value !== -2), state.fps, String(state.fps))}
+            options={withSaved(RATES, state.fps, String(state.fps))}
             value={draft.fps}
             onChange={(fps) => change({ fps })}
           />

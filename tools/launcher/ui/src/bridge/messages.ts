@@ -62,7 +62,7 @@ export interface DisplaySettings {
   fps60: boolean;       // the 60 Hz game clock (experimental)
 }
 // What this system's start script does not apply yet: the page leaves those choices out.
-export const DISPLAY_UNSUPPORTED = ["size", "fpsMonitor", "fps60"] as const;
+export const DISPLAY_UNSUPPORTED = ["size", "fps60"] as const;
 export type DisplayUnsupported = (typeof DISPLAY_UNSUPPORTED)[number];
 export interface DisplayState extends DisplaySettings {
   unsupported?: DisplayUnsupported[];  // absent: every choice is applied

@@ -106,12 +106,12 @@ def enum_errors(unix, windows, linux, mac):
     expected = {
         "self.size_choice": {a + "x" + b for a, b in re.findall(r'\{\s*(\d+),\s*(\d+),', declaration("kResolutions"))},
         "self.f['D1_FULLSCREEN']": set(re.findall(r'\{\s*"([^"]*)",', declaration("kModes"))),
-        "self.f['D1_FPS']": ({""} | rates) - {"-1", "d1l::kFpsMatchMonitor"},
+        "self.f['D1_FPS']": ({"", "monitor"} | rates) - {"-1", "d1l::kFpsMatchMonitor"},
         "self.f['D1_FPS_FAST_GUARD']": {"" if i == 0 else str(i) for i, _ in enumerate(re.findall(r'"[^"]+"', declaration("kGuards")))},
     }
     errors = []
     if "d1l::kFpsMatchMonitor" not in rates or "-1" not in rates:
-        errors.append("Review Windows monitor-match and default FPS exceptions")
+        errors.append("Review how Windows names the monitor-match and default FPS choices")
     name = "self.f[NET_KEY]"
     if name not in fields:
         return ["Expected one network settings widget; review GUI/backend mapping"]

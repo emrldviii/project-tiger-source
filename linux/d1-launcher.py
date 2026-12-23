@@ -3711,7 +3711,7 @@ class Launcher(QMainWindow):
             label_row(form, "Render size", self.size_choice)
             self.f["D1_FULLSCREEN"] = PillChoice([("Emulator default", ""), ("Windowed", "off"), ("Borderless", "borderless"), ("Exclusive", "exclusive")])
             label_row(form, "Window mode", self.f["D1_FULLSCREEN"])
-            self.f["D1_FPS"] = PillChoice([("Default", "")] + [(str(n), str(n)) for n in (30, 60, 90, 100, 120, 144, 165, 240)] + [("Uncapped", "0")])
+            self.f["D1_FPS"] = PillChoice([("Default", ""), ("Match my monitor", "monitor")] + [(str(n), str(n)) for n in (30, 60, 90, 100, 120, 144, 165, 240)] + [("Uncapped", "0")])
             label_row(form, "Frame rate target", self.f["D1_FPS"])
             self.f["D1_FPS_FAST_GUARD"] = PillChoice([("Off", ""), ("Quick guard", "1"), ("Keep game speed", "2")])
             self.f["D1_FPS_FAST_GUARD"].changed.connect(self.guard_changed)
@@ -4413,6 +4413,9 @@ class Launcher(QMainWindow):
             self.hosted_run = ""                  # relay-items.txt of this start's run folder, once it says which one
             if self.hosted_items_port:
                 env.insert("D1_LAUNCHER_ITEMS_PORT", str(self.hosted_items_port))
+        env.remove("D1_LAUNCHER_MONITOR_HZ")
+        if self.screen() is not None:             # "Match my monitor": the monitor this window is on, read at each start
+            env.insert("D1_LAUNCHER_MONITOR_HZ", str(round(self.screen().refreshRate())))
         env.insert("PATH", f"{Path.home()}/.cargo/bin:" + env.value("PATH") + ":/usr/sbin:/sbin")
         p.setProcessEnvironment(env)
         p.setWorkingDirectory(str(self.script.parent))
