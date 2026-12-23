@@ -1795,7 +1795,7 @@ void accountDone(unsigned gen, bool put) {
             postServersPage("Name changed.", "");
             return;
         case d1l::AccountResult::Rejected: postServersPage("", answer.message); return;
-        case d1l::AccountResult::KeyRefused: postServersPage("", "The servers did not accept the sign-in saved on this PC, so the name was not changed."); return;
+        case d1l::AccountResult::KeyRefused: postServersPage("", "The servers did not accept your tester key, so the name was not changed. Check the key in Setup."); return;
         default: postServersPage("", d1l::accountFailedText(answer)); return;
         }
     }
@@ -2512,13 +2512,13 @@ void postWebUiState() {
     }
 }
 
-// Why the Servers page cannot change the Guardian's name now ("" when it can). It never asks for a key: our servers need none from the player.
+// Why the Servers page cannot change the Guardian's name now ("" when it can). The page has no box for the key: Setup has it.
 std::string renameBlocked() {
     if (localServersActive()) return "Not available while you play on your own local servers.";
     std::string key = d1_hosted::loadKey();
     const bool none = key.empty();
     d1_hosted::wipe(key);
-    return none ? "The name cannot be changed from this PC right now." : "";
+    return none ? "Changing the name needs your tester key. Save it in Setup first." : "";
 }
 
 void postServersPage(const std::string& notice, const std::string& error) {

@@ -355,7 +355,7 @@ class Host(unittest.TestCase):
                 ({"result": "ok", "account": {**ada, "name": "Bob"}}, "notice", "Name changed."),
                 ({"result": "rejected", "message": "That name is taken."}, "error", "That name is taken."),
                 ({"result": "rejected", "message": "no " + self.KEY}, "error", "[redacted]"),
-                ({"result": "key_refused"}, "error", "The servers did not accept the sign-in saved on this PC, so the name was not changed."),
+                ({"result": "key_refused"}, "error", "The servers did not accept your tester key, so the name was not changed. Check the key in Setup."),
                 ({"result": "too_many", "retry": 2, "status": 429}, "error", "You have asked too many times in a row. Try again in 2 minutes."),
                 (None, "error", "Can't reach d1reimagined.com. Check your internet connection and try again.")):
             w = self.servers_window(ada)
@@ -367,14 +367,15 @@ class Host(unittest.TestCase):
                 self.assertNotIn("d1t_", str(call))
             self.assertNotIn("Bob", str(w.say.call_args_list))                       # nor the log the name
 
-    def test_the_servers_page_never_asks_for_a_key(self):
+    def test_without_a_saved_key_the_name_box_is_off_and_says_why(self):
         w = self.servers_window({"name": "Ada_1", "account": "a0123456789ab"}, key="")
         L.Launcher.ui_get_servers(w)
         self.assertEqual((self.shown(w)["guardian"], self.shown(w)["renameWhy"]), ("Ada_1", L.RENAME_BLOCKED))
         L.Launcher.ui_rename_guardian(w, {"name": "Bob"})
         w.ui_call.assert_not_called()
         self.assertEqual(self.shown(w)["error"], L.RENAME_BLOCKED)
-        self.assertNotRegex(L.RENAME_BLOCKED, r"(?i)\bkey\b")
+        cpp = (ROOT / "tools" / "launcher" / "src" / "destiny_main.cpp").read_text(encoding="utf-8")
+        self.assertIn(f'"{L.RENAME_BLOCKED}"', cpp)          # the same words on Windows
         self.assertNotIn("masked", ts_fields("ServersState"))
         self.assertFalse([f for f in ts_fields("ServersState") if "key" in f.lower()])
 

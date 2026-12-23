@@ -562,7 +562,7 @@ def failed_text(ans):
     return f"The servers gave an answer Destiny does not understand (status {ans['status']}). Try again in a little while."
 
 
-RENAME_BLOCKED = "The name cannot be changed from this PC right now."      # the Servers page: it does not ask for a key
+RENAME_BLOCKED = "Changing the name needs your tester key. Save it in Setup first."      # the Servers page has no box for the key
 KEY_REFUSED_TEXT = ("The servers did not accept your tester key. Check that you pasted all of it, or get a new key: "
                     "type /tester-key in our Discord.")
 
@@ -3461,8 +3461,8 @@ class Launcher(QMainWindow):
         self.ui_get_game(act, saved=not error, error=error)
         self.refresh_all()              # without the emulator needs the Network step
 
-    # settings/get-servers, set-servers and rename-guardian: the Servers page; each applies at once. It never shows or asks for a key: our
-    # servers need none from the player
+    # settings/get-servers, set-servers and rename-guardian: the Servers page; each applies at once. The page has no box
+    # for the tester key and is never given it
     def ui_get_servers(self, act=None, notice="", error=""):
         acct = read_account_cache()
         self.ui_send(bridge.servers_message("local" if self.rb_local.isChecked() else "hosted", acct["name"] if acct else "",
@@ -3491,7 +3491,7 @@ class Launcher(QMainWindow):
             elif r == "rejected":
                 self.ui_get_servers(error=ans["message"])
             elif r == "key_refused":
-                self.ui_get_servers(error="The servers did not accept the sign-in saved on this PC, so the name was not changed.")
+                self.ui_get_servers(error="The servers did not accept your tester key, so the name was not changed. Check the key in Setup.")
             else:
                 self.ui_get_servers(error=failed_text(ans or {"result": r}))
         self.ui_call(account_request, ("PUT", key, act["name"]), answered)

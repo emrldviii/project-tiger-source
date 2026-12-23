@@ -61,13 +61,13 @@ describe("ServersScreen", () => {
     expect([box().value, status()]).toEqual(["Ada_1", "Saved."]);
   });
 
-  it("has no box without a Guardian, and never asks for a key", () => {
-    const { container, rerender } = render(<ServersScreen state={{ ...saved, guardian: "", renameWhy: "The name cannot be changed from this PC right now." }} onAction={none} nav={nav} />);
+  it("has no name box without a Guardian, and never a box for the key", () => {
+    const { container, rerender } = render(<ServersScreen state={{ ...saved, guardian: "", renameWhy: "Changing the name needs your tester key. Save it in Setup first." }} onAction={none} nav={nav} />);
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(container.textContent).not.toMatch(/\bkey\b/i);
-    rerender(<ServersScreen state={{ ...saved, renameWhy: "The name cannot be changed from this PC right now." }} onAction={none} nav={nav} />);
+    rerender(<ServersScreen state={{ ...saved, renameWhy: "Changing the name needs your tester key. Save it in Setup first." }} onAction={none} nav={nav} />);
     expect(box().disabled).toBe(true);
-    expect(container.textContent).not.toMatch(/\bkey\b/i);
+    expect(container.querySelectorAll("input:not([type=radio])")).toHaveLength(1);  // the name
+    expect(screen.getByText(/Save it in Setup first/)).toBeTruthy();
   });
 
   it("is a tab only where the install can choose its servers", () => {
