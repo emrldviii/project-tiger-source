@@ -3288,7 +3288,7 @@ static float f32(u32 v) { float f; memcpy(&f, &v, 4); return f; }
 // pass: same targets keep the current rendering scope
 static int res_raised(void) {
     static int on = -1;
-    if (on < 0) { const char* e = getenv("D1_RESOLUTION"); on = e && *e && strcasecmp(e, "1080p") && strcmp(e, "1920x1080") && !getenv("D1_NO_DEPTH_GROW"); }
+    if (on < 0) on = d1_render_height() > 1080 && !getenv("D1_NO_DEPTH_GROW");
     return on;
 }
 static void ensure_pass(Target* const* col, const u32* slice, Target* dep) {

@@ -190,7 +190,8 @@ static void on_cursor(u64* r, float* x) {
     u64 root = r[1];  // r15 (regs: rflags, r15, r14, r13, ...)
     if (!d1_mem_valid(root + 0x350, 8)) return;
     float* xy = (float*)(root + 0x350);
-    float nx = xy[0] + dx * g_set.cursor_sens, ny = xy[1] + dy * g_set.cursor_sens;
+    float k = g_set.cursor_sens * (float)d1_render_height() / 1080.0f;  // the menu's space is the render size: the same travel crosses it at any
+    float nx = xy[0] + dx * k, ny = xy[1] + dy * k;
     if (isfinite(nx) && isfinite(ny)) { xy[0] = nx; xy[1] = ny; }
 }
 

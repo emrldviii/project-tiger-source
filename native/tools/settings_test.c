@@ -63,6 +63,22 @@ int main(void) {
     assert(g_set.prompts == 2);
     g_set.prompts = 0;
 
+    // the render size: F10's, unless the launcher gives one, which is not saved
+    int fixed;
+    assert(g_set.resolution == 1080 && d1_settings_resolution(&fixed) == 1080 && !fixed);
+    g_set.resolution = 1440;
+    d1_settings_save();
+    d1_settings_load();
+    assert(d1_settings_resolution(&fixed) == 1440 && !fixed);
+    static const struct { const char* env; int height; } sizes[] = {{"1920x1080", 1080}, {"2560x1440", 1440}, {"1440p", 1440}, {"3840x2160", 2160}, {"4K", 2160}, {"1280x720", 1080}};
+    for (int i = 0; i < 6; i++) {
+        setenv("D1_RESOLUTION", sizes[i].env, 1);
+        d1_settings_load();
+        assert(d1_settings_resolution(&fixed) == sizes[i].height && fixed && g_set.resolution == 1440);
+    }
+    unsetenv("D1_RESOLUTION");
+    g_set.resolution = 1080;
+
     d1_ui_toggle();
     g_set.fps = 120;
     g_set.fullscreen = 1;

@@ -3495,6 +3495,8 @@ class Launcher(QMainWindow):
             label_row(form, "Frame rate", self.nf["fps"], "72 is half of a 144 Hz screen: frame generation at 2x fills it evenly.")
             self.nf["fullscreen"] = PillChoice([("Default", ""), ("Windowed", "0"), ("Fullscreen", "1")])
             label_row(form, "Window", self.nf["fullscreen"], "F11 switches for this session. F10 saves the window mode.")
+            self.nf["resolution"] = PillChoice([("1080p (console)", "1080"), ("1440p", "1440"), ("4K", "2160")])
+            label_row(form, "Render size", self.nf["resolution"], "What the game draws at, from the next start. Higher sizes need a faster graphics card.")
             self.nf["stats"] = PillChoice([("Off", "0"), ("Frame rate", "1"), ("Full", "2")])
             label_row(form, "Stats overlay", self.nf["stats"])
             self.nf["fsr_sharpness"] = QLineEdit()
@@ -3514,7 +3516,7 @@ class Launcher(QMainWindow):
             cl.addWidget(toggle_row("Lower the frame rate when the game can't keep real time",
                                     "Keeps the game at real speed in heavy scenes (recommended).", self.nf["fps_guard"]))
             self.nf["fsr"] = Switch()
-            cl.addWidget(toggle_row("FSR 1 upscaling", "The game draws at 1080p; FSR scales it up to a larger window or screen.", self.nf["fsr"]))
+            cl.addWidget(toggle_row("FSR 1 upscaling", "Scales the picture up when the window or screen is larger than the render size.", self.nf["fsr"]))
             self.f["D1_LAUNCHER_TOWER_NPCS"] = Switch()
             cl.addWidget(toggle_row("Tower characters", "On This PC, an Orbit session places the characters of all three Tower areas (the Cryptarch, "
                                     "the Postmaster, the Gunsmith...), not only Tower North's. On by default.", self.f["D1_LAUNCHER_TOWER_NPCS"]))
@@ -3867,7 +3869,7 @@ class Launcher(QMainWindow):
 
     def load_native_settings(self):
         ini = read_ini()
-        defaults = {"fps": "60", "stats": "0", "fps_guard": "1", "fsr": "1", "mouse": "1", "invert_y": "0", "prompts": "0"}
+        defaults = {"fps": "60", "resolution": "1080", "stats": "0", "fps_guard": "1", "fsr": "1", "mouse": "1", "invert_y": "0", "prompts": "0"}
         for k, w in self.nf.items():
             val = ini.get(k, defaults.get(k, ""))
             if k == "fullscreen" and not val:

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "settings.h"
 
@@ -97,6 +98,7 @@ void d1_settings_load(void) {
     g_set.fps_guard = 1;
     g_set.fullscreen = -1;
     g_set.teleport_distance = 8;
+    g_set.resolution = 1080;
     g_set.fsr = 1;
     g_set.fsr_sharp = 0.25f;
     g_set.fov = 0;
@@ -120,6 +122,7 @@ void d1_settings_load(void) {
             else if (!strcmp(k, "interp")) g_set.interp = atoi(v) != 0;
             else if (!strcmp(k, "fullscreen") && (v[0] == '0' || v[0] == '1')) g_set.fullscreen = v[0] - '0';
             else if (!strcmp(k, "teleport_distance")) g_set.teleport_distance = (float)atof(v);
+            else if (!strcmp(k, "resolution")) g_set.resolution = atoi(v);
             else if (!strcmp(k, "fsr")) g_set.fsr = atoi(v);
             else if (!strcmp(k, "fsr_sharpness")) g_set.fsr_sharp = (float)atof(v);
             else if (!strcmp(k, "fov")) g_set.fov = (float)atof(v);
@@ -156,6 +159,7 @@ void d1_settings_load(void) {
     stats_env = (e = envs("D1_OVERLAY", NULL)) && *e != '0' && !g_set.stats;
     if (stats_env) g_set.stats = 2;
     if (!have_fps) g_set.fps = -1;  // -1: default to patch rate; 0: uncapped
+    if (g_set.resolution != 1440 && g_set.resolution != 2160) g_set.resolution = 1080;
     if (g_set.volume < 0) g_set.volume = 0;
     if (g_set.volume > 100) g_set.volume = 100;
     if (g_set.prompts < 0 || g_set.prompts > 2) g_set.prompts = 0;
@@ -172,6 +176,19 @@ void d1_settings_load(void) {
     if (g_set.fov && (g_set.fov < 50 || g_set.fov > 120)) g_set.fov = 0;
 }
 
+// D1_RESOLUTION wins (the launcher's render size): 1080p, 1440p, 4k, or a size such as 2560x1440.
+int d1_settings_resolution(int* fixed) {
+    static const struct { const char* name; int height; } sizes[] = {
+        {"1080p", 1080}, {"1920x1080", 1080}, {"1440p", 1440}, {"2560x1440", 1440}, {"4k", 2160}, {"2160p", 2160}, {"3840x2160", 2160}};
+    const char* e = envs("D1_RESOLUTION", NULL);
+    *fixed = e != NULL;
+    if (!e) return g_set.resolution;
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) if (!strcasecmp(e, sizes[i].name)) return sizes[i].height;
+    static int said;  // F10 asks every frame
+    if (!said++) d1_log("[res] D1_RESOLUTION=%s: use 1080p, 1440p or 4k", e);
+    return 1080;
+}
+
 void d1_settings_save(void) {
     char p[SETTINGS_PATH_CAP], tmp[SETTINGS_PATH_CAP + 4];
     int n = snprintf(p, sizeof p, "%s/settings.ini", g_userdir ? g_userdir : ".");
@@ -185,7 +202,7 @@ void d1_settings_save(void) {
     if (g_set.interp) fprintf(f, "interp = 1\n");
     fprintf(f, "fps_guard = %d\nfsr = %d\nfsr_sharpness = %.2f\nfov = %.0f\n", g_set.fps_guard, g_set.fsr, g_set.fsr_sharp, g_set.fov);
     if (g_set.fullscreen >= 0) fprintf(f, "fullscreen = %d\n", g_set.fullscreen);
-    fprintf(f, "teleport_distance = %.3f\n", g_set.teleport_distance);
+    fprintf(f, "teleport_distance = %.3f\nresolution = %d\n", g_set.teleport_distance, g_set.resolution);
     fprintf(f, "mouse = %d\nlook_sensitivity = %.3f\nads_multiplier = %.3f\ncursor_speed = %.3f\ninvert_y = %d\n", g_set.mouse,
             g_set.look_sens, g_set.ads_mult, g_set.cursor_sens, g_set.invert_y);
     fprintf(f, "volume = %d\nstats = %d\nprompts = %d\n", g_set.volume, stats_env && g_set.stats == 2 ? 0 : g_set.stats,

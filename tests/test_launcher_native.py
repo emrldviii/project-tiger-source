@@ -173,16 +173,18 @@ class NativePrepare(unittest.TestCase):
                 self.assertIn(f"folder={t}/{want} base={t}/game\n", (t / "emulator.log").read_text(), names)
 
     @unittest.skipIf(os.name == "nt", "runs the Linux start script")
-    def test_d1native_is_told_when_the_key_prompts_are_off(self):
+    def test_d1native_is_told_the_render_size_and_when_the_key_prompts_are_off(self):
         # the real start_emulator and apply_emu_env, with a d1native that prints what it gets. Only this launcher's own native start says
         # "off": the separate native launcher (no native_start) and the emulator keep what is set, or nothing.
         funcs = "".join(_func(SH, n) + "\n}\n" for n in ("apply_emu_env", "start_emulator"))
-        for native, own, want in (("1", {}, "0"), ("1", {"D1_KBM_PROMPTS": "1"}, "1"), ("1", {"D1_KBM_PROMPTS": "1", "D1_PC_LAYOUT": "0"}, "0"),
-                                  ("", {}, "none"), ("", {"D1_KBM_PROMPTS": "1"}, "1")):
+        qhd = {"D1_WIDTH": "2560", "D1_HEIGHT": "1440"}
+        for native, own, want in (("1", {}, "0 size=1920x1080"), ("1", {"D1_KBM_PROMPTS": "1", **qhd}, "1 size=2560x1440"),
+                                  ("1", {"D1_KBM_PROMPTS": "1", "D1_PC_LAYOUT": "0"}, "0 size=1920x1080"), ("1", {"D1_RESOLUTION": "4k", **qhd}, "0 size=4k"),
+                                  ("", qhd, "none size=none"), ("", {"D1_KBM_PROMPTS": "1"}, "1 size=none")):
             with tempfile.TemporaryDirectory() as tmp:
                 t = Path(tmp).resolve()
                 (t / "knobs").write_text("D1_VIDEO=1\n")
-                script(t / "d1native-emu.sh", '#!/bin/sh\necho "prompts=${D1_KBM_PROMPTS-none}"\n')
+                script(t / "d1native-emu.sh", '#!/bin/sh\necho "prompts=${D1_KBM_PROMPTS-none} size=${D1_RESOLUTION-none}"\n')
                 code = (f'set -euo pipefail\nD1_GAME="{t}/game"\nD1_UPDATE=""\nD1_SRC="{t}"\nD1_EMU="{t}"\nD1_EMU_BIN="{t}/d1native-emu.sh"\nEMU_EXE="$D1_EMU_BIN"\n'
                         f'NET=lab; OFFSET=0; LAB_IP=10.77.0.2; pids=()\n[[ -z "{native}" ]] || native_start=1\nclient_patch() {{ echo p.xml; }}\nset_npid() {{ :; }}\n'
                         'apply_language() { :; }\nexport_discord_knobs() { :; }\n' + HELPERS + funcs + f'start_emulator "{t}" "{t}/knobs"\nwait "$EMU_PID"\n')
@@ -199,6 +201,13 @@ class NativePrepare(unittest.TestCase):
             code = "$ErrorActionPreference='Stop'; $knobs=[ordered]@{}; " + ("" if knob is None else f"$knobs['D1_KBM_PROMPTS']='{knob}'; ") + f"$nativeRun={native}; {lines[0]}; \"[$($knobs['D1_KBM_PROMPTS'])]\""
             r = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-Command", code], capture_output=True, text=True, timeout=60)
             self.assertEqual(r.stdout.strip(), f"[{want}]", (native, knob, r.stderr))
+        size = [x for x in (ROOT / "tools" / "launcher" / "Start-D1Session.ps1").read_text(encoding="utf-8").splitlines() if x.startswith("if ($nativeRun -and -not $knobs['D1_RESOLUTION'])")]
+        self.assertEqual(len(size), 1)
+        qhd = "$own['D1_LAUNCHER_WIDTH']='2560'; $own['D1_LAUNCHER_HEIGHT']='1440'; "
+        for native, own, want in (("$true", "", "1920x1080"), ("$true", qhd, "2560x1440"), ("$true", qhd + "$knobs['D1_RESOLUTION']='4k'; ", "4k"), ("$false", qhd, "")):
+            code = f"$ErrorActionPreference='Stop'; $knobs=[ordered]@{{}}; $own=[ordered]@{{}}; {own}$nativeRun={native}; {size[0]}; \"[$($knobs['D1_RESOLUTION'])]\""
+            r = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-Command", code], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.stdout.strip(), f"[{want}]", (native, own, r.stderr))
 
     def test_contained_with_d1native_has_its_own_message(self):
         def net(want, emu_bin):

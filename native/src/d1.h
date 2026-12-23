@@ -79,6 +79,7 @@ extern int g_num_modules;
 Module* d1_module_by_addr(u64 addr);
 u8* d1_near_alloc(u64 near, u32 n);
 void d1_code_poke(u64 addr, const void* bytes, u32 n);
+int d1_render_height(void);      // loader.c: what the game renders at: 1080, or the raised height it started with
 int d1_detour(u64 va, const u8* span, u32 len, void (*cb)(u64* regs, float* xmm));
 enum D1GuardReg { D1_GUARD_RDI, D1_GUARD_RCX, D1_GUARD_RAX };
 int d1_pointer_guard(u64 va, const u8* span, u32 site_len, enum D1GuardReg reg,

@@ -3,6 +3,7 @@
 // Project Tiger emulator uses, binds imports to our HLE functions (or logging stubs), applies
 // relocations, rewrites the TLS reads, and runs the game's entry point natively.
 #define _GNU_SOURCE
+#include <math.h>
 #include <asm/prctl.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -738,7 +739,7 @@ static void install_guards(void) {
 }
 
 // ------------------------------------------------------------------------------------------
-// D1_RESOLUTION=1440p (or 2560x1440, 4k / 3840x2160): the game's render resolution. Build 56578
+// The game's render resolution (F10 > Video, or D1_RESOLUTION from the launcher). Build 56578
 // sizes its display buffers and full-screen render targets from a few constants; these are the
 // places the Project Tiger shadPS4 fork changes (d1_video.cpp), with the memory pools grown to
 // fit. Every place is checked for the shipped 1920x1080 value first; if any differs, nothing is
@@ -755,8 +756,21 @@ static int res_put(u64 va, u64 want_old, u64 val, int bytes, int dry) {
     if (!dry) memcpy(p, &val, bytes);
     return 1;
 }
+// The Director's map (found and fixed first in that fork, d1_video.cpp): most of it scales with the
+// screen height, but the nodes for the Tower, the events and a few more are placed at plain 1080p
+// pixels (eboot+0x9DEC60). x, then y, is in xmm0 on its way to the frame there.
+static int g_render_h = 1080;
+int d1_render_height(void) { return g_render_h; }
+static void on_node(u64* r, float* x) { (void)r; x[0] = roundf(x[0] * (float)g_render_h / 1080.0f); }
+
 static int res_all(u32 w, u32 h, u32 pool_mb, u32 arena_mb, int dry) {
     int ok = 1;
+    // eboot+0x982310 takes the interface's 1080p layout for exactly 1920x1080 and the 720p one for
+    // anything else: its four jumps (jne, jp, twice) go, so it is always the 1080p one
+    ok &= res_put(0x982359, 0x1D75, 0x9090, 2, dry);
+    ok &= res_put(0x98235B, 0x1B7A, 0x9090, 2, dry);
+    ok &= res_put(0x98236A, 0x0C75, 0x9090, 2, dry);
+    ok &= res_put(0x98236C, 0x0A7A, 0x9090, 2, dry);
     ok &= res_put(0x7ED1DC, 1920, w, 2, dry);  // clamp immediates
     ok &= res_put(0x7ED1E0, 1920, w, 2, dry);
     ok &= res_put(0x7ED202, 1080, h, 2, dry);
@@ -786,19 +800,20 @@ static int res_all(u32 w, u32 h, u32 pool_mb, u32 arena_mb, int dry) {
     return ok;
 }
 static void apply_resolution(void) {
-    const char* e = getenv("D1_RESOLUTION");
-    if (!e || !*e) return;
-    u32 w = 0, h = 0, pool = 0, arena = 2900;
-    if (!strcasecmp(e, "1440p") || !strcmp(e, "2560x1440")) { w = 2560; h = 1440; pool = 512; }
-    else if (!strcasecmp(e, "4k") || !strcasecmp(e, "2160p") || !strcmp(e, "3840x2160")) { w = 3840; h = 2160; pool = 1152; arena = 3600; }
-    else if (!strcasecmp(e, "1080p") || !strcmp(e, "1920x1080")) return;
-    else { d1_log("[res] D1_RESOLUTION=%s: use 1080p, 1440p or 4k", e); return; }
+    int fixed;
+    u32 h = (u32)d1_settings_resolution(&fixed), w = h * 16 / 9;
+    if (h <= 1080) return;
+    u32 pool = h > 1440 ? 1152 : 512, arena = h > 1440 ? 3600 : 2900;
     if (!res_all(w, h, pool, arena, 1)) {
         d1_log("[res] render resolution not changed: this eboot is not the one these places were found in (build 56578)");
         return;
     }
     res_all(w, h, pool, arena, 0);
-    d1_log("[res] render resolution %ux%u (render-target pool %u MB, GPU arena %u MB)", w, h, pool, arena);
+    g_render_h = (int)h;
+    static const u8 store[] = {0xC5, 0xFA, 0x11, 0x85, 0x78, 0xFF, 0xFF, 0xFF};  // vmovss [rbp-0x88], xmm0
+    int nodes = d1_detour(0x9DEDA3, store, sizeof store, on_node) && d1_detour(0x9DEE01, store, sizeof store, on_node);
+    d1_log("[res] render resolution %ux%u from %s (render-target pool %u MB, GPU arena %u MB)%s", w, h, fixed ? "the launcher (D1_RESOLUTION)" : "the settings",
+           pool, arena, nodes ? "" : "; the Director's nodes keep their 1080p places");
 }
 
 #ifdef _WIN32
@@ -1298,8 +1313,8 @@ int main(int argc, char** argv) {
     install_heartbeat_guard();
     install_longjmp_guard();
     install_guards();
-    apply_resolution();
     d1_settings_load();
+    apply_resolution();
     d1_guards_install();
     d1_rate_boot();
     d1_mouse_install();  // after it: which look path depends on whether interpolation came up

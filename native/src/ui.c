@@ -384,7 +384,18 @@ static void tab_video(void) {
         label(g_set.interp ? "Starts with the next launch (if it still says so then, the log says why)." : "Stops with the next launch.", COL_DIM);
     label("72 is half of a 144 Hz screen: frame generation at 2x fills it evenly.", COL_DIM);
     heading("Picture");
-    checkbox("FSR 1 upscaling (when the window is larger than 1080p)", &g_set.fsr);
+    int fixed, res = d1_settings_resolution(&fixed);
+    if (fixed) {
+        char b[96];
+        snprintf(b, sizeof b, "Render size: %dp, set in the launcher", res);
+        label(b, COL_DIM);
+    } else {
+        static const char* const names[] = {"1080p", "1440p", "4K"};
+        int pick = res == 2160 ? 2 : res == 1440;
+        if (options("Render size", names, 3, &pick)) g_set.resolution = pick == 2 ? 2160 : pick ? 1440 : 1080;
+        if (res != d1_render_height()) label("Starts with the next launch.", COL_DIM);
+    }
+    checkbox("FSR 1 upscaling (when the window is larger than the picture)", &g_set.fsr);
     if (g_set.fsr) slider("Sharpening (0 = sharpest)", &g_set.fsr_sharp, 0.0f, 2.0f, "%.2f");
     int fs = g_fullscreen;
     if (checkbox("Fullscreen (F11)", &fs)) { g_set.fullscreen = fs; g_fs_request = 1; }

@@ -24,7 +24,7 @@ shaders are translated to SPIR-V, textures are untiled and uploaded, and the pic
 upscaled with FSR 1. Sound plays through SDL3. The game runs at 30 or 60 Hz (with fixes for
 recoil, jumping and the ground probes at 60), keyboard and mouse work alongside a controller, and
 F10 opens a settings panel. Interpolated rendering (simulate at 30 Hz, draw faster) is there but off
-by default. Known problem: native 1440p (use FSR instead).
+by default. F10 > Video raises the render size to 1440p or 4K (4K is not tried yet).
 
 On Windows it builds with MinGW-w64 (`build-win.ps1`) and plays story missions on the Test server (22 Dec). The Windows launcher runs it with Settings >
 "Run without the emulator (experimental)", from the release's `bin/native/` (d1native under the emulator's file name, with `SDL3.dll`,
@@ -234,7 +234,7 @@ game's own tap / hold rules and the super's two-button chord work as on the cons
 | emotes | arrow keys | d-pad |
 
 **F10** opens the settings panel (keys and mouse go to the panel while it is open):
-- **Video**: frame rate (30 / 60 / 72 / 120 / 144, applied at once; with interpolation also 240 and
+- **Video**: render size (from the next start; the launcher's, when it gives one), frame rate (30 / 60 / 72 / 120 / 144, applied at once; with interpolation also 240 and
   Max), the frame-rate guard, "Interpolated rendering" (from the next launch), FSR 1 and
   its sharpening, fullscreen, a custom field of view (50-120 degrees; scope zoom is kept).
 - **Mouse**: look sensitivity, the multiplier while aiming, menu cursor speed, invert vertical look,
@@ -497,10 +497,13 @@ to capture frame N. Captures go to `~/.local/share/d1native/captures/<time>-f<fr
 - Descriptor tables: each draw copies just the table entries its shaders load (as shadPS4 does);
   buffers in command streams or in table-dump memory are copied when the draw is recorded, and a
   table dump that user data points at is copied once, when the first draw points at it.
-- `D1_RESOLUTION=1440p` (or `4k`): the game renders at 2560x1440 (3840x2160) instead of 1920x1080.
+- Render size (F10 > Video, or the launchers' render size, which reaches d1native as `D1_RESOLUTION` and
+  then wins over F10): the game renders at 2560x1440 (`D1_RESOLUTION=1440p`) or 3840x2160 (`4k`) instead of 1920x1080.
   The game sizes its display buffers, full-screen targets and memory pools from a few constants
   in the eboot (the places the Project Tiger shadPS4 fork changes); each is checked for the
   shipped value first, and with any mismatch nothing changes. Applies from the start of the game.
+  Above 1080p the interface keeps its 1080p layout and the Director's nodes are placed for the new
+  size (both found and first fixed in that fork).
   4K needs more GPU memory and is the less tested of the two.
 - `D1_CRASH_GUARDS=0`: leave out the null-pointer guards in the entity-bucket update loop (eboot+0x4cd7ea, a mid-mission crash with fault address 0x8) and the two handle-slot lookups that share its pattern (eboot+0x336b67, eboot+0xd2348). With them on, a null entry is skipped the way the game skips an empty one; the log says `[guard] ... caught a null pointer` when one fires.
 - Ground probes: by default every character ground probe casts at once instead of spawning a background job (a job that finished late wrote into a recycled record: crashes at eboot+0xc5a2a9, +0x4d2ebf, +0x20f30c). `D1_GROUND_CAST_INLINE=0` keeps the jobs; a guard on the late store (eboot+0x20f34f) stays on with `D1_CRASH_GUARDS`.

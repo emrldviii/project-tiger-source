@@ -20,6 +20,8 @@ static struct { u8 unused[0x350]; float xy[2]; } menu_cursor;
 int d1_mem_valid(u64 addr,u64 len) { return addr==(uintptr_t)menu_cursor.xy && len==sizeof menu_cursor.xy; }
 static bool keys[512];
 static int panel;
+static int render_h=1080;
+int d1_render_height(void) { return render_h; }
 static int prompts_pad=-1; // what the prompts were last told was used
 void d1_prompts_input(int pad) { prompts_pad=pad; }
 
@@ -92,6 +94,8 @@ int main(void) {
     assert(menu_cursor.xy[0]==20 && menu_cursor.xy[1]==40 && !g_dx && !g_dy);
     event(0x400,0,4,-7); on_cursor(regs,NULL);
     assert(menu_cursor.xy[0]==24 && menu_cursor.xy[1]==33 && !g_dx && !g_dy);
+    render_h=2160; event(0x400,0,4,-7); on_cursor(regs,NULL); render_h=1080; // twice the space, twice the step
+    assert(menu_cursor.xy[0]==32 && menu_cursor.xy[1]==19);
     // The prompts follow the mouse, but not a nudge of it, and not while another window has the focus.
     replay_ms+=500; prompts_pad=1; event(0x400,0,2,1); assert(prompts_pad==1);
     event(0x400,0,12,-4); assert(!prompts_pad);
