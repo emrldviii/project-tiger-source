@@ -264,19 +264,23 @@ mod tests {
     fn a_stack_items_use_takes_one_only_with_the_knob() {
         let stack = ops::ItemSelector { instanced: false, instance: 0, index: 714 };
         let gear = ops::ItemSelector { instanced: true, instance: 0x401, index: -1 };
-        for held in [1, 4, 5] {
-            assert!(stack_use(&stack, held, true), "the last field is the count held, not an action");
+        // Keep the expected content indices independent of the production allowlist.
+        for content in [714_u16, 716, 718] {
+            let synthesis = ops::ItemSelector { index: content as i16, ..stack };
+            for held in [1, 4, 5] {
+                assert!(stack_use(&synthesis, held, true), "synthesis {content}: the last field is the count held, not an action");
+            }
+            assert!(!stack_use(&synthesis, 0, true));
+            assert!(!stack_use(&synthesis, 1, false), "off: as before");
+            let mut s = snapshot();
+            assert!(use_one(&mut s, &synthesis).is_err(), "an empty stack refuses");
+            s.give(content, 3, 99).unwrap();
+            use_one(&mut s, &synthesis).unwrap();
+            assert_eq!(s.quantity(content), 2, "synthesis {content}");
         }
-        assert!(!stack_use(&stack, 0, true));
         assert!(!stack_use(&ops::ItemSelector { index: 715, ..stack }, 1, true), "another consumable is left alone");
         assert!(stack_use(&ops::ItemSelector { index: 7458, ..stack }, 3, true), "a Treasure of Ages");
-        assert!(!stack_use(&stack, 1, false), "off: as before");
         assert!(!stack_use(&gear, 1, true), "an instance stays the dismantle path");
-        let mut s = snapshot();
-        assert!(use_one(&mut s, &stack).is_err(), "an empty stack refuses");
-        s.give(714, 3, 99).unwrap();
-        use_one(&mut s, &stack).unwrap();
-        assert_eq!(s.quantity(714), 2);
     }
 
     /// Two opens back to back, each delivered as `serve`'s caller does: the second starts from the

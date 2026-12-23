@@ -259,10 +259,40 @@ pub fn crucible_reputation(c: &crate::pvp_driver::CrucibleOutcome) -> Vec<(Strin
     v
 }
 
-/// Append `line` (plus a newline) to the control file in one write.
+fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().create(true).append(true).open(path)
+}
+
+/// Append one newline-terminated record without retrying delivery.
 pub fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
-    f.write_all(format!("{line}\n").as_bytes())
+    open_append(path)?.write_all(format!("{line}\n").as_bytes())
+}
+
+// Local worker policy, not a guarantee of store delivery. Never replay after opening.
+const OPEN_ATTEMPTS: usize = 3;
+const OPEN_DELAY: std::time::Duration = std::time::Duration::from_millis(25);
+
+#[derive(Debug)]
+enum AppendFailure {
+    NotOpened(std::io::Error),
+    DeliveryUnknown(std::io::Error),
+}
+
+fn append_reward<W: Write>(
+    line: &str,
+    mut open: impl FnMut() -> std::io::Result<W>,
+    mut wait: impl FnMut(),
+) -> Result<(), AppendFailure> {
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        match open() {
+            Ok(mut file) => return file.write_all(format!("{line}\n").as_bytes())
+                .map_err(AppendFailure::DeliveryUnknown),
+            Err(e) if attempts == OPEN_ATTEMPTS => return Err(AppendFailure::NotOpened(e)),
+            Err(_) => wait(),
+        }
+    }
 }
 
 /// ⭐ Forwards grants to the responder's store, off the caller's thread.
@@ -290,9 +320,10 @@ impl GrantForwarder {
             .name("grant-forward".into())
             .spawn(move || {
                 for line in rx {
-                    match append_line(&at, &line) {
+                    match append_reward(&line, || open_append(&at), || std::thread::sleep(OPEN_DELAY)) {
                         Ok(()) => tracing::info!("⭐ rewards: forwarded to the store: {line}"),
-                        Err(e) => tracing::warn!("⛔ rewards: {}: {e} - not forwarded: {line}", at.display()),
+                        Err(AppendFailure::NotOpened(e)) => tracing::warn!("⛔ rewards: command file not opened after {OPEN_ATTEMPTS} attempts: {e} - grant not written: {line}"),
+                        Err(AppendFailure::DeliveryUnknown(e)) => tracing::warn!("⛔ rewards: command write failed: {e}; delivery unknown, not retrying: {line}"),
                     }
                 }
             })
@@ -465,6 +496,49 @@ pub fn special_weapon_line(target: &GrantTarget) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_failure_retries_before_writing_one_complete_record() {
+        let (mut opens, mut waits, mut bytes) = (0, 0, Vec::new());
+        let mut sink = Some(&mut bytes);
+        append_reward("fixture", || {
+            opens += 1;
+            if opens == 1 { Err(std::io::ErrorKind::PermissionDenied.into()) }
+            else { Ok(sink.take().expect("writer should be opened only once")) }
+        }, || waits += 1).unwrap();
+        assert_eq!((opens, waits), (2, 1));
+        assert_eq!(bytes, b"fixture\n");
+    }
+
+    #[test]
+    fn persistent_open_failure_is_bounded_and_never_writes() {
+        let (mut opens, mut waits) = (0, 0);
+        let result = append_reward::<Vec<u8>>("fixture", || {
+            opens += 1;
+            Err(std::io::ErrorKind::NotFound.into())
+        }, || waits += 1);
+        assert!(matches!(result, Err(AppendFailure::NotOpened(_))));
+        assert_eq!((opens, waits), (OPEN_ATTEMPTS, OPEN_ATTEMPTS - 1));
+    }
+
+    #[test]
+    fn partial_write_is_unknown_and_never_reopened() {
+        struct Partial(bool);
+        impl Write for Partial {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                if self.0 { return Err(std::io::ErrorKind::BrokenPipe.into()); }
+                self.0 = true;
+                Ok(1)
+            }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let mut opens = 0;
+        let result = append_reward("fixture", || { opens += 1; Ok(Partial(false)) },
+            || panic!("must not retry a write error"));
+        assert!(matches!(result, Err(AppendFailure::DeliveryUnknown(_))));
+        assert_eq!(opens, 1);
+    }
+
     use crate::rewards::{ActivityOutcome, ActivityRewards, CharacterRef, EventTier};
 
     #[test]

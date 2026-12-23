@@ -540,14 +540,9 @@ fn publish(st: &State, sidecar: Option<(u64, Vec<u8>)>, what: &str, removed: Opt
     let (profile, _) = encode(&st.oracle, "0x80801743", &object, "profile")?;
     // Stream O3: the player's own push files (player_store::player_file).
     if let Some(p) = crate::player_store::account_push_file() {
-        // An equip changes no account field: an account equal to the last one pushed is not sent
-        // again (it cost a codec run and a push per swap).
-        static LAST: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+        static LAST: Mutex<BTreeMap<u64, Vec<u8>>> = Mutex::new(BTreeMap::new());
         let mut last = LAST.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
-        if last.as_deref() != Some(account.as_slice()) {
-            crate::player_store::write_push_file(&p, &account)?;
-            *last = Some(account.clone());
-        }
+        write_account_if_changed(&mut last, account_ids()[0], &p, &account)?;
     }
     crate::player_store::commit_and_push(crate::player_store::VendorCommit {
         profile_payload: profile,
@@ -561,6 +556,17 @@ fn publish(st: &State, sidecar: Option<(u64, Vec<u8>)>, what: &str, removed: Opt
         removed,
         what: what.to_string(),
     });
+    Ok(())
+}
+
+/// An equip changes no account field: a payload equal to the last one written for this account
+/// (`last`, by account SOID) is not written again (it cost a push per swap). Per account, so one
+/// player's push never stands in for another's.
+fn write_account_if_changed(last: &mut BTreeMap<u64, Vec<u8>>, account: u64, path: &std::path::Path, payload: &[u8]) -> std::io::Result<()> {
+    if last.get(&account).map(Vec::as_slice) != Some(payload) {
+        crate::player_store::write_push_file(path, payload)?;
+        last.insert(account, payload.to_vec());
+    }
     Ok(())
 }
 
@@ -1629,6 +1635,22 @@ pub(crate) fn on_social(id: u16, req: Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_account_push_is_skipped_only_for_the_same_account() {
+        let dir = std::env::temp_dir().join(format!("d1-account-dedup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.bin"), dir.join("b.bin"));
+        let mut last = Default::default();
+        let mut push = |account, path: &std::path::Path| {
+            super::write_account_if_changed(&mut last, account, path, b"same").unwrap();
+            std::fs::remove_file(path).is_ok()
+        };
+        assert!(push(1, &a));
+        assert!(push(2, &b), "another player's equal payload is still pushed");
+        assert!(!push(1, &a), "the same account twice: once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_402_decodes_with_and_without_an_instance() {
         let hex = |h: &str| (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
