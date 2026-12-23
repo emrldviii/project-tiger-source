@@ -18,11 +18,12 @@ const SERVERS: Option<ServersState["servers"]>[] = [
 
 export function ServersScreen({ state, onAction, nav }: ServersScreenProps) {
   const [name, setName] = useState(state?.guardian ?? "");
+  const [sure, setSure] = useState(false);      // "Start over" was pressed: are you sure?
   const [asking, setAsking] = useState(false);  // a new name is with the servers
   const saved = state?.guardian ?? "";
   // Every answer ends the wait. Only a new name on the host replaces the box: a refused one stays, to correct it, and so does one half typed
   // while the servers are switched.
-  useEffect(() => { setAsking(false); }, [state]);
+  useEffect(() => { setAsking(false); setSure(false); }, [state]);
   useEffect(() => { setName(saved); }, [saved]);
 
   const changed = state !== null && saved !== "" && name !== saved;
@@ -71,6 +72,25 @@ export function ServersScreen({ state, onAction, nav }: ServersScreenProps) {
               </>
             )}
           </div>
+          {state.servers === "local" ? (
+            <section aria-labelledby="new-guardian" className="mb-5">
+              <h2 id="new-guardian" className="mb-2 text-sm font-semibold">New Guardian on This PC</h2>
+              {sure ? (
+                <div role="alertdialog" aria-labelledby="sure" aria-describedby="sure-text" className="rounded-md border border-accent p-4">
+                  <h3 id="sure" className="text-sm font-semibold">Start over on This PC?</h3>
+                  <p id="sure-text" className="mb-3 mt-1 text-sm text-muted">
+                    Your This PC Guardian (gear and progress) is set aside, and the next Play on This PC opens character creation. Nothing is deleted, and your Guardian on our servers stays as it is.
+                  </p>
+                  <div className="flex flex-wrap gap-3">
+                    <Button autoFocus onClick={() => setSure(false)}>Keep my Guardian</Button>
+                    <Button variant="outline" onClick={() => { setSure(false); onAction({ type: "settings/start-over", payload: { confirmed: true } }); }}>Start over</Button>
+                  </div>
+                </div>
+              ) : (
+                <Button variant="outline" onClick={() => setSure(true)}>Start over on This PC...</Button>
+              )}
+            </section>
+          ) : null}
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" onClick={nav.onBack}>Back</Button>
             <p role="status" className="text-sm">{asking ? "Asking the servers..." : state.error || (changed ? "" : state.notice)}</p>

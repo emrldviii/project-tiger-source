@@ -40,7 +40,7 @@ struct InitSnapshot {
     Servers serversMode = Servers::Hosted;
 };
 
-enum class ActionType { Invalid, UiReady, UpdateRetry, WindowClose, OpenExternal, Play, Friends, TestTool, SetLanguage, HomeOpen, GetDisplay, SaveDisplay, GetControls, SaveControls, GetGame, SaveGame, GetServers, SetServers, RenameGuardian };
+enum class ActionType { Invalid, UiReady, UpdateRetry, WindowClose, OpenExternal, Play, Friends, TestTool, SetLanguage, HomeOpen, GetDisplay, SaveDisplay, GetControls, SaveControls, GetGame, SaveGame, GetServers, SetServers, RenameGuardian, StartOver };
 
 struct BridgeAction {
     ActionType type = ActionType::Invalid;

@@ -199,6 +199,11 @@ int main() {
         for (const char* bad : {R"({"name":"ab"})", R"({"name":"Ada Two"})", R"({"name":"d1t_ABCDEFGHJKMNPQRSTVWXYZ0123456789"})", R"({"name":5})", "{}"}) {
             EXPECT(parseClientAction(std::string(R"({"type":"settings/rename-guardian","payload":)") + bad + "}").type == ActionType::Invalid);
         }
+        EXPECT(parseClientAction(R"({"type":"settings/start-over","payload":{"confirmed":true}})").type == ActionType::StartOver);
+        for (const char* bad : {R"({"confirmed":false})", R"({"confirmed":1})", "{}"}) {
+            EXPECT(parseClientAction(std::string(R"({"type":"settings/start-over","payload":)") + bad + "}").type == ActionType::Invalid);
+        }
+        EXPECT(parseClientAction(R"({"type":"settings/start-over"})").type == ActionType::Invalid);
         ServersSnapshot sv;
         sv.servers = Servers::Local;
         sv.guardian = "Ada_1";

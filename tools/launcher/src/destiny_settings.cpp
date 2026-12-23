@@ -65,12 +65,11 @@ struct State {
     int servers = 0;           // 0 our servers (D1_SERVERS=hosted), 1 this PC (local)
     bool termsReadRequest = false;      // "Read" on the Tester terms row was pressed
     bool termsWithdrawRequest = false;  // "Withdraw" was pressed (the caller confirms first)
-    bool firstDone = false;    // the first-playthrough marker is there (Play then signs in to Orbit)
     bool keyRequest = false;   // "Change key" was pressed: Setup opens at the key box when this screen closes
     std::string keyMasked;     // the saved key as shown ("" when none)
     std::string guardian, started;  // the saved account as shown (account.json): the name and "Started: fresh" ("" when none)
     bool renameRequest = false;     // "Change name..." was pressed
-    bool startOverRequest = false;  // "Start over as a new Guardian" was pressed (the caller confirms first)
+    bool startOverRequest = false;  // "Start over on This PC" was pressed (the caller confirms first)
     int resolution = 0, mode = 0, rate = 0, guard = 0;
     // The mouse values as loaded: a change here beats what the F10 panel kept (d1video.json) for that value.
     std::string loadedLook, loadedAim;
@@ -186,7 +185,6 @@ void load() {
         s.servers = d1l::serversFor(it == s.knobs.end() ? std::string_view() : std::string_view(it->second), true) == d1l::Servers::Hosted ? 0 : 1;
         s.keyMasked = d1_hosted::keyState().masked;
         refreshAccountFields();
-        s.firstDone = firstPlaythroughDone();
     }
 }
 
@@ -505,17 +503,14 @@ float serversPage(ImDrawList* dl, ImVec2 min, ImVec2) {
         drawTextMid(dl, fonts.inter400, ds::caption, fx, gcy + S(36), colour::muted, note.c_str());
         y += S(kRowH) + S(16);
     }
-    // The first story: until it has been through, Play starts A Guardian Rises (then the Tower); after that Play goes to character select and Orbit.
-    {
+    // A new Guardian on This PC: the saved one is set aside (the caller asks first), so the next Play there opens character creation.
+    if (s.servers == 1) {
         const float scy = y + h * 0.5f;
-        drawTextMid(dl, fonts.inter600, ds::body - 1, x, scy, colour::text, "First story");
-        if (button("##startover", ImVec2(fx, scy - S(ds::medium) * 0.5f), ImVec2(S(250), S(ds::medium)), "Start over as a new Guardian", ButtonKind::Outline, s.firstDone).pressed &&
-            !s.preview) {
+        drawTextMid(dl, fonts.inter600, ds::body - 1, x, scy, colour::text, "New Guardian");
+        if (button("##startover", ImVec2(fx, scy - S(ds::medium) * 0.5f), ImVec2(S(250), S(ds::medium)), "Start over on This PC\xE2\x80\xA6", ButtonKind::Outline).pressed && !s.preview) {
             s.startOverRequest = true;
         }
-        drawTextMid(dl, fonts.inter400, ds::caption, fx, scy + S(36), colour::muted,
-                    s.firstDone ? "The next Play is a first playthrough again: A Guardian Rises, then the Tower."
-                                : "Your first Play is A Guardian Rises, then the Tower. After that, Play goes to Orbit.");
+        drawTextMid(dl, fonts.inter400, ds::caption, fx, scy + S(36), colour::muted, "Sets the saved Guardian aside; the next Play on This PC opens character creation. Nothing is deleted.");
         y += S(kRowH) + S(16);
     }
     // The tester terms: accepting them turns on the play trace and the automatic reports; withdrawing turns both off (Play is never locked).
@@ -561,12 +556,6 @@ void markFirstPlaythrough() {
     GetLocalTime(&t);
     d1lw::makeDirs(file.substr(0, file.find_last_of(L'\\')));
     d1lw::writeFile(file, d1l::firstPlaythroughText(t.wYear, t.wMonth, t.wDay));  // best effort: a failure only means the first story is offered once more
-}
-
-void clearFirstPlaythrough() {
-    const std::wstring file = firstPlaythroughFile();
-    if (!file.empty()) DeleteFileW(file.c_str());
-    s.firstDone = false;
 }
 
 bool takeStartOverRequest() {
@@ -636,7 +625,6 @@ void preview(int tab, int capturing, bool scrolledToEnd) {
         s.keyMasked = d1l::maskKey("d1t_ABCDEFGHJKMNPQRSTVWXYZ0123456789");
         s.guardian = "SampleGuardian";
         s.started = "Started: fresh";
-        s.firstDone = true;
         setTermsStatus(true, "2026-12-11");  // a made-up accepted state
     }
     s.pcInfo = "Sample CPU, 8 cores\nSample graphics card\nDisplay: 1920 \xC3\x97 1080 at 60 Hz";

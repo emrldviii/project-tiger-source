@@ -672,13 +672,6 @@ def write_first_marker():
     FIRST_MARK.write_text(time.strftime("%Y-%m-%d") + "\n")
 
 
-def clear_first_marker():
-    try:
-        FIRST_MARK.unlink()
-    except OSError:
-        pass
-
-
 class TowerMatcher:
     """In ONE emulator log, in this order and on separate lines: A Guardian Rises asked for, then the Tower (or on our servers the
     reveal, which they serve the Tower under) asked for, then the next 'activity:in_world'. Counting in_world lines is not the rule."""
@@ -1103,11 +1096,55 @@ def local_store_dir(script, session):
     will use: the session's profile may set its own (the full-game profile does), else D1_STORE_DIR, else the responder's default.
     None when the script cannot say."""
     try:
-        r = subprocess.run(["bash", str(script), "store-dir", session], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        r = subprocess.run(["bash", str(script), "store-dir", session], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                           env={k: v for k, v in os.environ.items() if k != "D1_STORE_SUFFIX"})      # This PC's own, not the Test server's on This PC
     except (OSError, subprocess.SubprocessError):
         return None
     out = r.stdout.strip().splitlines()
     return Path(out[-1]) if r.returncode == 0 and out else None
+
+
+START_OVER_ASK = ("Your This PC Guardian (gear and progress) is set aside, and the next Play on This PC opens character creation. "
+                  "Nothing is deleted, and your Guardian on our servers stays as it is.")
+
+
+def start_over_store(w):
+    """(the player store of This PC's own Guardian, "", False) for "Start over on This PC", else (None, why not, whether that is a fault)."""
+    if w.proc is not None or (w.items_proc is not None and w.items_proc.state() != QProcess.ProcessState.NotRunning):
+        return None, "Stop the game and the item manager first.", False
+    if w.script is None:
+        return None, f"The {SCRIPT_NAME} script was not found, so the This PC Guardian cannot be located.", False
+    if local_session_running(w.script):
+        return None, "A This PC session is running (the game or its servers, started here or from a terminal). Close it first.", False
+    store = local_store_dir(w.script, "orbit")
+    if store is None:
+        return None, "Could not find where This PC keeps the Guardian. Set your game and source folders in Setup first.", True
+    try:
+        empty = not store.is_dir() or not any(store.iterdir())
+    except OSError:
+        return None, "The Guardian's folder could not be read, so nothing was changed.", True
+    if empty:
+        return None, "No Guardian has been saved on This PC yet, so there is nothing to set aside.", False
+    return store, "", False
+
+
+def put_guardian_aside(store):
+    """The store renamed to <store>.<time> beside it; nothing is deleted. (the new path, "") or (None, why not)."""
+    aside = store.with_name(f"{store.name}.{time.strftime('%Y%m%d-%H%M%S')}")
+    try:
+        if aside.exists():
+            raise OSError("there is one already")
+        store.rename(aside)
+    except OSError:
+        return None, "The Guardian's folder could not be moved, so nothing was changed. Close every program that uses it and try again."
+    return aside, ""
+
+
+def start_over_done(aside):
+    where = str(aside)
+    home = str(Path.home())
+    where = "~" + where[len(home):] if where.startswith(home + "/") else where
+    return f"Done. Your Guardian is kept in {where}. The next Play on This PC opens character creation."
 
 
 def local_session_running(script):
@@ -3496,6 +3533,15 @@ class Launcher(QMainWindow):
                 self.ui_get_servers(error=failed_text(ans or {"result": r}))
         self.ui_call(account_request, ("PUT", key, act["name"]), answered)
 
+    def ui_start_over(self, act):           # settings/start-over: the page has asked "are you sure" (parse_action requires it)
+        store, why, _bad = start_over_store(self)
+        done = None
+        if store is not None:
+            done, why = put_guardian_aside(store)
+        if done:
+            self.say(f"This PC Guardian set aside: {done.name}")
+        self.ui_get_servers(notice=start_over_done(done) if done else "", error=why)
+
     def save_page(self, upd):
         """Write one settings page's keys; "" or why it did not work. The Qt Settings window then shows (and would save) the same values."""
         try:
@@ -3860,14 +3906,6 @@ class Launcher(QMainWindow):
             b.clicked.connect(self.on_rename)
             gl.addWidget(b)
             label_row(form, "Guardian", gh)
-            sh = QWidget()
-            sl = QHBoxLayout(sh)
-            sl.setContentsMargins(0, 0, 0, 0)
-            b = QPushButton("Start over as a new Guardian...")
-            b.clicked.connect(self.on_start_over)
-            sl.addWidget(b)
-            sl.addStretch()
-            label_row(form, "First story", sh, "The next Play on This PC starts A Guardian Rises again.")
             lh = QWidget()
             ll = QHBoxLayout(lh)
             ll.setContentsMargins(0, 0, 0, 0)
@@ -4595,9 +4633,7 @@ class Launcher(QMainWindow):
         if not w["matcher"].reached:
             return
         w["written"] = True
-        if w["start_over"]:
-            self.say("first story: the Tower was reached, but Start over was chosen during this session: the marker is not written")
-        elif not first_done():
+        if not first_done():
             write_first_marker()
             self.say("first story: the client reached the Tower; Play goes to Orbit from now on")
             self.update_card()
@@ -4814,53 +4850,21 @@ class Launcher(QMainWindow):
             QMessageBox.warning(self, "Guardian name", failed_text(ans))
         self.set_banner("Ready.", "ok")
 
-    def on_start_over(self):
-        if QMessageBox.question(self, "Start over as a new Guardian?",
-                                "Play on This PC will start A Guardian Rises again. Your Guardian and progress on our servers are kept.") \
-                != QMessageBox.StandardButton.Yes:
-            return
-        clear_first_marker()
-        if self.watch is not None:
-            self.watch["start_over"] = True       # a first-story session that is running must not write the marker again
-        self.say("first story: marker cleared (Start over as a new Guardian)")
-        self.set_banner("The next Play on This PC starts A Guardian Rises again.", "ok")
-        self.update_card()
-
     def on_start_over_local(self):
-        """Put the This PC Guardian (the responder's player store) aside, so the next This PC run starts with no Guardian: the game offers its
-        character creation again. Nothing is deleted."""
-        if self.proc is not None or self.items_proc is not None:
-            QMessageBox.information(self, "Start over on This PC", "Stop the game and the item manager first.")
-            return
-        if self.script is None:
-            QMessageBox.information(self, "Start over on This PC", "The d1-linux.sh script was not found, so the This PC Guardian cannot be located.")
-            return
-        if local_session_running(self.script):
-            QMessageBox.information(self, "Start over on This PC", "A This PC session is running (the game or its servers, started here or from a terminal). Close it first.")
-            return
-        session = self.session.currentData()
-        if session == "auto":
-            session = "orbit" if first_done() else "mission1"
-        store = local_store_dir(self.script, session)
+        """The Settings window's button: the same steps as the Servers page (ui_start_over), with its question in a message box."""
+        title = "Start over on This PC"
+        store, why, bad = start_over_store(self)
         if store is None:
-            QMessageBox.warning(self, "Start over on This PC", "Could not find where This PC keeps the Guardian. Set your game and source folders in Setup first.")
+            (QMessageBox.warning if bad else QMessageBox.information)(self, title, why)
             return
-        if not store.is_dir() or not any(store.iterdir()):
-            QMessageBox.information(self, "Start over on This PC", "No Guardian has been saved on This PC yet, so there is nothing to put aside.")
+        if QMessageBox.question(self, title + "?", START_OVER_ASK) != QMessageBox.StandardButton.Yes:
             return
-        aside = store.with_name(f"{store.name}.{time.strftime('%Y%m%d-%H%M%S')}")
-        if QMessageBox.question(self, "Start over on This PC?",
-                                "Your This PC Guardian (gear and progress) is put aside in the folder\n" + str(aside) + "\nand the next Play on This PC starts with no Guardian"
-                                + ": the game's character creation opens."
-                                + "\nNothing is deleted; move the folder back to return to that Guardian.") != QMessageBox.StandardButton.Yes:
+        done, why = put_guardian_aside(store)
+        if not done:
+            QMessageBox.warning(self, title, why)
             return
-        try:
-            store.rename(aside)
-        except OSError as e:
-            QMessageBox.warning(self, "Start over on This PC", f"The folder could not be moved: {e}")
-            return
-        self.say(f"This PC Guardian put aside: {aside.name}")
-        self.set_banner("Done. The next Play on This PC starts with no Guardian.", "ok")
+        self.say(f"This PC Guardian set aside: {done.name}")
+        self.set_banner(start_over_done(done), "ok")
 
     def retry_play(self, item):
         if self.proc is None and not self.stopping and self.full_retries and not self.queue:
@@ -5015,7 +5019,7 @@ class Launcher(QMainWindow):
                 return
         # a Mission 1 start before the first story is done is watched for the Tower (the marker is written when the log shows it)
         # (an activity from Missions & strikes does not touch the marker: the Windows launcher's rule)
-        self.watch = {"matcher": TowerMatcher(), "path": None, "pos": 0, "start_over": False, "written": False} \
+        self.watch = {"matcher": TowerMatcher(), "path": None, "pos": 0, "written": False} \
             if session == "mission1" and not first_done() and not activity else None
         if hosted and activity:
             items.append((f"Play: project's servers, {session} activity {activity}", self.script_cmd("hosted", session, str(activity))))

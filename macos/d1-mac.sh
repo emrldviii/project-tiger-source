@@ -920,9 +920,39 @@ cmd_status() {
     done; done; true
 }
 
+# Where the This PC servers keep the Guardian: the session's profile D1_STORE_DIR (an empty one unsets it), else the environment's, else the
+# responder's default. The launcher's "Start over on This PC" (as d1-linux.sh store-dir).
+cmd_store_dir() {
+    need D1_SRC
+    local tmp dir="" found=0 kv profile
+    case "${1:-orbit}" in
+        orbit) profile="$D1_SRC/tools/launcher/session-base.env" ;; mission1) profile="$HERE/mission1.env" ;; *) die "store-dir: orbit or mission1" ;;
+    esac
+    tmp="$(mktemp -d)"
+    python3 -I "$HERE/d1-profile.py" "$profile" "$tmp/profile" REPO="$D1_SRC" FIXTURES="$D1_SRC/ps4/fixtures/56578" PROFILES="$D1_SRC/ps4/profiles" RUN="$tmp" \
+        BIN="$(bin_dir)" STAGING="$D1_DATA/staging" ROOT="$D1_DATA" TOOLS="$D1_DATA/tools" WORKSPACE="$D1_DATA" >/dev/null || { rm -rf "$tmp"; die "the profile could not be read"; }
+    while IFS= read -r kv; do
+        if [[ "${kv%%=*}" == D1_STORE_DIR ]]; then found=1; dir="${kv#*=}"; dir="${dir%$'\r'}"; fi
+    done < "$tmp/profile/server.env"
+    rm -rf "$tmp"
+    (( found )) || dir="${D1_STORE_DIR:-}"
+    printf '%s\n' "${dir:-$HOME/.d1reimagined/player-store}"
+}
+
+# Exit 0 when a This PC session is running, from any source (its servers, or their ports taken by something), else 1.
+cmd_running() {
+    local a p
+    for p in d1-responder shadnet-server d1-activity-host; do if pgrep -x "$p" >/dev/null 2>&1; then exit 0; fi; done
+    for a in "$LAB_IP" 127.0.0.1; do for p in 31313 31315 32556 4110; do
+        if port_up "$a" "$p"; then exit 0; fi
+    done; done
+    exit 1
+}
+
 case "${1:-}" in
     prepare) cmd_prepare "${2:-}" ;; net-up) cmd_net_up ;; net-down) cmd_net_down ;;
     config) cmd_config ;; run) cmd_run "${2:-}" ;; hosted) cmd_hosted "${2:-orbit}" "${3:-}" ;; status) cmd_status ;;
     tune) cmd_tune "${2:-show}" "${3:-}" ;; perfcheck) cmd_perfcheck ;;
+    store-dir) cmd_store_dir "${2:-}" ;; running) cmd_running ;;
     *) sed -n '3,30p' "$0"; exit 2 ;;
 esac

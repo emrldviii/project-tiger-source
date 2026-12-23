@@ -680,6 +680,16 @@ BridgeAction parseClientAction(std::string_view jsonText) {
         act.servers = to->asString() == "local" ? Servers::Local : Servers::Hosted;
         return act;
     }
+    if (kind == "settings/start-over") {
+        const Json* payload = doc.find("payload");
+        const Json* sure = payload ? payload->find("confirmed") : nullptr;
+        if (!sure || !sure->asBool()) {
+            act.error = "settings/start-over requires payload.confirmed";
+            return act;
+        }
+        act.type = ActionType::StartOver;
+        return act;
+    }
     if (kind == "settings/rename-guardian") {
         const Json* payload = doc.find("payload");
         const Json* to = payload ? payload->find("name") : nullptr;

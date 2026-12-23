@@ -380,6 +380,35 @@ class Host(unittest.TestCase):
         self.assertNotIn("masked", ts_fields("ServersState"))
         self.assertFalse([f for f in ts_fields("ServersState") if "key" in f.lower()])
 
+    def test_start_over_sets_this_pcs_guardian_aside_after_the_page_asked(self):
+        for bad in ({}, {"confirmed": False}, {"confirmed": 1}, {"confirmed": "true"}):
+            self.assertIsNone(B.parse_action(json.dumps({"type": "settings/start-over", "payload": bad}))[0], bad)
+        act, why = B.parse_action(json.dumps({"type": "settings/start-over", "payload": {"confirmed": True}}))
+        self.assertEqual(why, "")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(L.Path, "home", return_value=Path(tmp)):
+            store = Path(tmp) / ".d1reimagined" / "player-store"
+            other = Path(tmp) / ".d1reimagined" / "player-store-test"          # the Test server's own on This PC stays
+            for d in (store, other):
+                d.mkdir(parents=True)
+                (d / "account-1.json").write_text("{}")
+            for running, moved in ((True, False), (False, True)):
+                w = self.servers_window()
+                w.items_proc = None
+                with patch.object(L, "local_session_running", return_value=running), patch.object(L, "local_store_dir", return_value=store) as where:
+                    L.Launcher.ui_start_over(w, act)
+                self.assertEqual(store.exists(), not moved)
+                self.assertEqual(bool(self.shown(w)["error"]), not moved)
+            where.assert_called_once_with(w.script, "orbit")
+            (aside,) = store.parent.glob("player-store.*")
+            self.assertTrue((aside / "account-1.json").is_file() and (other / "account-1.json").is_file())
+            self.assertEqual(self.shown(w)["notice"], f"Done. Your Guardian is kept in ~/.d1reimagined/{aside.name}. The next Play on This PC opens character creation.")
+            self.assertNotIn(tmp, str(w.say.call_args_list))
+
+    def test_start_over_asks_the_same_question_everywhere(self):
+        words = " ".join(L.START_OVER_ASK.split())
+        for path in ("tools/launcher/src/destiny_main.cpp", "tools/launcher/ui/src/screens/ServersScreen.tsx"):
+            self.assertIn(words, " ".join((ROOT / path).read_text(encoding="utf-8").split()), path)
+
     GAME = {"discord": True, "native": True, "towerNpcs": False, "startItems": True}
 
     def test_game_values_survive_the_settings_file_and_leave_the_other_lines(self):

@@ -70,6 +70,22 @@ describe("ServersScreen", () => {
     expect(screen.getByText(/Save your tester key first, in Other settings/)).toBeTruthy();
   });
 
+  it("starts over on This PC only, and only after Are you sure", () => {
+    const onAction = vi.fn();
+    const { rerender } = render(<ServersScreen state={saved} onAction={onAction} nav={nav} />);
+    expect(screen.queryByRole("button", { name: /Start over/ })).toBeNull();  // Our servers
+    rerender(<ServersScreen state={{ ...saved, servers: "local" }} onAction={onAction} nav={nav} />);
+    fireEvent.click(button("Start over on This PC..."));
+    expect(screen.getByRole("alertdialog").textContent).toMatch(/Nothing is deleted/);
+    expect(document.activeElement).toBe(button("Keep my Guardian"));  // Enter keeps it
+    fireEvent.click(button("Keep my Guardian"));
+    expect([screen.queryByRole("alertdialog"), onAction.mock.calls.length]).toEqual([null, 0]);
+    fireEvent.click(button("Start over on This PC..."));
+    fireEvent.click(button("Start over"));
+    expect(onAction.mock.calls).toEqual([[{ type: "settings/start-over", payload: { confirmed: true } }]]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
   it("is a tab only where the install can choose its servers", () => {
     render(<ServersScreen state={saved} onAction={none} nav={{ ...nav, servers: false }} />);
     expect(screen.queryByRole("button", { name: "Servers" })).toBeNull();

@@ -190,13 +190,12 @@ struct App {
     unsigned accountAnswerGen = 0;
     bool keyDialog = false;        // the dialog on screen has "Enter key" as button 2
     bool pageRename = false;       // the PUT under way is the Servers page's: its answer goes there, not to the ImGui dialog
-    bool startOverAsked = false;   // the "Start over as a new Guardian" confirm is on screen (button 3 clears the marker)
+    bool startOverAsked = false;   // the "Start over on This PC?" confirm is on screen (button 3 sets the Guardian aside)
     bool accountRetryOffered = false;  // the first-run "Can't check your Guardian name" dialog is on screen (button 4: Retry)
     bool retryPlayAsked = false;       // Retry was pressed: Play again (run after the frame)
     // The first story's Tower, watched live in the emulator's log while the game runs (d1l::TowerMatcher; written to first-playthrough.txt at once).
     d1l::TowerMatcher towerMatcher;
     d1_report::LiveLogCursor towerCursor;    // how far of the live log was read, and which file
-    bool startOverChosen = false;            // "Start over" was confirmed during this session: it must not write the marker afterwards
     ULONGLONG towerEmuCreated = 0;           // FILETIME of this session's emulator process whose log is read
     ULONGLONG towerLastPoll = 0;             // GetTickCount64 of the last poll
     bool firstStoryWritten = true;           // the marker is there (or this session does not play the first story): nothing to watch
@@ -443,6 +442,10 @@ d1l::Command commandFor(d1l::Session s, bool dryRun) {
     return d1l::sessionCommand(s, narrow(app.pwsh.empty() ? L"pwsh.exe" : app.pwsh), narrow(app.root + kScriptRel), nowName(),
                                exists(settings) ? narrow(settings) : std::string(), dryRun, app.activity, termsInForce(), app.itemsPort, playTogetherNow(), app.testTogether);
 }
+
+// "Start over on This PC", after the player said yes: the player store of This PC's own Guardian (the responder's default folder; the Test server
+// on This PC has another one and keeps it) is renamed aside. Returns what to tell the player, or "" with `error` set and nothing changed.
+std::string startOverThisPc(std::string& error);
 
 struct ProcessEntry {
     DWORD id;
@@ -1600,7 +1603,6 @@ void start(d1l::Session s, int activity = 0) {
     app.firstStoryWritten = d1l_settings::firstPlaythroughDone() || s != d1l::Session::Mission1 || activity != 0;  // watch the log only for the first story
     app.towerMatcher.reset();
     app.towerCursor = {};
-    app.startOverChosen = false;
     app.startOverAsked = false;
     app.towerEmuCreated = 0;
     app.towerLastPoll = 0;
@@ -2049,14 +2051,41 @@ std::wstring lastLogLine() {
     return line;
 }
 
+std::string startOverThisPc(std::string& error) {
+    if (app.phase != Phase::Choose || d1items::isUp()) {
+        error = "Stop the game and the item manager first.";
+        return {};
+    }
+    for (const ProcessEntry& p : allProcesses()) {  // a session started elsewhere (a terminal, another copy) uses the same folder
+        for (const wchar_t* server : {L"d1-responder.exe", L"d1-activity-host.exe", L"shadnet-server.exe"}) {
+            if (_wcsicmp(p.name.c_str(), server) == 0) {
+                error = "A This PC session is running (the game or its servers). Close it first.";
+                return {};
+            }
+        }
+    }
+    const std::wstring local = d1lw::envVar(L"LOCALAPPDATA");
+    if (local.empty()) {
+        error = "Could not find where This PC keeps the Guardian.";
+        return {};
+    }
+    std::filesystem::path aside;
+    switch (d1l::setFolderAside(std::filesystem::path(local) / L"d1reimagined" / L"player-store", nowName().substr(5), aside)) {  // "play-<date>-<time>"
+    case d1l::SetAside::Nothing: error = "No Guardian has been saved on This PC yet, so there is nothing to set aside."; return {};
+    case d1l::SetAside::Failed: error = "The Guardian's folder could not be moved, so nothing was changed. Close every program that uses it and try again."; return {};
+    case d1l::SetAside::Done: break;
+    }
+    const std::string name = narrow(aside.filename().wstring());
+    logEvent(L"This PC Guardian set aside: " + aside.filename().wstring());
+    return "Done. Your Guardian is kept in %LOCALAPPDATA%\\d1reimagined\\" + name + ". The next Play on This PC opens character creation.";
+}
+
 // The first story reaches the Tower: (a) A Guardian Rises asked for, (b) the Tower asked for, (c) the next in_world, all in one emulator log
 // (d1l::TowerMatcher). Read from the live log every few seconds while the game runs, so the marker is written in the Tower itself, not when the game
 // closes (the launcher may be closed or the game may crash there). The live log is read only for an emulator process of this session that started at or
 // after the session did (its start time is the floor for the file's last write), so an earlier session's log is never taken for this one.
 void markFirstStory(const wchar_t* from) {
-    // Not when "Start over" was confirmed while this session ran: it would bring back what the player just cleared.
-    if (!d1l::mayWriteFirstStoryMarker(true, app.firstStoryWritten, app.startOverChosen)) {
-        if (app.startOverChosen) logEvent(L"first story: the Tower was reached, but Start over was confirmed during this session: the marker is not written");
+    if (!d1l::mayWriteFirstStoryMarker(true, app.firstStoryWritten, false)) {
         app.firstStoryWritten = true;  // nothing more to watch for this session
         return;
     }
@@ -2636,6 +2665,13 @@ void webUiMessage(const std::string& json) {
         postServersPage(error.empty() ? "Saved." : "", error);
         break;
     }
+    case d1l::ActionType::StartOver: {
+        if (app.phase != Phase::Choose || !webHomeShown()) break;
+        std::string error;
+        const std::string done = startOverThisPc(error);
+        postServersPage(done, error);
+        break;
+    }
     case d1l::ActionType::RenameGuardian: {
         if (app.phase != Phase::Choose || !webHomeShown()) break;
         if (const std::string why = renameBlocked(); !why.empty()) {
@@ -2951,10 +2987,11 @@ void renderFrame() {
     if (const int pressed = d1ui::modalDraw(size); pressed != 0) {
         if (pressed == 2 && app.crashOffered) app.openCrashReport = true;
         if (pressed == 2 && app.keyDialog) app.openKeyBox = true;
-        if (pressed == 3 && app.startOverAsked) {  // "Start over as a new Guardian" confirmed: the next Play is a first playthrough
-            d1l_settings::clearFirstPlaythrough();
-            app.startOverChosen = true;  // a first-story session that is running must not write the marker again
-            logEvent(L"first story: marker cleared (Start over as a new Guardian)");
+        if (pressed == 3 && app.startOverAsked) {  // "Start over on This PC?" confirmed
+            app.startOverAsked = false;
+            std::string error;
+            const std::string done = startOverThisPc(error);
+            d1ui::modalShow(error.empty() ? "Your Guardian is set aside" : "Start over on This PC", error.empty() ? done : error, {{"OK", 1, true}});
         }
         if (pressed == 3 && app.withdrawAsked) declineTerms(true);  // "Withdraw" confirmed: recording and automatic reports stop from the next Play
         if (pressed == 4 && app.accountRetryOffered) app.retryPlayAsked = true;
@@ -3056,11 +3093,11 @@ void runPending() {
         if (app.accountForPlay) cancelToHome();  // no Play
         invalidate();
     }
-    if (d1l_settings::takeStartOverRequest()) {  // Options > "Start over as a new Guardian": asks first, in plain words
+    if (d1l_settings::takeStartOverRequest()) {  // Options > Servers > "Start over on This PC": asks first, in plain words
         app.startOverAsked = true;
-        d1ui::modalShow("Start over as a new Guardian?",
-                        "Play will start A Guardian Rises again on this PC. Your Guardian and progress on our servers are kept.",
-                        {{"Cancel", 1, true}, {"Start over", 3, false}});
+        d1ui::modalShow("Start over on This PC?",
+                        "Your This PC Guardian (gear and progress) is set aside, and the next Play on This PC opens character creation. Nothing is deleted, and your Guardian on our servers stays as it is.",
+                        {{"Keep my Guardian", 1, true}, {"Start over", 3, false}});
         invalidate();
     }
     if (app.retryPlayAsked) {  // "Retry" on the first-run name dialog

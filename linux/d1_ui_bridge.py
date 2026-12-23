@@ -31,6 +31,7 @@ HANDLERS = {
     "settings/get-servers": "ui_get_servers",
     "settings/set-servers": "ui_set_servers",
     "settings/rename-guardian": "ui_rename_guardian",
+    "settings/start-over": "ui_start_over",
     "tools/teleport": "ui_tools_teleport",
     "tools/open-items": "ui_tools_open_items",
     "friends/action": "ui_friends_action",
@@ -104,6 +105,8 @@ def parse_action(text):
         return None, "settings/save-game requires every Game setting"
     if kind == "settings/set-servers" and p.get("servers") not in ("hosted", "local"):
         return None, "settings/set-servers requires payload.servers of hosted or local"
+    if kind == "settings/start-over" and p.get("confirmed") is not True:
+        return None, "settings/start-over requires payload.confirmed"
     if kind == "settings/rename-guardian" and not name_ok(p.get("name")):
         return None, "settings/rename-guardian requires a valid payload.name"
     if kind == "tools/teleport" and not isinstance(p.get("enabled"), bool):

@@ -153,6 +153,7 @@ export type ClientAction =
   | { type: "settings/get-servers" }
   | { type: "settings/set-servers"; payload: { servers: "hosted" | "local" } }
   | { type: "settings/rename-guardian"; payload: { name: string } }
+  | { type: "settings/start-over"; payload: { confirmed: true } }  // only after the page's own "are you sure"
   | { type: "tools/teleport"; payload: { enabled: boolean } }
   | { type: "tools/open-items" }
   | { type: "friends/action"; payload: { op: FriendsOp; name?: string } }

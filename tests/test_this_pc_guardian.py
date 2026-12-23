@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_launcher_live_updates import L  # the launcher module, loaded with stand-in Qt classes
 from test_macos_tools import find_bash
 
+ROOT = Path(__file__).resolve().parents[1]
+
 REPO = Path(__file__).resolve().parents[1]
 LINUX_SH = REPO / "linux" / "d1-linux.sh"
 MAC_SH = REPO / "macos" / "d1-mac.sh"
@@ -219,6 +221,25 @@ class StartOverTests(unittest.TestCase):
         L.local_store_dir = lambda script, session: None
         self.start_over()
         self.assertEqual([k for k, _ in self.shown], ["warn"])
+
+
+@unittest.skipUnless(find_bash() and os.name != "nt", "runs the start scripts")
+class StoreDirTests(unittest.TestCase):
+    """d1-linux.sh and d1-mac.sh store-dir: where the This PC session keeps the Guardian, from the real profile."""
+
+    def test_the_default_folder_on_both_and_creation_is_open_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "D1_SRC": str(ROOT), "D1_GAME": tmp}
+            for script in ("linux/d1-linux.sh", "macos/d1-mac.sh"):
+                r = subprocess.run([find_bash(), str(ROOT / script), "store-dir", "orbit"], capture_output=True, text=True, timeout=60, env=env)
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, f"{tmp}/.d1reimagined/player-store"), (script, r.stderr))
+            out = Path(tmp) / "profile"
+            subprocess.run([sys.executable, "-I", str(ROOT / "macos" / "d1-profile.py"), str(ROOT / "tools/launcher/session-base.env"), str(out), f"REPO={ROOT}", "FIXTURES=/f",
+                            f"PROFILES={ROOT}/ps4/profiles", "RUN=/r", "BIN=/b", "STAGING=/s", "ROOT=/x", "TOOLS=/t", "WORKSPACE=/w"], check=True, capture_output=True, timeout=60)
+            server = (out / "server.env").read_text(encoding="utf-8").splitlines()
+            # with no Guardian saved the servers offer the game's character creation: this is what Start over counts on, on all three systems
+            self.assertIn("D1_CREATE_IF_NEW=1", server)
+            self.assertIn("D1_STORE=1", server)
 
 
 if __name__ == "__main__":
