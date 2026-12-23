@@ -38,4 +38,5 @@ void d1_settings_load(void);  // once at start (environment variables still win 
 void d1_settings_save(void);  // writes the file (cheap; called after each change)
 void d1_settings_default_keys(void);
 void d1_settings_default_mouse(void);
+void d1_settings_prompts_chosen(void);  // g_set.prompts was picked in F10: saved, whatever the launcher made of it
 const char* d1_key_name(u16 scancode);

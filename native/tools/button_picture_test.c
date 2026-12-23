@@ -36,6 +36,8 @@ static int shown(int kind, const u8 c[3], int n, int disc) {
 int main(void) {
     static const u8 blue[3] = {124, 178, 232}, red[3] = {255, 102, 102}, pink[3] = {240, 130, 160}, magenta[3] = {255, 105, 248};
     static const u8 teal[3] = {0, 170, 186}, green[3] = {64, 226, 160}, grey[3] = {220, 220, 220};
+    static const u8 other[6][3] = {{255, 140, 40}, {230, 180, 60}, {255, 215, 0}, {80, 220, 80}, {150, 230, 60}, {205, 225, 250}};  // orange, golds, greens, pale blue
+    static const u8 sky[2][3] = {{120, 190, 255}, {90, 150, 250}};  // light blue: the cross's alone
     static const int size[] = {36, 42, 48, 64};
     for (int i = 0; i < 4; i++)
         for (int disc = 0; disc < 2; disc++) {
@@ -44,6 +46,11 @@ int main(void) {
             assert(shown(2, pink, n, disc) == IC_SQUARE && shown(2, magenta, n, disc) == IC_SQUARE);
             assert(shown(3, teal, n, disc) == IC_TRIANGLE && shown(3, green, n, disc) == IC_TRIANGLE);  // teal: bluer than green
             for (int kind = 0; kind < 4; kind++) assert(shown(kind, grey, n, disc) == -1);
+            // a ring, square, cross or triangle in another colour is some other marker
+            for (int c = 0; c < 6; c++)
+                for (int kind = 0; kind < 4; kind++) assert(shown(kind, other[c], n, disc) == -1);
+            for (int c = 0; c < 2; c++) assert(shown(3, sky[c], n, disc) == -1 && shown(1, sky[c], n, disc) == -1);
+            assert(shown(0, teal, n, disc) == -1 && shown(3, blue, n, disc) == -1 && shown(1, blue, n, disc) == -1 && shown(0, red, n, disc) == -1);
             assert(shown(4, red, n, disc) == -1 && shown(5, blue, n, disc) == -1 && shown(4, teal, n, disc) == -1);
         }
     puts("PASS: button pictures");

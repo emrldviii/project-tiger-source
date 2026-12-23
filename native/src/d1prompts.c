@@ -444,6 +444,16 @@ static int spread(const u8* p) {  // how coloured a pixel is
     int hi = p[0] > p[1] ? p[0] : p[1], lo = p[0] < p[1] ? p[0] : p[1];
     return (p[2] > hi ? p[2] : hi) - (p[2] < lo ? p[2] : lo);
 }
+// Where a colour is on the colour circle, in degrees (red 0, green 120, blue 240), or -1 for a pale or grey one
+static int hue_of(int r, int g, int b) {
+    int hi = r > g ? r : g, lo = r < g ? r : g;
+    if (b > hi) hi = b;
+    if (b < lo) lo = b;
+    int d = hi - lo;
+    if (d * 3 < hi) return -1;
+    int h = hi == r ? 60 * (g - b) / d : hi == g ? 120 + 60 * (b - r) / d : 240 + 60 * (r - g) / d;
+    return h < 0 ? h + 360 : h;
+}
 int d1_prompts_classify(const u8* p, int n) {
     if (n < 30 || n > 128) return -1;
     int x0 = n, y0 = n, x1 = -1, y1 = -1, in = 0, sum[3] = {0};
@@ -464,18 +474,19 @@ int d1_prompts_classify(const u8* p, int n) {
     if (abs(x0 + x1 + 1 - n) > n / 5 || abs(y0 + y1 + 1 - n) > n / 4) return -1;  // not in the middle
     if (in < w * h / 8 || in > w * h * 7 / 10) return -1;
     if (p[3] > 64 || p[(n - 1) * 4 + 3] > 64) return -1;  // the disc leaves the corners empty
-    int R = sum[0] / in, G = sum[1] / in, B = sum[2] / in, k;
-    int next;  // the shape tells the two of a kind apart: the triangle's teal can be as blue as it is green
-    if (R > G && R > B) k = IC_CIRCLE, next = IC_SQUARE;         // red, pink
-    else if (B > R && G > R) k = IC_CROSS, next = IC_TRIANGLE;   // blue, teal
-    else return -1;
+    int R = sum[0] / in, G = sum[1] / in, B = sum[2] / in, hue = hue_of(R, G, B);
+    // each button has its own part of the colour circle (degrees, from..to), pale colours have none. In the
+    // game the square is near 340 and the triangle near 185; the pad's own are 0, 300, 210 and 155.
+    static const s16 hues[4][2] = {{198, 240}, {325, 372}, {285, 358}, {140, 200}};
     // and it has that button's outline: how far, on average, the coloured pixels are from the
     // outline drawn in their box, and that outline from them
     static const float line[4][8] = {{0, 0, 1, 1, 1, 0, 0, 1}, {0}, {0, 0, 1, 0, 1, 1, 0, 1}, {0.5f, 0, 1, 1, 0, 1, 0.5f, 0}};
     static const int steps = 64;
     int best = -1;
     float best_d = 0.0075f, near_d = 9;  // of the box's size, squared
-    for (int tries = 0; tries < 2; tries++, k = next) {
+    for (int k = IC_CROSS; k <= IC_TRIANGLE; k++) {
+        const s16* own = hues[k - IC_CROSS];
+        if (hue < 0 || !((hue >= own[0] && hue <= own[1]) || hue + 360 <= own[1])) continue;
         float at[64][2];
         for (int i = 0; i < steps; i++) {
             float t = (float)i / (float)steps;
@@ -512,7 +523,9 @@ int d1_prompts_classify(const u8* p, int n) {
     }
 #undef SHAPE
     static atomic_int noted;
-    if (best < 0 && atomic_fetch_add(&noted, 1) < 20)
+    static const char* const names[] = {"cross", "circle", "square", "triangle"};
+    if (best >= 0) d1_log("[prompts] button texture %dx%d: %s, colour %d %d %d", n, n, names[best - IC_CROSS], R, G, B);
+    else if (atomic_fetch_add(&noted, 1) < 20)
         d1_log("[prompts] a %dx%d picture is close to a button, but none I know: colour %d %d %d, shape %dx%d at %d,%d, %d pixels, off by %.4f", n, n, R, G, B, w, h, x0, y0, in, near_d);
     return best;
 }

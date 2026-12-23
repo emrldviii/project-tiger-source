@@ -7,7 +7,8 @@
 #error assertions required
 #endif
 #include <time.h>
-static int replay_time(clockid_t id,struct timespec *t) { (void)id; t->tv_sec=1000; t->tv_nsec=123000000; return 0; }
+static long replay_ms=123;
+static int replay_time(clockid_t id,struct timespec *t) { (void)id; t->tv_sec=1000+replay_ms/1000; t->tv_nsec=replay_ms%1000*1000000; return 0; }
 #define clock_gettime replay_time
 #include "../src/input.c"
 #include "../src/d1mouse.c"
@@ -92,8 +93,11 @@ int main(void) {
     event(0x400,0,4,-7); on_cursor(regs,NULL);
     assert(menu_cursor.xy[0]==24 && menu_cursor.xy[1]==33 && !g_dx && !g_dy);
     // The prompts follow the mouse, but not a nudge of it, and not while another window has the focus.
-    prompts_pad=1; event(0x400,0,2,1); assert(prompts_pad==1);
+    replay_ms+=500; prompts_pad=1; event(0x400,0,2,1); assert(prompts_pad==1);
     event(0x400,0,12,-4); assert(!prompts_pad);
+    replay_ms+=500; prompts_pad=1; for(int i=0;i<12;i++) {replay_ms++; event(0x400,0,1,0);} assert(!prompts_pad); // 1000 reports a second, a count each
+    replay_ms+=500; prompts_pad=1; for(int i=0;i<40;i++) {replay_ms++; event(0x400,0,i&1?2:-2,0);} assert(prompts_pad==1); // shaken, not moved
+    for(int i=0;i<10;i++) {replay_ms+=200; event(0x400,0,2,0);} assert(prompts_pad==1); // drifting
     prompts_pad=1; event(0x20F,0,0,0); event(0x400,0,12,-4); assert(prompts_pad==1); event(0x20E,0,0,0);
     // Pad buttons left without a key: V is triangle once neither weapon action has one, Z and X are
     // L2 and R2 in menus only, and none of them takes a key that an action has.

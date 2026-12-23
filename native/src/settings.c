@@ -91,6 +91,7 @@ static const char* envs(const char* a, const char* b) {
 
 static int stats_env;  // the stats box is on because the launcher says so
 static int prompts_file, prompts_env = -1;  // the prompts in settings.ini, and what the launcher made of them (-1: nothing)
+void d1_settings_prompts_chosen(void) { prompts_env = -1; }
 void d1_settings_load(void) {
     g_set.fps = 60;
     g_set.fps_guard = 1;

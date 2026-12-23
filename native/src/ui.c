@@ -350,7 +350,7 @@ static int options(const char* s, const char* const* names, int n, int* idx) {
     if (s) { text(cx, cy, s, COL_TXT); cy += g_line; }
     int gap = U(6), w = (cw - gap * (n - 1)) / n, h = g_line + U(6), changed = 0;
     for (int i = 0; i < n; i++)
-        if (button_at(cx + i * (w + gap), cy, w, h, names[i], *idx == i) && *idx != i) { *idx = i; changed = 1; g_dirty = 1; }
+        if (button_at(cx + i * (w + gap), cy, w, h, names[i], *idx == i)) { *idx = i; changed = 1; g_dirty = 1; }
     cy += h + U(12);
     return changed;
 }
@@ -415,7 +415,7 @@ static void tab_audio(void) {
 static void tab_controls(int area_h) {
     if (d1_prompts_available()) {
         static const char* const names[] = {"Last used", "Keyboard & mouse", "Controller"};
-        options("Buttons in the game's prompts", names, 3, &g_set.prompts);
+        if (options("Buttons in the game's prompts", names, 3, &g_set.prompts)) d1_settings_prompts_chosen();
     }
     heading("Keys");
     label("Click a key and press the new one (Esc cancels). Right-click clears.", COL_DIM);

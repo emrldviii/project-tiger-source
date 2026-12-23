@@ -369,6 +369,17 @@ static void items_open(void) {
     open_in_browser(url);
 }
 
+// The prompts go back to the keyboard and mouse once the mouse has moved a little within a tenth of a
+// second: a fast mouse sends only a count or two at a time, and a knock on the desk doesn't count.
+static void mouse_used(float dx, float dy) {
+    static float x, y;
+    static u64 since;
+    u64 now = ms_now();
+    if (now - since > 100) { since = now; x = y = 0; }
+    x += dx;
+    y += dy;
+    if (fabsf(x) + fabsf(y) > 8) { d1_prompts_input(0); x = y = 0; }
+}
 static void handle_event(const u8* ev) {
     u32 type = *(const u32*)ev;
     float f0, f1, f2, f3;
@@ -398,7 +409,7 @@ static void handle_event(const u8* ev) {
         if (d1_ui_open()) { float k = point_scale(); d1_ui_mouse_move(f0 * k, f1 * k); }
         // d1_mouse_add stamps accepted relative motion here, on the event thread.
         else if (g_focus && g_rel == 1) d1_mouse_add(f2, f3);
-        if (g_focus && fabsf(f2) + fabsf(f3) > 8) d1_prompts_input(0);  // (a knock on the desk doesn't count)
+        if (g_focus) mouse_used(f2, f3);
         break;
     case 0x401: case 0x402: {  // mouse button
         int b = ev[24], down = ev[25];

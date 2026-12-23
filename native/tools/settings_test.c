@@ -54,9 +54,13 @@ int main(void) {
     d1_settings_load();
     g_set.prompts = 1;  // changed in F10: kept
     d1_settings_save();
+    d1_settings_load();
+    assert(g_set.prompts == 2);
+    d1_settings_prompts_chosen();  // and so is the controller picked there, which is what the launcher made of it too
+    d1_settings_save();
     unsetenv("D1_KBM_PROMPTS");
     d1_settings_load();
-    assert(g_set.prompts == 1);
+    assert(g_set.prompts == 2);
     g_set.prompts = 0;
 
     d1_ui_toggle();

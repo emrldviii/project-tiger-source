@@ -2953,6 +2953,10 @@ static int tex_upload_(Tex* x, const u32 t[8], u32 type, const TexLayout* L, con
     image_barrier(x->img, 0);
     VkBufferImageCopy rg[16];
     u64 o = D.ts_off;
+    // a picture that may be a pad button's is untiled here first and looked at: the staging memory is slow to read
+    static u8 small[128 * 128 * 4];
+    int look = type == 9 && L->bpe == 4 && L->blk == 1 && L->w == L->h && L->w >= 30 && L->w <= 128 && ((t[1] >> 20) & 0x3f) == 10;
+    x->icon = 0;
     for (u32 l = 0; l < L->levels; l++) {
         u32 lw = L->w >> l ? L->w >> l : 1, lh = L->h >> l ? L->h >> l : 1;
         u32 ew = (lw + L->blk - 1) / L->blk, eh = (lh + L->blk - 1) / L->blk;
@@ -2968,7 +2972,8 @@ static int tex_upload_(Tex* x, const u32 t[8], u32 type, const TexLayout* L, con
         }
         rg[l] = (VkBufferImageCopy){o, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, L->slices}, {0, 0, 0}, {lw, lh, 1}};
         for (u32 s = 0; s < L->slices; s++) {
-            if (L->tile == 8) tex_untile(D.ts_map + o, src + L->off[l] + L->lsize[l] * s, ew, eh, L->pe[l], L->bpe, L->tile);
+            u8* dst = look && !l && !s ? small : D.ts_map + o;
+            if (L->tile == 8) tex_untile(dst, src + L->off[l] + L->lsize[l] * s, ew, eh, L->pe[l], L->bpe, L->tile);
             else {
                 static u32* scr; static u32 scr_n;
                 if (scr_n < 4 * ew) { free(scr); scr = malloc(16ull * ew); scr_n = scr ? 4 * ew : 0; }
@@ -2977,17 +2982,14 @@ static int tex_upload_(Tex* x, const u32 t[8], u32 type, const TexLayout* L, con
                 int macro = !L->lv[l].micro;
                 const u8* b = src + L->off[l] + (macro ? 0 : L->lsize[l] * s);
                 u64 blen = macro ? L->lsize[l] * L->slots : L->lsize[l];
-                gcn_untile(D.ts_map + o, b, blen, ew, eh, &L->lv[l], L->tile, L->bpe, macro ? s : 0, 0, scr);
+                gcn_untile(dst, b, blen, ew, eh, &L->lv[l], L->tile, L->bpe, macro ? s : 0, 0, scr);
+            }
+            if (dst == small) {
+                x->icon = (u8)(d1_prompts_classify(small, (int)ew) + 1);
+                memcpy(D.ts_map + o, small, (size_t)ew * eh * 4);
             }
             o += (u64)ew * eh * L->bpe;
         }
-    }
-    x->icon = 0;
-    if (type == 9 && L->bpe == 4 && L->blk == 1 && L->w == L->h && L->w >= 30 && L->w <= 128 && ((t[1] >> 20) & 0x3f) == 10) {
-        static u8 px[128 * 128 * 4];  // (the staging memory is slow to read)
-        memcpy(px, D.ts_map + rg[0].bufferOffset, (size_t)L->w * L->h * 4);
-        x->icon = (u8)(d1_prompts_classify(px, (int)L->w) + 1);
-        if (x->icon) d1_log("[prompts] button texture %ux%u: %s", L->w, L->h, x->icon == 1 ? "cross" : x->icon == 2 ? "circle" : x->icon == 3 ? "square" : "triangle");
     }
     D.tex_upload_bytes += o - D.ts_off;
     D.ts_off = (u32)o;
