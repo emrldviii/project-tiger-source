@@ -393,7 +393,28 @@ static void test_flushed_sample_without_label_defer(void) {
     assert(!inside && mem_bars > mb0);
 }
 
+// D1_FEEDBACK_LOOP: only a pipeline bit, and only for an attachment the draw writes. A depth buffer it merely reads
+// is no loop, and no pass is ended or barrier added for either (ensure_pass and sample_sync know nothing of it).
+static void check_feedback_bits(void) {
+    static u32 ctx[0x400];
+    Target out = {.addr = 0x100000}, z = {.addr = 0x200000, .saddr = 0x300000, .depth = 1};
+    Target* to[8] = {&out};
+    u32 sample_out[8] = {0x1000}, sample_z[8] = {0x2000}, sample_s[8] = {0x3000};
+    ctx[0x08E] = 0xf;
+    assert(feedback_bits(ctx, to, &z, sample_out) == PIPE_FB_COLOR);
+    ctx[0x08E] = 0;  // nothing written to it
+    assert(!feedback_bits(ctx, to, &z, sample_out));
+    ctx[0x200] = 2;  // depth test, no write: read only
+    assert(!feedback_bits(ctx, to, &z, sample_z));
+    ctx[0x200] = 6;
+    assert(feedback_bits(ctx, to, &z, sample_z) == PIPE_FB_DEPTH);
+    ctx[0x200] = 1;
+    ctx[0x10C] = 0xff0000;  // stencil write mask
+    assert(feedback_bits(ctx, to, &z, sample_s) == PIPE_FB_DEPTH);
+}
+
 int main(void) {
+    check_feedback_bits();
     vkCmdPipelineBarrier = mock_barrier;
     vkCmdBeginRendering = mock_begin;
     vkCmdEndRendering = mock_end;

@@ -3,6 +3,8 @@
 #pragma once
 #define VK_NO_PROTOTYPES
 #include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 #include <vulkan/vulkan.h>
 
 #include "d1.h"
@@ -81,5 +83,13 @@ int d1vk_extra_ok(void);
 int d1vk_bias_clamp(void);
 int d1vk_min_lod(void);  // shaders can clamp a sample's LOD (shaderResourceMinLod)
 int d1vk_dual_src_blend(void);  // the dualSrcBlend device feature is on
+int d1vk_vs_features(void);      // GCN_VS_*: what vertex shaders may output besides position and parameters
+int d1vk_storage_write(void);    // D1_COMPUTE=1 and shaderStorageImageWriteWithoutFormat
+int d1vk_feedback_loop(void);    // D1_FEEDBACK_LOOP=1 and VK_EXT_attachment_feedback_loop_layout
+// a switch that is off unless set: unset, empty and 0 are off
+static inline int d1_switch(const char* name) {
+    const char* e = getenv(name);
+    return e && *e && strcmp(e, "0");
+}
 void d1_draw_unlock(void);
 void d1_draw_stats(void);

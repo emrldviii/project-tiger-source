@@ -12,10 +12,12 @@ int d1_mem_valid(u64 a, u64 n) {
     return a >= base && a - base <= sizeof program && n <= sizeof program - (a - base);
 }
 void d1_log(const char* fmt, ...) { (void)fmt; }
-int d1_draw_flatten(void) { return 0; }
-int d1_draw_direct_vsharp(void) { return 0; }
+static int flatten_on, direct_on, vs_features;
+int d1_draw_flatten(void) { return flatten_on; }
+int d1_draw_direct_vsharp(void) { return direct_on; }
 int d1_vk_enabled(void) { return 0; }
 int d1vk_min_lod(void) { return 1; }
+int d1vk_vs_features(void) { return vs_features; }
 void d1_draw_dma_read(u64 a, void* out, u64 n) { (void)a; (void)out; (void)n; abort(); }
 
 static ShaderEnt* get(size_t index) {
@@ -40,7 +42,79 @@ static void check_stage_keys(void) {
     }
 }
 
+// Another V# format, or UINT against SINT, is another translation; more than 16 images read no further than 16.
+static void check_signatures(void) {
+    // buffer_load_format_xyzw v0, v0, s[0:3], idxen; s_endpgm
+    const u32 code[] = {0xE0000000u | 3u << 18 | 1u << 13, 0x80u << 24, 0xbf810000};
+    memcpy(program[0] + 32, code, sizeof code);
+    u64 at = (uintptr_t)(program[0] + 32);
+    u32 floats[16] = {0, 16u << 16, 4, 4u | 5u << 3 | 6u << 6 | 7u << 9 | 7u << 12 | 14u << 15};
+    u32 bytes[16];
+    memcpy(bytes, floats, sizeof bytes);
+    bytes[3] = 4u | 5u << 3 | 6u << 6 | 7u << 9 | 10u << 15;
+    u32 t[STAGE_MAX_RES][8];
+    ShaderEnt* a = translate(at, 0, GCN_STAGE_VS, floats, 0, 0, NULL, 0, 0, t);
+    assert(a && a->status == ST_OK && a->nvbuf_fmts == 1 && image_sig(a, floats, t) == a->sig);
+    ShaderEnt* b = translate(at, 0, GCN_STAGE_VS, bytes, 0, 0, NULL, 0, 0, t);
+    assert(b && b != a && image_sig(a, bytes, t) == b->sig);
+    assert(translate(at, 0, GCN_STAGE_VS, floats, 0, 0, NULL, 0, 0, t) == a);
+    assert(translate(at, 0, GCN_STAGE_VS, bytes, 0, 0, NULL, 0, 0, t) == b);
+
+    static ShaderEnt e;
+    u32 img[STAGE_MAX_RES][8] = {{0, 4u << 26, 0, 9u << 28}};
+    u32 user[16] = {0};
+    e.nimages = 1;
+    u64 uint_sig = image_sig(&e, user, img);
+    img[0][1] = 5u << 26;
+    assert(image_sig(&e, user, img) != uint_sig);
+    e.images[0].type = 9;
+    e.images[0].is_int = 1;
+    assert(res_sig(&e) == uint_sig);
+    e.nimages = STAGE_MAX_RES;
+    u64 full = image_sig(&e, user, img);
+    e.nimages = GCN_MAX_RES;
+    assert(image_sig(&e, user, img) == full);
+}
+
+// D1_COMPUTE is off unless set to something but 0
+static void check_compute_switch(void) {
+    unsetenv("D1_COMPUTE");
+    assert(!d1_switch("D1_COMPUTE"));
+    setenv("D1_COMPUTE", "", 1);
+    assert(!d1_switch("D1_COMPUTE"));
+    setenv("D1_COMPUTE", "0", 1);
+    assert(!d1_switch("D1_COMPUTE"));
+    setenv("D1_COMPUTE", "1", 1);
+    assert(d1_switch("D1_COMPUTE"));
+    unsetenv("D1_COMPUTE");
+}
+
+// Every field the translator is told comes from its own input: none may silently become 0.
+static void check_shader_in(void) {
+    u32 code[1] = {0}, fetch[1] = {0}, cntl[32], extra[4] = {8, 4, 2, 0x99};
+    for (int i = 0; i < 32; i++) cntl[i] = 100 + (u32)i;
+    DescCtx dc = {0};
+    flatten_on = direct_on = 1;
+    vs_features = 7;
+    GcnShaderIn p = shader_in(GCN_STAGE_PS, code, 11, fetch, 12, 13, 14, cntl, 5 | (6 << 4), 1, 0, NULL, &dc);
+    assert(p.stage == GCN_STAGE_PS && p.code == code && p.code_dwords == 11 && p.fetch == fetch && p.fetch_dwords == 12);
+    assert(p.ps_input_ena == 13 && p.ps_input_addr == 14 && !memcmp(p.ps_input_cntl, cntl, sizeof cntl));
+    assert(p.desc == desc_value && p.desc_ctx == &dc && p.image_binding_base == BIND_PS_IMG && p.sampler_binding_base == BIND_PS_SMP);
+    assert(d1_colf_key(5 | (6 << 4)) && p.col_format == d1_colf_key(5 | (6 << 4)));
+    assert(p.flatten == 1 && p.direct_vsharp == 1 && p.dual_src == 1 && p.no_min_lod == 0);
+    GcnShaderIn v = shader_in(GCN_STAGE_VS, code, 1, NULL, 0, 0, 0, NULL, 5, 0, 0x400001, NULL, &dc);
+    assert(v.vs_out_cntl == 0x400001 && v.vs_features == 7 && !v.col_format && v.flatten == 1 && v.direct_vsharp == 1);
+    assert(v.image_binding_base == BIND_VS_IMG && v.sampler_binding_base == BIND_VS_SMP);
+    GcnShaderIn c = shader_in(GCN_STAGE_CS, code, 1, NULL, 0, 0, 0, NULL, 0, 0, 0, extra, &dc);
+    assert(c.cs_size[0] == 8 && c.cs_size[1] == 4 && c.cs_size[2] == 2 && c.cs_rsrc2 == 0x99 && !c.flatten && !c.direct_vsharp);
+    assert(c.image_binding_base == BIND_CS_IMG && c.sampler_binding_base == BIND_CS_SMP);
+    flatten_on = direct_on = 0;
+    vs_features = 0;
+}
+
 int main(void) {
+    check_shader_in();
+    check_compute_switch();
     check_stage_keys();
     // The existing normalized_test instruction sequence: VOP2, export, end.
     const u32 original[] = {(45u << 25) | 256, 0xf8000c1f, 0, 0xbf810000};
@@ -82,6 +156,7 @@ int main(void) {
     const u32 user[16] = {0}, cntl[32] = {0};
     ShaderEnt* dual = translate_one((uintptr_t)program[0], 0, GCN_STAGE_PS, user, 0, 0, cntl, 4 | (6 << 4), 1, ~0ull);
     assert(dual && dual != first && !dual->canon && dual->link != first->link && get(0) == back);
+    check_signatures();
     printf("shader_reuse_test: PASS (%zu bytes an entry)\n", sizeof(ShaderEnt));
     return 0;
 }

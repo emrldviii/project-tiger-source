@@ -9,7 +9,7 @@ enum { ST_OK, ST_GAPS, ST_FAIL };
 typedef struct ShaderEnt {
     u64 addr, fetch;
     u64 key;  // ~0: the first translation; else the texture-type signature of a variant
-    u64 sig;  // texture types (and int/float) this translation was made for
+    u64 sig;  // hash of the texture types, number classes and buffer formats this translation was made for
     int stage, status;
     u32 dwords;
     // translation (kept for drawing)
@@ -24,6 +24,10 @@ typedef struct ShaderEnt {
     int nflat, nvsh, unflat;
     u32 flat_dwords;
     uint16_t vsh[GCN_MAX_FLAT_VSHARP];
+    GcnVbufFmt* vbuf_fmts;  // formatted buffers' V# formats
+    int nvbuf_fmts;
+    GcnRef stores[GCN_MAX_STORES];  // CS: the V#s it writes through
+    int nstores;
     uint16_t user_vsharp_mask;  // bit k (0..12): user[k..k+3] is directly used as a buffer descriptor (V#)
     // samples of the code it was made from: the game loads shaders into memory it reuses, so a
     // later shader at the same address must not get this translation
@@ -33,7 +37,7 @@ typedef struct ShaderEnt {
     u32 used;  // the frame it was last drawn in
     u64 link;  // PS: hash of its input setup
     struct ShaderEnt* canon;  // the same code translated before at another address: its module is shared
-    void* module;  // VkShaderModule, made on first draw (on canon, when there is one). Last: only the recording thread touches it
+    void* module;  // VkShaderModule (CS: its VkPipeline), made on first draw (on canon, when there is one). Last: only the recording thread touches it
 } ShaderEnt;
 int d1_draw_flatten(void);  // shaders are translated with flattened loads
 int d1_draw_direct_vsharp(void);  // V# descriptors carry direct 47-bit Vulkan device addresses (bit 47 flag)
@@ -45,6 +49,14 @@ int d1_draw_direct_vsharp(void);  // V# descriptors carry direct 47-bit Vulkan d
 #define BIND_PS_SMP 48
 #define BIND_COUNT 64
 #define STAGE_MAX_RES 16
+// D1_COMPUTE: the set of a dispatch; storage image i is at BIND_CS_IMG + 16 + i
+#define BIND_CS_IMG 0
+#define BIND_CS_SMP 32
+#define BIND_CS_COUNT 48
+// runs what was recorded and waits, so that descriptors and data can be read for a dispatch
+void d1_draw_compute_sync(void);
+// records the dispatch, runs it and waits. NULL: done; else why none of it was run
+const char* d1_draw_dispatch_compute(ShaderEnt* e, const uint32_t* user, uint32_t gx, uint32_t gy, uint32_t gz);
 
 typedef struct {
     u32 op;            // PM4 draw opcode

@@ -1061,7 +1061,10 @@ void d1vk_set_extra_map(u64 va, u64 len, u64 dev) {
     sync_memory();
     pthread_mutex_unlock(&vk.lock);
 }
-static int g_bias_clamp, g_cache_control, g_depth_bounds, g_depth_copy, g_dual_src, g_min_lod;
+static int g_bias_clamp, g_cache_control, g_depth_bounds, g_depth_copy, g_dual_src, g_min_lod, g_vs_features, g_storage_write, g_feedback_loop;
+int d1vk_vs_features(void) { return g_vs_features; }
+int d1vk_storage_write(void) { return g_storage_write; }
+int d1vk_feedback_loop(void) { return g_feedback_loop; }
 int d1vk_depth_bounds(void) { return g_depth_bounds; }
 int d1vk_cache_control(void) { return g_cache_control; }
 int d1vk_depth_copy(void) { return g_depth_copy; }  // copies between a depth and a colour image work
@@ -1220,8 +1223,15 @@ static int dev_init(void) {
     g_bias_clamp = have.features.depthBiasClamp;
     en.features.dualSrcBlend = have.features.dualSrcBlend;
     g_dual_src = have.features.dualSrcBlend;
+    en.features.shaderClipDistance = have.features.shaderClipDistance;
+    en.features.shaderCullDistance = have.features.shaderCullDistance;
+    en.features.largePoints = have.features.largePoints;
+    g_vs_features = (have.features.shaderClipDistance ? GCN_VS_CLIP : 0) | (have.features.shaderCullDistance ? GCN_VS_CULL : 0) |
+                    (have.features.largePoints ? GCN_VS_PSIZE : 0);
+    g_storage_write = d1_switch("D1_COMPUTE") && have.features.shaderStorageImageWriteWithoutFormat;
+    en.features.shaderStorageImageWriteWithoutFormat = g_storage_write;
     en.features.pipelineStatisticsQuery = have.features.pipelineStatisticsQuery;  // D1_GPU_PASSES=2
-    const char* dext[5] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME};
+    const char* dext[6] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME};
     u32 ndext = 2;
     {   // GPU memory the driver owns, mapped into the game's address space (see d1vk_dmem_back)
         static VkExtensionProperties dx[512];
@@ -1240,6 +1250,22 @@ static int dev_init(void) {
             if (m8.on) { dext[ndext++] = "VK_KHR_maintenance8"; m8.next = en.pNext; en.pNext = &m8; g_depth_copy = 1; }
             d1_log("[vk] a depth buffer and a colour target hand over %s", g_depth_copy ? "directly" : "through a buffer");
         }
+#ifdef VK_EXT_attachment_feedback_loop_layout
+        // D1_FEEDBACK_LOOP=1: tell the driver when a draw samples an attachment it writes (off: nothing changes)
+        static VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT fb = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_FEATURES_EXT};
+        if (d1_switch("D1_FEEDBACK_LOOP") && has_ext(dx, ndx, VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME)) {
+            VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &fb};
+            vkGetPhysicalDeviceFeatures2(vk.pd, &q);
+            if (fb.attachmentFeedbackLoopLayout) {
+                dext[ndext++] = VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME;
+                fb.pNext = en.pNext;
+                en.pNext = &fb;
+                g_feedback_loop = 1;
+            }
+            d1_log("[vk] D1_FEEDBACK_LOOP: %s", g_feedback_loop ? "on" : "not supported by this GPU");
+        }
+#endif
     }
     float prio = 1;
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, vk.qfam, 1, &prio};

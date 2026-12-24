@@ -157,6 +157,223 @@ static VkShaderModule module(VkDevice dev, int stage, const uint32_t* code, int 
 
 static int compile_capture(VkDevice dev, const char* dir);
 
+// A compute shader's buffer accesses, run: a formatted store converts, a store past the V#'s records or to memory
+// that is not mapped is dropped, and a load past the records reads 0. Four threads, t = 0..3.
+static int vbuf_desc(void* ctx, const GcnRef* r, int dwords, uint32_t out[8]) {
+    memset(out, 0, 32);
+    memcpy(out, (const uint32_t*)ctx + r->user, (size_t)dwords * 4);
+    return 0;
+}
+static int compute_stores(VkPhysicalDevice pd, VkDevice dev, VkQueue q) {
+    enum { PAGE = 0x4000 };
+    const uint32_t xyzw = 4u | 5u << 3 | 6u << 6 | 7u << 9;
+    // guest pages: 1 is mapped, 2 is not
+    uint32_t user[16] = {
+        0x4000, 4u << 16, 2, xyzw | 0u << 12 | 10u << 15,  // s[0:3]  two records of 8_8_8_8 unorm
+        0x8000, 4u << 16, 4, xyzw | 4u << 12 | 4u << 15,   // s[4:7]  not mapped
+        0x4100, 4u << 16, 1, xyzw | 4u << 12 | 4u << 15,   // s[8:11] one record to load from
+        0x4200, 4u << 16, 4, xyzw | 4u << 12 | 4u << 15,   // s[12:15]
+    };
+    prog[0][0] = 0;
+    cur = 0;
+    plen[0] = 0;
+    VOP1(1, 1, F1);    // v_mov_b32 v1, 1.0
+    VOP1(1, 2, 240);   // v_mov_b32 v2, 0.5
+    VOP1(1, 3, K0);    // v_mov_b32 v3, 0
+    VOP1(1, 4, F1);    // v_mov_b32 v4, 1.0
+#define MUBUF(op, vdata, srsrc) (W(0xE0000000u | (op) << 18 | 1u << 13), W(0x80u << 24 | (srsrc) / 4 << 16 | (vdata) << 8))
+    MUBUF(7u, 1, 0);    // buffer_store_format_xyzw v1..v4, v0, s[0:3], idxen
+    MUBUF(28u, 1, 4);   // buffer_store_dword v1, v0, s[4:7], idxen
+    MUBUF(12u, 5, 8);   // buffer_load_dword v5, v0, s[8:11], idxen
+    MUBUF(28u, 5, 12);  // buffer_store_dword v5, v0, s[12:15], idxen
+    SOPP(1, 0);
+    GcnShaderIn in = {.stage = GCN_STAGE_CS, .code = prog[0], .code_dwords = (size_t)plen[0], .cs_size = {4, 1, 1},
+                      .cs_rsrc2 = 16 << 1, .desc = vbuf_desc, .desc_ctx = user};
+    GcnShaderOut out;
+    if (gcn_translate(&in, &out) || out.unsupported || out.nstores != 3) {
+        printf("FAIL: compute translation: %s %s\n", out.error, out.unsupported_list);
+        return 1;
+    }
+    VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, 0, 0, out.spirv_words * 4, out.spirv};
+    VkShaderModule mod;
+    CK(vkCreateShaderModule(dev, &mi, 0, &mod));
+    VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, GCN_PUSH_SIZE};
+    VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, 0, 0, 0, 0, 1, &pcr};
+    VkPipelineLayout pl;
+    CK(vkCreatePipelineLayout(dev, &li, 0, &pl));
+    VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = pl,
+        .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, 0, 0, VK_SHADER_STAGE_COMPUTE_BIT, mod, "main"}};
+    VkPipeline pipe;
+    CK(vkCreateComputePipelines(dev, 0, 1, &ci, 0, &pipe));
+
+    // one buffer: the mapped guest page, the zero page, the page table
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, 0, 0, 3 * PAGE,
+                             VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
+    VkBuffer buf;
+    CK(vkCreateBuffer(dev, &bi, 0, &buf));
+    VkMemoryRequirements mr;
+    vkGetBufferMemoryRequirements(dev, buf, &mr);
+    VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, 0, VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &af, mr.size,
+                               find_mem(pd, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+    VkDeviceMemory mem;
+    CK(vkAllocateMemory(dev, &ai, 0, &mem));
+    CK(vkBindBufferMemory(dev, buf, mem, 0));
+    uint32_t* m;
+    CK(vkMapMemory(dev, mem, 0, 3 * PAGE, 0, (void**)&m));
+    VkBufferDeviceAddressInfo da = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, 0, buf};
+    uint64_t dva = vkGetBufferDeviceAddress(dev, &da), zero = dva + PAGE, table = dva + 2 * PAGE;
+    memset(m, 0, 3 * PAGE);
+    for (int i = 0; i < 0x300 / 4; i++) m[i] = 0xAAAAAAAAu;
+    m[0x100 / 4] = 1234;
+    uint64_t* tab = (uint64_t*)(m + 2 * PAGE / 4);
+    for (uint64_t p = 0; p < 16; p++) tab[p] = zero - p * PAGE;
+    tab[1] = dva - PAGE;
+
+    uint8_t push[GCN_PUSH_SIZE] = {0};
+    memcpy(push, &table, 8);
+    memcpy(push + GCN_PUSH_VS_USER, user, sizeof user);
+    memcpy(push + GCN_PUSH_PS_FLAT, &zero, 8);
+    VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, 0, 0, 0};
+    VkCommandPool pool;
+    CK(vkCreateCommandPool(dev, &cpi, 0, &pool));
+    VkCommandBufferAllocateInfo cai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, 0, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    VkCommandBuffer cb;
+    CK(vkAllocateCommandBuffers(dev, &cai, &cb));
+    VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    CK(vkBeginCommandBuffer(cb, &begin));
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+    vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, GCN_PUSH_SIZE, push);
+    vkCmdDispatch(cb, 1, 1, 1);
+    CK(vkEndCommandBuffer(cb));
+    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, 0, 0, 0, 0, 1, &cb};
+    CK(vkQueueSubmit(q, 1, &si, 0));
+    CK(vkQueueWaitIdle(q));
+    gcn_translate_free(&out);
+
+    int bad = m[0] != 0xFF0080FFu || m[1] != 0xFF0080FFu || m[2] != 0xAAAAAAAAu || m[3] != 0xAAAAAAAAu;
+    bad |= m[0x200 / 4] != 1234 || m[0x204 / 4] || m[0x208 / 4] || m[0x20c / 4];
+    for (int i = 0; i < PAGE / 4; i++) bad |= m[PAGE / 4 + i] != 0;
+    printf(bad ? "FAIL: compute stores: %08x %08x %08x %08x, loaded %u %u, zero page %08x\n" : "PASS: compute stores are converted and kept inside their buffers\n",
+           m[0], m[1], m[2], m[3], m[0x200 / 4], m[0x204 / 4], m[PAGE / 4]);
+    return bad;
+}
+
+// image_store, run: into an image laid out as draw.c's cs_state() does it (storage image i at binding 16 + i).
+static int image_desc(void* ctx, const GcnRef* r, int dwords, uint32_t out[8]) {
+    (void)ctx; (void)r; (void)dwords;
+    memset(out, 0, 32);
+    out[1] = 10u << 20, out[3] = 9u << 28;  // a 2D 8_8_8_8 unorm image
+    return 0;
+}
+static int compute_image_store(VkPhysicalDevice pd, VkDevice dev, VkQueue q) {
+    prog[0][0] = 0;
+    cur = 0;
+    plen[0] = 0;
+    VOP1(1, 1, K0);  // v_mov_b32 v1, 0       (v0 is the thread id: x)
+    VOP1(1, 4, F1);  // v4..v7 = 1, 0, 1, 1
+    VOP1(1, 5, K0);
+    VOP1(1, 6, F1);
+    VOP1(1, 7, F1);
+    W(0xF0000000u | 8u << 18 | 15u << 8), W(4u << 8);  // image_store v[4:7], v[0:1], s[0:7]
+    SOPP(1, 0);
+    GcnShaderIn in = {.stage = GCN_STAGE_CS, .code = prog[0], .code_dwords = (size_t)plen[0], .cs_size = {4, 1, 1},
+                      .cs_rsrc2 = 16 << 1, .desc = image_desc};
+    GcnShaderOut out;
+    if (gcn_translate(&in, &out) || out.unsupported || out.nimages != 1 || !out.images[0].is_storage) {
+        printf("FAIL: image_store translation: %s %s\n", out.error, out.unsupported_list);
+        return 1;
+    }
+    VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, 0, 0, out.spirv_words * 4, out.spirv};
+    VkShaderModule mod;
+    CK(vkCreateShaderModule(dev, &mi, 0, &mod));
+    VkDescriptorSetLayoutBinding b = {(uint32_t)out.images[0].binding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, 0};
+    VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, 0, 0, 1, &b};
+    VkDescriptorSetLayout dsl;
+    CK(vkCreateDescriptorSetLayout(dev, &dl, 0, &dsl));
+    VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, GCN_PUSH_SIZE};
+    VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, 0, 0, 1, &dsl, 1, &pcr};
+    VkPipelineLayout pl;
+    CK(vkCreatePipelineLayout(dev, &li, 0, &pl));
+    VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = pl,
+        .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, 0, 0, VK_SHADER_STAGE_COMPUTE_BIT, mod, "main"}};
+    VkPipeline pipe;
+    CK(vkCreateComputePipelines(dev, 0, 1, &ci, 0, &pipe));
+
+    VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, 0, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, {4, 2, 1}, 1, 1,
+                            VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
+                            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+    VkImage img;
+    CK(vkCreateImage(dev, &ii, 0, &img));
+    VkMemoryRequirements mr;
+    vkGetImageMemoryRequirements(dev, img, &mr);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, 0, mr.size, find_mem(pd, mr.memoryTypeBits, 0)};
+    VkDeviceMemory imem;
+    CK(vkAllocateMemory(dev, &ai, 0, &imem));
+    CK(vkBindImageMemory(dev, img, imem, 0));
+    VkImageViewCreateInfo vci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, 0, 0, img, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM,
+                                 {0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    VkImageView view;
+    CK(vkCreateImageView(dev, &vci, 0, &view));
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, 0, 0, 32, VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+    VkBuffer buf;
+    CK(vkCreateBuffer(dev, &bi, 0, &buf));
+    vkGetBufferMemoryRequirements(dev, buf, &mr);
+    ai.allocationSize = mr.size;
+    ai.memoryTypeIndex = find_mem(pd, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VkDeviceMemory mem;
+    CK(vkAllocateMemory(dev, &ai, 0, &mem));
+    CK(vkBindBufferMemory(dev, buf, mem, 0));
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
+    VkDescriptorPoolCreateInfo dpi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, 0, 0, 1, 1, &ps};
+    VkDescriptorPool dpool;
+    CK(vkCreateDescriptorPool(dev, &dpi, 0, &dpool));
+    VkDescriptorSetAllocateInfo dai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, 0, dpool, 1, &dsl};
+    VkDescriptorSet set;
+    CK(vkAllocateDescriptorSets(dev, &dai, &set));
+    VkDescriptorImageInfo di = {0, view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, 0, set, b.binding, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &di};
+    vkUpdateDescriptorSets(dev, 1, &wr, 0, 0);
+
+    VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, 0, 0, 0};
+    VkCommandPool pool;
+    CK(vkCreateCommandPool(dev, &cpi, 0, &pool));
+    VkCommandBufferAllocateInfo cai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, 0, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    VkCommandBuffer cb;
+    CK(vkAllocateCommandBuffers(dev, &cai, &cb));
+    VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    CK(vkBeginCommandBuffer(cb, &begin));
+    VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkImageMemoryBarrier ib = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, 0, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                               VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, img, all};
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, 0, 0, 0, 1, &ib);
+    VkClearColorValue zero = {{0}};
+    vkCmdClearColorImage(cb, img, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_WRITE_BIT};
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, 0, 0, 0);
+    uint8_t push[GCN_PUSH_SIZE] = {0};
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &set, 0, 0);
+    vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, GCN_PUSH_SIZE, push);
+    vkCmdDispatch(cb, 1, 1, 1);
+    mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, 0, 0, 0);
+    VkBufferImageCopy rg = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {4, 2, 1}};
+    vkCmdCopyImageToBuffer(cb, img, VK_IMAGE_LAYOUT_GENERAL, buf, 1, &rg);
+    CK(vkEndCommandBuffer(cb));
+    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, 0, 0, 0, 0, 1, &cb};
+    CK(vkQueueSubmit(q, 1, &si, 0));
+    CK(vkQueueWaitIdle(q));
+    gcn_translate_free(&out);
+    uint32_t* px;
+    CK(vkMapMemory(dev, mem, 0, 32, 0, (void**)&px));
+    int bad = 0;
+    for (int i = 0; i < 8; i++) bad |= px[i] != (i < 4 ? 0xFFFF00FFu : 0);
+    printf(bad ? "FAIL: image_store: %08x %08x %08x %08x %08x\n" : "PASS: image_store writes the texels it names\n",
+           px[0], px[1], px[2], px[3], px[4]);
+    return bad;
+}
+
 int main(int argc, char** argv) {
     build();
     VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, 0, "xlate_vktest", 1, "d1native", 1, VK_API_VERSION_1_2};
@@ -176,12 +393,16 @@ int main(int argc, char** argv) {
     VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
     f2.features.shaderInt64 = 1;
     f2.features.shaderImageGatherExtended = 1;
+    f2.features.shaderStorageImageWriteWithoutFormat = 1;
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci};
     VkDevice dev;
     CK(vkCreateDevice(pd, &dci, 0, &dev));
     VkQueue q;
     vkGetDeviceQueue(dev, 0, 0, &q);
     if (argc > 1) return compile_capture(dev, argv[1]);
+    if (compute_stores(pd, dev, q) || compute_image_store(pd, dev, q)) return 1;
+    plen[0] = plen[1] = 0;
+    build();
 
     // "guest memory": one 32 KiB buffer:
     //   [0x0000..0x3fff] = guest VA 0x1000 (page 0): vsdata, PSTABLE V#, flat blocks, STRADDLE page 0

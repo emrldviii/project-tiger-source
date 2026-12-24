@@ -5,7 +5,9 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { GCN_STAGE_VS, GCN_STAGE_PS };
+enum { GCN_STAGE_VS, GCN_STAGE_PS, GCN_STAGE_CS };
+// GcnShaderIn.vs_features: what the device can take from pos1..pos3; a missing one is left out, as before
+enum { GCN_VS_CLIP = 1, GCN_VS_CULL = 2, GCN_VS_PSIZE = 4 };
 
 // Where a descriptor (T#, S#, V#) comes from: user SGPR `user` directly (levels == 0), or a load
 // chain: levels[0] is the byte offset from the pointer in user SGPRs [user, user+1], levels[1]
@@ -29,6 +31,10 @@ typedef struct {
     size_t fetch_dwords;
     uint32_t ps_input_ena, ps_input_addr;
     uint32_t ps_input_cntl[32]; // SPI_PS_INPUT_CNTL_n: which VS parameter feeds PS attribute n
+    uint32_t vs_out_cntl;       // PA_CL_VS_OUT_CNTL: what VS pos1..pos3 are
+    uint32_t vs_features;       // GCN_VS_*
+    uint32_t cs_size[3];        // CS: COMPUTE_NUM_THREAD_X/Y/Z
+    uint32_t cs_rsrc2;          // CS: COMPUTE_PGM_RSRC2 (user SGPRs, group ids, thread ids, LDS size)
     GcnDescFn desc;             // may be NULL: defaults (2D float textures, 32-bit float buffers)
     void* desc_ctx;
     int image_binding_base;     // descriptor set 0 binding of the first image (default 0)
@@ -93,9 +99,19 @@ typedef struct {
     int binding;     // descriptor set 0 binding
     GcnRef ref;
     uint32_t type;   // images: T# type field (8 1D, 9 2D, 10 3D, 11 cube, 12 1D array, 13 2D array)
-    int is_int;      // images: integer sampled type
+    int is_int;      // images: integer sampled type (1 UINT, 2 SINT)
+    int is_storage;  // images: written by image_store (compute only)
     int strict;      // images: compared, or a cube loaded from: skip the draw rather than read stale guest memory
 } GcnResource;
+
+// The V# format a buffer_load_format_* was translated for: the shader cache keys a variant by it.
+#define GCN_MAX_VBUF_FMTS 32
+typedef struct {
+    GcnRef ref;
+    uint32_t fmt;    // V# word 3 bits [18:0]: dsel[0..3], nfmt, dfmt
+} GcnVbufFmt;
+uint32_t gcn_vbuf_format(const uint32_t d[4]);  // NULL for an unresolved V#
+#define GCN_MAX_STORES 8
 
 // Flattening (as shadPS4 does): a scalar load whose address is known from user data (a load
 // chain with constant offsets) reads its dwords from a per-draw block the renderer fills on the
@@ -114,6 +130,10 @@ typedef struct {
     size_t spirv_words;
     GcnResource images[GCN_MAX_RES], samplers[GCN_MAX_RES];
     int nimages, nsamplers;
+    GcnVbufFmt vbuf_fmts[GCN_MAX_VBUF_FMTS];  // shortcut: further buffers' formats are not keyed
+    int nvbuf_fmts;
+    GcnRef stores[GCN_MAX_STORES];  // CS: the V#s it writes through
+    int nstores;
     uint32_t outputs;       // VS: param locations written; PS: MRTs written
     int writes_depth;
     int kills;              // PS: it can discard pixels

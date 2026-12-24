@@ -64,7 +64,7 @@ enum {
     SpvOpMemberDecorate = 72, SpvOpVectorShuffle = 79, SpvOpCompositeConstruct = 80, SpvOpCompositeExtract = 81,
     SpvOpSampledImage = 86, SpvOpImageSampleImplicitLod = 87, SpvOpImageSampleExplicitLod = 88,
     SpvOpImageSampleDrefImplicitLod = 89, SpvOpImageSampleDrefExplicitLod = 90, SpvOpImageFetch = 95,
-    SpvOpImageGather = 96, SpvOpImageDrefGather = 97, SpvOpImageQuerySizeLod = 103, SpvOpImageQueryLod = 105,
+    SpvOpImageGather = 96, SpvOpImageDrefGather = 97, SpvOpImageWrite = 99, SpvOpImageQuerySizeLod = 103, SpvOpImageQueryLod = 105,
     SpvOpImageQueryLevels = 106,
     SpvOpConvertFToU = 109, SpvOpConvertFToS = 110, SpvOpConvertSToF = 111, SpvOpConvertUToF = 112,
     SpvOpUConvert = 113, SpvOpSConvert = 114, SpvOpFConvert = 115, SpvOpConvertUToPtr = 120,
@@ -86,26 +86,28 @@ enum {
     SpvOpBitFieldInsert = 201, SpvOpBitFieldSExtract = 202, SpvOpBitFieldUExtract = 203,
     SpvOpBitReverse = 204, SpvOpBitCount = 205, SpvOpDPdx = 207, SpvOpDPdy = 208,
     SpvOpGroupNonUniformQuadBroadcast = 365, SpvOpGroupNonUniformQuadSwap = 366,
-    SpvOpPhi = 245, SpvOpLoopMerge = 246, SpvOpSelectionMerge = 247, SpvOpLabel = 248, SpvOpBranch = 249,
+    SpvOpControlBarrier = 224, SpvOpPhi = 245, SpvOpLoopMerge = 246, SpvOpSelectionMerge = 247, SpvOpLabel = 248, SpvOpBranch = 249,
     SpvOpBranchConditional = 250, SpvOpSwitch = 251, SpvOpKill = 252, SpvOpReturn = 253,
     SpvOpUnreachable = 255,
 };
-enum { SpvStorageUniformConstant = 0, SpvStorageInput = 1, SpvStorageUniform = 2, SpvStorageOutput = 3,
+enum { SpvStorageUniformConstant = 0, SpvStorageInput = 1, SpvStorageUniform = 2, SpvStorageOutput = 3, SpvStorageWorkgroup = 4,
        SpvStoragePrivate = 6, SpvStorageFunction = 7, SpvStoragePushConstant = 9,
        SpvStorageStorageBuffer = 12, SpvStoragePhysicalStorageBuffer = 5349 };
 enum { SpvDecorationBlock = 2, SpvDecorationArrayStride = 6, SpvDecorationBuiltIn = 11,
        SpvDecorationFlat = 14, SpvDecorationNonWritable = 24, SpvDecorationLocation = 30,
        SpvDecorationBinding = 33, SpvDecorationDescriptorSet = 34, SpvDecorationOffset = 35,
        SpvDecorationNonUniform = 5300 };
-enum { SpvBuiltInPosition = 0, SpvBuiltInFragCoord = 15, SpvBuiltInFrontFacing = 17,
+enum { SpvBuiltInPosition = 0, SpvBuiltInPointSize = 1, SpvBuiltInClipDistance = 3, SpvBuiltInCullDistance = 4,
+       SpvBuiltInWorkgroupId = 26, SpvBuiltInLocalInvocationId = 27, SpvBuiltInFragCoord = 15, SpvBuiltInFrontFacing = 17,
        SpvBuiltInFragDepth = 22, SpvBuiltInSubgroupLocalInvocationId = 41, SpvBuiltInVertexIndex = 42,
        SpvBuiltInInstanceIndex = 43 };
-enum { SpvCapabilityShader = 1, SpvCapabilityFloat16 = 9, SpvCapabilityInt64 = 11,
+enum { SpvCapabilityShader = 1, SpvCapabilityClipDistance = 32, SpvCapabilityCullDistance = 33,
+       SpvCapabilityStorageImageWriteWithoutFormat = 56, SpvCapabilityFloat16 = 9, SpvCapabilityInt64 = 11,
        SpvCapabilityImageGatherExtended = 25, SpvCapabilitySampledCubeArray = 45, SpvCapabilityMinLod = 42,
        SpvCapabilityImageQuery = 50, SpvCapabilitySampled1D = 43, SpvCapabilityGroupNonUniform = 61, SpvCapabilityGroupNonUniformQuad = 68,
        SpvCapabilityPhysicalStorageBufferAddresses = 5347 };
-enum { SpvExecutionModelVertex = 0, SpvExecutionModelFragment = 4 };
-enum { SpvExecutionModeOriginUpperLeft = 7, SpvExecutionModeDepthReplacing = 12 };
+enum { SpvExecutionModelVertex = 0, SpvExecutionModelFragment = 4, SpvExecutionModelGLCompute = 5 };
+enum { SpvExecutionModeOriginUpperLeft = 7, SpvExecutionModeDepthReplacing = 12, SpvExecutionModeLocalSize = 17 };
 enum { SpvMemoryAccessAligned = 2 };
 // GLSL.std.450
 enum { GLSLRoundEven = 2, GLSLTrunc = 3, GLSLFAbs = 4, GLSLFloor = 8, GLSLCeil = 9, GLSLFract = 10,

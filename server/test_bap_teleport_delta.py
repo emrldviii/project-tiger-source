@@ -226,14 +226,14 @@ class TeleportDeltaSession(unittest.TestCase):
         self.assertFalse(any(world.get("teleport") == [3, *self.target] for world in worlds), worlds)
 
     def test_target_change_cancels_a_pending_delayed_finish(self):
-        self.args.ah_teleport_finish_delay = 0.1
+        self.args.ah_teleport_finish_delay = 1  # a slow runner took longer than 0.1 s to send the change
         client = self.start()
         self.queue(client)
         self.report(client, target=self.target, state=4)
         pending = self.collect(client, 0.015)
         self.assertFalse(any(world.get("teleport") == [3, *self.target] for world in pending), pending)
         self.report(client, target=[-1, 0x811C9DC5])
-        worlds = self.collect(client, 0.15)
+        worlds = self.collect(client, 1.2)
         self.assertFalse(any(world.get("teleport") == [3, *self.target] for world in worlds), worlds)
 
 

@@ -64,7 +64,10 @@ typedef struct {
     SpvWords vars, body;
     const GcnShaderIn* in;
     GcnShaderOut* out;
-    int ps;
+    int ps, cs;
+    SpvId out_clip, out_cull, out_psize, lds_var;
+    uint32_t lds_dwords;
+    int use_storage_write;
     int earlyz_opt;           // 1 unless D1_NO_EARLYZ_OPT is set (and non-zero)
     // types
     SpvId t_void, t_bool, t_u32, t_i32, t_f32, t_u64, t_v2f, t_v3f, t_v4f, t_v2u, t_v4u, t_v4i, t_v2i,
@@ -395,6 +398,31 @@ static void mem_loads_vsharp(T* t, SpvId base, const VSharp* v, SpvId index, Spv
     for (int i = 0; i < n; i++) out[i] = emit(t, SpvOpPhi, t->t_u32, 4, dv[i], dir_end, tv[i], tbl_end);
 }
 
+// compute only: a branch run when `cond` holds; end_if() closes it
+static SpvId begin_if(T* t, SpvId cond) {
+    SpvId in = spv_id(&t->m), done = spv_id(&t->m);
+    emitv(t, SpvOpSelectionMerge, 2, done, 0);
+    emitv(t, SpvOpBranchConditional, 3, cond, in, done);
+    emitv(t, SpvOpLabel, 1, in);
+    return done;
+}
+static void end_if(T* t, SpvId done) {
+    emitv(t, SpvOpBranch, 1, done);
+    emitv(t, SpvOpLabel, 1, done);
+}
+// compute only: a u32 store to guest memory, dropped where nothing is mapped. Such an address leads to the one zero page
+// every unmapped read shares (its address is in the push constants' second block pointer, which compute has no use for).
+static void mem_store(T* t, SpvId a64, SpvId byte_off, SpvId val) {
+    SpvId a = emit(t, SpvOpIAdd, t->t_u64, 2, a64, emit(t, SpvOpUConvert, t->t_u64, 1, byte_off));
+    a = emit(t, SpvOpBitwiseAnd, t->t_u64, 2, a, spv_const_u64(&t->m, ~3ull));
+    SpvId dev = mem_xlate(t, a);
+    SpvId zp = emit(t, SpvOpAccessChain, spv_ptr(&t->m, SpvStoragePushConstant, t->t_u64), 2, t->push_var, ku(t, 3));
+    SpvId page = emit(t, SpvOpISub, t->t_u64, 2, dev, emit(t, SpvOpBitwiseAnd, t->t_u64, 2, a, spv_const_u64(&t->m, (1u << GCN_MEM_PAGE_SHIFT) - 4)));
+    SpvId done = begin_if(t, emit(t, SpvOpINotEqual, t->t_bool, 2, page, emit(t, SpvOpLoad, t->t_u64, 1, zp)));
+    emitv(t, SpvOpStore, 4, emit(t, SpvOpConvertUToPtr, t->t_psb_u32, 1, dev), val, SpvMemoryAccessAligned, 4);
+    end_if(t, done);
+}
+
 // ------------------------------------------------------------------------------------------
 // descriptors: where s[i..i+n) came from
 static int ref_of(T* t, unsigned s, int n, GcnRef* r) {
@@ -429,6 +457,12 @@ static int find_res(GcnResource* list, int n, const GcnRef* r) {
     return -1;
 }
 
+static int find_ref(const GcnRef* list, int n, const GcnRef* r) {
+    for (int i = 0; i < n; i++)
+        if (!memcmp(&list[i], r, sizeof *r)) return i;
+    return -1;
+}
+
 static uint32_t img_dim_count(uint32_t type) {  // coordinate count
     switch (type) {
     case 8: return 1;
@@ -437,9 +471,27 @@ static uint32_t img_dim_count(uint32_t type) {  // coordinate count
     }
 }
 
+uint32_t gcn_vbuf_format(const uint32_t d[4]) {
+    return d ? d[3] & 0x7FFFF : 4u | 5u << 3 | 6u << 6 | 7u << 9 | 7u << 12;  // unresolved: xyzw, float, raw dwords
+}
+
+// The format bits of the V# in s[srsrc..+4), recorded so the cache can tell variants apart.
+static uint32_t vbuf_fmt_query(T* t, unsigned srsrc) {
+    GcnRef r;
+    memset(&r, 0, sizeof r);
+    if (!ref_of(t, srsrc, 4, &r)) return gcn_vbuf_format(NULL);
+    GcnShaderOut* o = t->out;
+    for (int i = 0; i < o->nvbuf_fmts; i++)
+        if (!memcmp(&o->vbuf_fmts[i].ref, &r, sizeof r)) return o->vbuf_fmts[i].fmt;
+    uint32_t d[8];
+    uint32_t fmt = gcn_vbuf_format(desc_query(t, &r, 4, d) ? NULL : d);
+    if (o->nvbuf_fmts < GCN_MAX_VBUF_FMTS) o->vbuf_fmts[o->nvbuf_fmts++] = (GcnVbufFmt){.ref = r, .fmt = fmt};
+    return fmt;
+}
+
 // image resource for T# in s[srsrc..+8). load: a texel fetch, which Vulkan has no cube form of, so a cube is
 // declared as the 2D array of its faces (next to the cube form if the shader also samples it)
-static int image_res(T* t, unsigned srsrc, int load) {
+static int image_res(T* t, unsigned srsrc, int load, int store) {
     GcnRef r;
     memset(&r, 0, sizeof r);
     if (!ref_of(t, srsrc, 8, &r) && !ref_of(t, srsrc, 4, &r)) return -1;
@@ -455,15 +507,17 @@ static int image_res(T* t, unsigned srsrc, int load) {
     if (load && type == 11) type = 13;
     int i;
     for (i = 0; i < o->nimages; i++)
-        if (!memcmp(&o->images[i].ref, &r, sizeof r) && (o->images[i].type == 13) == (type == 13)) return i;
+        if (o->images[i].is_storage == store && !memcmp(&o->images[i].ref, &r, sizeof r) && (o->images[i].type == 13) == (type == 13)) return i;
     if (o->nimages >= GCN_MAX_RES) return -1;
     i = o->nimages++;
-    o->images[i] = (GcnResource){.binding = t->in->image_binding_base + i, .ref = r, .type = type, .is_int = (int)is_int};
+    // compute keeps storage images in their own 16 bindings
+    o->images[i] = (GcnResource){.binding = t->in->image_binding_base + i + (store ? 16 : 0), .ref = r, .type = type,
+                                 .is_int = (int)is_int, .is_storage = store};
     uint32_t dim = type == 8 || type == 12 ? 0 : type == 10 ? 2 : type == 11 ? 3 : 1;
     if (dim == 0) t->use_1d = 1;
     uint32_t arrayed = type == 12 || type == 13;
     SpvId st_ = is_int == 1 ? t->t_u32 : is_int == 2 ? t->t_i32 : t->t_f32;
-    t->img_type[i] = spv_type(&t->m, SpvOpTypeImage, (uint32_t[]){st_, dim, 0, arrayed, 0, 1, 0}, 7);
+    t->img_type[i] = spv_type(&t->m, SpvOpTypeImage, (uint32_t[]){st_, dim, 0, arrayed, 0, store ? 2u : 1u, 0}, 7);
     t->img_var[i] = global_var(t, t->img_type[i], SpvStorageUniformConstant, 1);
     deco(t, t->img_var[i], SpvDecorationDescriptorSet, 1, 0);
     deco(t, t->img_var[i], SpvDecorationBinding, 1, o->images[i].binding);
@@ -712,6 +766,7 @@ static void do_sop1(T* t, const GcnInst* in, int* swappc) {
         return;
     }
     if (!strcmp(nm, "s_wqm_b64")) {
+        if (t->cs) { unsupported(t, nm); return; }
         // whole quad mode: every lane of a quad with a live lane runs. Per invocation, that means
         // helper invocations run too, which they already do in SPIR-V: the mask becomes all-ones.
         sset(t, sd, ku(t, 0xffffffff));
@@ -965,7 +1020,8 @@ static void do_valu(T* t, const Valu* v) {
             if (v->dst < 128) t->prov[v->dst] = t->lane_prov[vs][ls - 128];
             return;
         }
-        // otherwise our own lane's value (exact when the value is uniform)
+        // otherwise our own lane's value (exact when the value is uniform; a compute shader means other lanes)
+        if (t->cs) { unsupported(t, nm); return; }
         sset(t, v->dst, US(0));
         return;
     }
@@ -1185,6 +1241,7 @@ static void do_valu(T* t, const Valu* v) {
         return;
     } else if (!strcmp(nm, "v_mbcnt_lo_u32_b32") || !strcmp(nm, "v_mbcnt_hi_u32_b32")) {
         // count of lanes below this one in the mask: with per-lane masks, approximate as src1
+        if (t->cs) { unsupported(t, nm); return; }  // it numbers the threads: a wrong answer writes to the wrong place
         vset(t, v->dst, US(1));
         return;
     } else if (!strcmp(nm, "v_nop")) return;
@@ -1267,6 +1324,28 @@ static SpvId unpack_comp(T* t, SpvId word, uint32_t bitoff, uint32_t bits, uint3
     }
 }
 
+// the low `bits` bits of a channel holding register value v in number format nfmt (buffer stores)
+static SpvId pack_comp(T* t, SpvId v, uint32_t bits, uint32_t nfmt) {
+    if (bits == 32) return v;
+    uint32_t mask = (1u << bits) - 1, half = mask >> 1;
+    if (nfmt == 4) return ext(t, t->t_u32, GLSLUMin, 2, v, ku(t, mask));
+    if (nfmt == 7) {
+        SpvId v2 = emit(t, SpvOpCompositeConstruct, t->t_v2f, 2, F(t, v), t->cf0);
+        return emit(t, SpvOpBitwiseAnd, t->t_u32, 2, ext(t, t->t_u32, GLSLPackHalf2x16, 1, v2), ku(t, mask));
+    }
+    SpvId i;
+    if (nfmt == 0) {
+        SpvId f = ext(t, t->t_f32, GLSLFClamp, 3, F(t, v), t->cf0, t->cf1);
+        return emit(t, SpvOpConvertFToU, t->t_u32, 1, ext(t, t->t_f32, GLSLRoundEven, 1, emit(t, SpvOpFMul, t->t_f32, 2, f, kf(t, (float)mask))));
+    } else if (nfmt == 1) {
+        SpvId f = ext(t, t->t_f32, GLSLFClamp, 3, F(t, v), kf(t, -1.0f), t->cf1);
+        i = U(t, emit(t, SpvOpConvertFToS, t->t_i32, 1, ext(t, t->t_f32, GLSLRoundEven, 1, emit(t, SpvOpFMul, t->t_f32, 2, f, kf(t, (float)half)))));
+    } else {  // sint
+        i = ext(t, t->t_u32, GLSLSMax, 2, ext(t, t->t_u32, GLSLSMin, 2, v, ku(t, half)), ku(t, ~half));
+    }
+    return emit(t, SpvOpBitwiseAnd, t->t_u32, 2, i, ku(t, mask));
+}
+
 static void do_mubuf(T* t, const GcnInst* in) {
     uint32_t d = in->w0, e = in->w1;
     int tbuf = in->enc == GCN_MTBUF;
@@ -1275,10 +1354,12 @@ static void do_mubuf(T* t, const GcnInst* in) {
     if (tbuf) nm++;  // "tbuffer_load_format_*": the format comes from the instruction
     unsigned offset = d & 0xfff, offen = (d >> 12) & 1, idxen = (d >> 13) & 1;
     unsigned vaddr = e & 0xff, vdata = (e >> 8) & 0xff, srsrc = ((e >> 16) & 0x1f) * 4, soff = (e >> 24) & 0xff;
-    int fmt = !strncmp(nm, "buffer_load_format_", 19);
-    int dword = !strncmp(nm, "buffer_load_dword", 17);
+    int store = t->cs && !strncmp(nm, "buffer_store_", 13);
+    const char* kind = nm + (store ? 13 : 12);  // "format_xy", "dwordx2"
+    int fmt = !strncmp(nm, store ? "buffer_store_format_" : "buffer_load_format_", store ? 20 : 19);
+    int dword = !strncmp(nm, store ? "buffer_store_dword" : "buffer_load_dword", store ? 18 : 17);
     if (!fmt && !dword) { unsupported(t, nm); return; }
-    int ncomp = fmt ? (int)strlen(nm + 19) : (nm[17] == 'x' ? nm[18] - '0' : 1);
+    int ncomp = fmt ? (int)strlen(kind + 7) : (kind[5] == 'x' ? kind[6] - '0' : 1);
     mark_vsharp_src(t, srsrc);
     // V#: base (48 bits, bit 47 = direct BDA when direct_vsharp=1), stride
     SpvId w0 = sget(t, srsrc), w1 = sget(t, srsrc + 1);
@@ -1294,20 +1375,34 @@ static void do_mubuf(T* t, const GcnInst* in) {
         off = emit(t, SpvOpIAdd, t->t_u32, 2, off, emit(t, SpvOpIMul, t->t_u32, 2, index, stride));
     }
     if (offen) off = emit(t, SpvOpIAdd, t->t_u32, 2, off, ld(t, vreg(t, va)));
+    // compute: the access has to lie inside the V#'s records (stride 0: num_records counts bytes)
+    SpvId end = 0, bound = 0;
+    if (t->cs) {
+        SpvId n = emit(t, SpvOpUConvert, t->t_u64, 1, sget(t, srsrc + 2)), s = emit(t, SpvOpUConvert, t->t_u64, 1, stride);
+        SpvId bytes = emit(t, SpvOpIEqual, t->t_bool, 2, stride, t->c0);
+        bound = sel(t, t->t_u64, bytes, n, emit(t, SpvOpIMul, t->t_u64, 2, n, s));
+        end = emit(t, SpvOpUConvert, t->t_u64, 1, off);
+    }
+    // the CPU reads the written V#s again when the dispatch is run, to say which memory changed
+    if (store) {
+        GcnShaderOut* o = t->out;
+        GcnRef r;
+        memset(&r, 0, sizeof r);
+        if (!ref_of(t, srsrc, 4, &r)) { unsupported(t, "buffer_store(untraced-V#)"); return; }
+        int k = find_ref(o->stores, o->nstores, &r);
+        if (k < 0 && o->nstores >= GCN_MAX_STORES) { unsupported(t, "buffer_store(buffers)"); return; }
+        if (k < 0) o->stores[o->nstores++] = r;
+    }
     // format: from the descriptor's current value if the renderer tells us; default 32-bit float
     uint32_t dfmt = 0, nfmt = 7, dsel[4] = {4, 5, 6, 7};
     if (tbuf) {
         dfmt = (d >> 19) & 15;
         nfmt = (d >> 23) & 7;
     } else if (fmt) {
-        GcnRef r;
-        uint32_t vd[8];
-        memset(&r, 0, sizeof r);
-        if (ref_of(t, srsrc, 4, &r) && !desc_query(t, &r, 4, vd)) {
-            for (int i = 0; i < 4; i++) dsel[i] = (vd[3] >> (i * 3)) & 7;
-            nfmt = (vd[3] >> 12) & 7;
-            dfmt = (vd[3] >> 15) & 15;
-        }
+        uint32_t vfmt = vbuf_fmt_query(t, srsrc);
+        for (int i = 0; i < 4; i++) dsel[i] = (vfmt >> (i * 3)) & 7;
+        nfmt = (vfmt >> 12) & 7;
+        dfmt = (vfmt >> 15) & 15;
     }
     static const struct { uint8_t n, bits[4]; } DF[16] = {
         {0}, {1, {8}}, {1, {16}}, {2, {8, 8}}, {1, {32}}, {2, {16, 16}}, {3, {10, 11, 11}}, {3, {11, 11, 10}},
@@ -1316,6 +1411,43 @@ static void do_mubuf(T* t, const GcnInst* in) {
     };
     SpvId comp[4];
     int have = 0;
+    if (t->cs) {
+        uint32_t size = 4u * (uint32_t)ncomp;
+        if (fmt && !dword && DF[dfmt].n) {
+            size = 0;
+            for (int i = 0; i < DF[dfmt].n; i++) size += DF[dfmt].bits[i];
+            size /= 8;
+        }
+        end = emit(t, SpvOpIAdd, t->t_u64, 2, end, spv_const_u64(&t->m, size));
+    }
+    SpvId inside = t->cs ? emit(t, SpvOpULessThanEqual, t->t_bool, 2, end, bound) : 0;
+    if (store) {
+        SpvId word[4];
+        int nw = 0;
+        if (dword) {
+            for (; nw < ncomp; nw++) word[nw] = ld(t, vreg(t, vdata + nw));
+        } else {
+            // whole words of a format whose channels are all given, converted as the V# says; anything else is refused
+            uint32_t total = 0;
+            for (int i = 0; i < DF[dfmt].n; i++) total += DF[dfmt].bits[i];
+            int ok = DF[dfmt].n && dfmt != 6 && dfmt != 7 && total % 32 == 0 && ncomp >= DF[dfmt].n;
+            for (int i = 0; ok && i < DF[dfmt].n; i++) {
+                uint32_t b = DF[dfmt].bits[i];
+                ok = dsel[i] == 4u + i && (b == 32 ? nfmt == 4 || nfmt == 5 || nfmt == 7 : nfmt == 0 || nfmt == 1 || nfmt == 4 || nfmt == 5 || (nfmt == 7 && b == 16));
+            }
+            if (!ok) { unsupported(t, "buffer_store_format(format)"); return; }
+            for (uint32_t i = 0, bo = 0; i < DF[dfmt].n; bo += DF[dfmt].bits[i++]) {
+                uint32_t b = DF[dfmt].bits[i];
+                SpvId v = pack_comp(t, ld(t, vreg(t, vdata + i)), b, nfmt);
+                if (bo % 32 == 0) word[nw++] = v;
+                else word[nw - 1] = emit(t, SpvOpBitwiseOr, t->t_u32, 2, word[nw - 1], emit(t, SpvOpShiftLeftLogical, t->t_u32, 2, v, ku(t, bo % 32)));
+            }
+        }
+        SpvId done = begin_if(t, emit(t, SpvOpLogicalAnd, t->t_bool, 2, inside, lane_active(t)));
+        for (int i = 0; i < nw; i++) mem_store(t, base, i ? emit(t, SpvOpIAdd, t->t_u32, 2, off, ku(t, 4u * i)) : off, word[i]);
+        end_if(t, done);
+        return;
+    }
     if (dword || dfmt == 0 || DF[dfmt].n == 0 || dfmt == 6 || dfmt == 7) {
         // raw dwords
         mem_loads_vsharp(t, base, &v, index, off, ncomp, comp);
@@ -1343,6 +1475,7 @@ static void do_mubuf(T* t, const GcnInst* in) {
         if (s >= 4 && s - 4 < (uint32_t)have) val = comp[s - 4];
         else if (s == 1 || (s >= 4 && s - 4 == 3)) val = isint ? t->c1 : U(t, t->cf1);
         else val = t->c0;
+        if (t->cs) val = sel(t, t->t_u32, inside, val, t->c0);
         vset(t, vdata + i, val);
     }
 }
@@ -1458,19 +1591,21 @@ static void do_mimg(T* t, const GcnInst* in) {
         return;
     }
     int is_load = !strcmp(nm, "image_load") || !strcmp(nm, "image_load_mip");
+    int is_store = t->cs && !strcmp(nm, "image_store");
     int is_lod = !strcmp(nm, "image_get_lod"), is_info = !strcmp(nm, "image_get_resinfo");
     int gather = !strncmp(nm, "image_gather4", 13), is_sample = !strncmp(nm, "image_sample", 12);
     // stores, atomics and the packed loads are not translated (and must not be taken for samples)
-    if (!is_load && !is_lod && !is_info && !gather && !is_sample) {
+    if (!is_load && !is_store && !is_lod && !is_info && !gather && !is_sample) {
         // nothing comes back from a store, or from an atomic without GLC: the rest of the shader is right
         if (!strncmp(nm, "image_store", 11) || (!strncmp(nm, "image_atomic", 12) && !(d & (1u << 13)))) dropped(t, nm);
         else unsupported(t, nm);
         return;
     }
+    if (t->cs && is_lod) { unsupported(t, nm); return; }  // needs derivatives
     if (d & (3u << 16)) dropped(t, "image(tfe/lwe)");
     unsigned dmask = (d >> 8) & 15, unorm = (d >> 12) & 1, da = (d >> 14) & 1;
     unsigned vaddr = e & 0xff, vdata = (e >> 8) & 0xff, srsrc = ((e >> 16) & 0x1f) * 4, ssamp = ((e >> 21) & 0x1f) * 4;
-    int ii = image_res(t, srsrc, is_load);
+    int ii = image_res(t, srsrc, is_load, is_store);
     if (ii < 0) {
         if (getenv("GCNX_DEBUG")) fprintf(stderr, "untraced T# s[%u:%u] kinds %d %d\n", srsrc, srsrc + 7, t->prov[srsrc].kind, t->prov[srsrc + 4].kind);
         unsupported(t, "image(untraced-T#)");
@@ -1488,6 +1623,22 @@ static void do_mimg(T* t, const GcnInst* in) {
     uint32_t ncoord = img_dim_count(res->type);
     if (res->type == 9 && da) ncoord = 3;
     unsigned va = vaddr;
+    if (is_store) {  // one level of a 2D image; anything else is refused
+        if (res->type != 9 || da) { unsupported(t, "image_store(type)"); return; }
+        t->use_storage_write = 1;
+        SpvId c[2], comp[4];
+        for (int i = 0; i < 2; i++) c[i] = I(t, ld(t, vreg(t, va++)));
+        SpvId coord = emit(t, SpvOpCompositeConstruct, t->t_v2i, 2, c[0], c[1]);
+        for (unsigned i = 0, k = 0; i < 4; i++) {
+            SpvId raw = dmask & (1u << i) ? ld(t, vreg(t, vdata + k++)) : t->c0;
+            comp[i] = is_int == 1 ? raw : is_int ? I(t, raw) : F(t, raw);
+        }
+        SpvId texel = emit(t, SpvOpCompositeConstruct, vec4, 4, comp[0], comp[1], comp[2], comp[3]);
+        SpvId done = begin_if(t, lane_active(t));
+        emitv(t, SpvOpImageWrite, 3, img, coord, texel);
+        end_if(t, done);
+        return;
+    }
     SpvId result = 0;
     if (is_info) {
         do_resinfo(t, img, res->type, dmask, va, vdata);
@@ -1641,6 +1792,41 @@ static SpvId quad_any(T* t, SpvId b) {
 // ds_swizzle_b32: lanes trading values. Pixel shaders use the quad form to read their 2x2
 // neighbours (hand-made screen-space gradients). Vulkan's quad broadcast numbers a quad's
 // pixels the same way GCN does (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right).
+// Group shared memory (compute): the dword DS loads and stores on a Workgroup array
+static SpvId lds_ptr(T* t, SpvId addr, uint32_t byte_off) {
+    if (byte_off) addr = emit(t, SpvOpIAdd, t->t_u32, 2, addr, ku(t, byte_off));
+    SpvId i = emit(t, SpvOpShiftRightLogical, t->t_u32, 2, addr, ku(t, 2));
+    i = ext(t, t->t_u32, GLSLUMin, 2, i, ku(t, t->lds_dwords - 1));
+    return emit(t, SpvOpAccessChain, spv_ptr(&t->m, SpvStorageWorkgroup, t->t_u32), 2, t->lds_var, i);
+}
+static int do_ds_lds(T* t, const GcnInst* in) {
+    if (!t->cs || ((in->w0 >> 17) & 1) || !t->lds_var) return 0;  // GDS, or no memory asked for
+    uint32_t off0 = in->w0 & 0xff, off1 = (in->w0 >> 8) & 0xff, off16 = in->w0 & 0xffff;
+    unsigned data0 = (in->w1 >> 8) & 0xff, data1 = (in->w1 >> 16) & 0xff, vdst = (in->w1 >> 24) & 0xff;
+    int write, n = 1, pair = 0;  // n dwords in a row, or one at each of two offsets
+    uint32_t scale = 4;
+    switch (in->op) {
+    case 13: write = 1; break;                           // ds_write_b32
+    case 14: write = 1; pair = 1; break;                 // ds_write2_b32
+    case 15: write = 1; pair = 1; scale = 256; break;    // ds_write2st64_b32
+    case 77: write = 1; n = 2; break;                    // ds_write_b64
+    case 54: write = 0; break;                           // ds_read_b32
+    case 55: write = 0; pair = 1; break;                 // ds_read2_b32
+    case 56: write = 0; pair = 1; scale = 256; break;    // ds_read2st64_b32
+    case 118: write = 0; n = 2; break;                   // ds_read_b64
+    default: return 0;
+    }
+    SpvId addr = ld(t, vreg(t, in->w1 & 0xff));
+    SpvId done = write ? begin_if(t, lane_active(t)) : 0;
+    for (int i = 0; i < (pair ? 2 : n); i++) {
+        SpvId p = lds_ptr(t, addr, pair ? (i ? off1 : off0) * scale : off16 + 4u * i);
+        if (write) emitv(t, SpvOpStore, 2, p, ld(t, vreg(t, (pair && i ? data1 : data0) + (pair ? 0 : i))));
+        else vset(t, vdst + i, emit(t, SpvOpLoad, t->t_u32, 1, p));
+    }
+    if (write) end_if(t, done);
+    return 1;
+}
+
 static void do_ds_swizzle(T* t, const GcnInst* in) {
     uint32_t off = in->w0 & 0xffff, addr = in->w1 & 0xff, vdst = (in->w1 >> 24) & 0xff;
     unsigned s[4];
@@ -1711,7 +1897,19 @@ static SpvId out_var(T* t, SpvId* slot, SpvId type, uint32_t loc, const char* na
 }
 
 enum { SpvDecorationIndex = 32 };
+// the enabled clip and cull distances the device can take; a distance enabled as both only clips
+static void vs_distances(const GcnShaderIn* in, uint32_t* clip, uint32_t* cull) {
+    uint32_t c = in->vs_out_cntl, vec = (c & (1u << 22) ? 0x0fu : 0) | (c & (1u << 23) ? 0xf0u : 0);
+    *clip = in->vs_features & GCN_VS_CLIP ? c & vec : 0;
+    *cull = in->vs_features & GCN_VS_CULL ? (c >> 8) & vec & ~*clip : 0;
+}
+// a float stored to an output by the lanes that are on
+static void put_active(T* t, SpvId ptr, SpvId v) {
+    if (t->exec_dynamic) v = sel(t, t->t_f32, lane_active(t), v, emit(t, SpvOpLoad, t->t_f32, 1, ptr));
+    emitv(t, SpvOpStore, 2, ptr, v);
+}
 static void do_exp(T* t, const GcnInst* in) {
+    if (t->cs) { unsupported(t, "exp(compute)"); return; }
     uint32_t d = in->w0, e = in->w1;
     unsigned en = d & 15, tgt = (d >> 4) & 0x3f, compr = (d >> 10) & 1;
     SpvId val[4];
@@ -1790,10 +1988,33 @@ static void do_exp(T* t, const GcnInst* in) {
         return;
     } else if (tgt >= 12 && tgt <= 15) {
         if (tgt != 12) {
-            // point size, layer, viewport or clip/cull distances (PA_CL_VS_OUT_CNTL says which): not translated
-            char nmb[12];
-            snprintf(nmb, sizeof nmb, "exp(pos%u)", tgt - 12);
-            dropped(t, nmb);
+            // PA_CL_VS_OUT_CNTL: pos1 on are the enabled ones of the misc vector (point size, layer, ...), clip/cull
+            // distances 0..3 and 4..7, in that order. Layer and viewport need layered passes: left out.
+            uint32_t cntl = t->in->vs_out_cntl, slot = 13, used = 0;
+            int kind = -1;  // 0 misc, 1 distances 0..3, 2 distances 4..7
+            for (int k = 0; k < 3; k++)
+                if (cntl & (1u << (21 + k))) {
+                    if (slot++ == tgt) kind = k;
+                }
+            if (kind == 0 && t->out_psize && (en & 1)) {
+                put_active(t, t->out_psize, f[0]);
+                used = 1;
+            }
+            for (int i = 0; kind > 0 && i < 4; i++) {
+                uint32_t bit = (uint32_t)(kind - 1) * 4 + i, clip, cull;
+                vs_distances(t->in, &clip, &cull);
+                uint32_t mask = clip & (1u << bit) ? clip : cull & (1u << bit) ? cull : 0;
+                if (!mask || !(en & (1u << i))) continue;
+                SpvId at = ku(t, (uint32_t)__builtin_popcount(mask & ((1u << bit) - 1)));
+                put_active(t, emit(t, SpvOpAccessChain, spv_ptr(&t->m, SpvStorageOutput, t->t_f32), 2,
+                                   mask == clip ? t->out_clip : t->out_cull, at), f[i]);
+                used = 1;
+            }
+            if (!used) {
+                char nmb[12];
+                snprintf(nmb, sizeof nmb, "exp(pos%u)", tgt - 12);
+                dropped(t, nmb);
+            }
             return;
         }
         var = out_var(t, &t->out_pos, t->t_v4f, ~0u, "pos");
@@ -2330,6 +2551,14 @@ static void translate_body(T* t) {
         case GCN_SOPP: {
             const char* nm = gcn_op_name(GCN_SOPP, g->op);
             if (!nm) { unsupported(t, "sopp?"); break; }
+            if (t->cs && !strcmp(nm, "s_barrier")) {
+                // lanes branch each for itself here: one that skips the barrier would hang the others
+                int branches = 0;
+                for (int b = 0; b < t->nblocks; b++) branches |= t->blk[b].term == TERM_CBRANCH;
+                if (branches) unsupported(t, "s_barrier(branches)");
+                else emitv(t, SpvOpControlBarrier, 3, ku(t, 2 /*Workgroup*/), ku(t, 2), ku(t, 0x108 /*AcquireRelease|WorkgroupMemory*/));
+                break;
+            }
             if (!strcmp(nm, "s_endpgm")) {
                 if (t->dispatch && !t->nested) set_pc(t, t->nblocks);
                 t->ended = 1;
@@ -2386,6 +2615,7 @@ static void translate_body(T* t) {
         case GCN_EXP: do_exp(t, g); break;
         case GCN_DS:
             if (g->op == 53) { do_ds_swizzle(t, g); break; }
+            if (do_ds_lds(t, g)) break;
             /* fall through */
         default: {
             char nmb[24];
@@ -2427,6 +2657,7 @@ static int translate_pass(const GcnShaderIn* in, GcnShaderOut* out, const struct
     t->in = in;
     t->out = out;
     t->ps = in->stage == GCN_STAGE_PS;
+    t->cs = in->stage == GCN_STAGE_CS;
     const char* no_ez = getenv("D1_NO_EARLYZ_OPT");
     t->earlyz_opt = !(no_ez && no_ez[0] && strcmp(no_ez, "0") != 0);
     int rc = -1;
@@ -2479,7 +2710,9 @@ static int translate_pass(const GcnShaderIn* in, GcnShaderOut* out, const struct
     SPV_OP(&t->vars, SpvOpVariable, t->t_pc_u32, itervar, SpvStorageFunction, t->c0);
 
     // initial registers: user SGPRs from push constants
-    for (int i = 0; i < 16; i++) {
+    int nuser = t->cs ? (int)((in->cs_rsrc2 >> 1) & 31) : 16;
+    if (nuser > 16) nuser = 16;
+    for (int i = 0; i < nuser; i++) {
         SpvId p = emit(t, SpvOpAccessChain, spv_ptr(m, SpvStoragePushConstant, t->t_u32), 3, t->push_var, ku(t, 1), ku(t, i + (t->ps ? 16 : 0)));
         st(t, sreg(t, i), emit(t, SpvOpLoad, t->t_u32, 1, p));
         t->prov[i] = (Prov){PROV_USER, {.user = i}, 0, 0};
@@ -2508,7 +2741,44 @@ static int translate_pass(const GcnShaderIn* in, GcnShaderOut* out, const struct
             SpvId ff = emit(t, SpvOpLoad, t->t_bool, 1, t->in_frontface);
             st(t, vreg(t, v++), b2u(t, ff));
         }
+    } else if (t->cs) {
+        // COMPUTE_PGM_RSRC2: the group ids follow the user SGPRs (bits 7..9), v0.. the thread's ids (bits 11..12)
+        uint32_t r2 = in->cs_rsrc2;
+        SpvId v3u = spv_vec(m, t->t_u32, 3);
+        SpvId wgid = global_var(t, v3u, SpvStorageInput, 1), lid = global_var(t, v3u, SpvStorageInput, 1);
+        deco(t, wgid, SpvDecorationBuiltIn, 1, SpvBuiltInWorkgroupId);
+        deco(t, lid, SpvDecorationBuiltIn, 1, SpvBuiltInLocalInvocationId);
+        SpvId wg = emit(t, SpvOpLoad, v3u, 1, wgid), l = emit(t, SpvOpLoad, v3u, 1, lid);
+        for (unsigned c = 0, s = nuser; c < 3; c++)
+            if (r2 & (1u << (7 + c))) st(t, sreg(t, s++), emit(t, SpvOpCompositeExtract, t->t_u32, 2, wg, c));
+        for (unsigned c = 0; c < 3 && c <= ((r2 >> 11) & 3); c++)
+            st(t, vreg(t, c), emit(t, SpvOpCompositeExtract, t->t_u32, 2, l, c));
+        if (r2 & (1u << 10)) unsupported(t, "compute(tg_size)");
+        uint32_t lds = ((r2 >> 15) & 0x1ff) * 128;  // dwords
+        if (lds > 4096) unsupported(t, "compute(lds_size)");  // Vulkan promises 16 KiB
+        else if (lds) {
+            t->lds_dwords = lds;
+            t->lds_var = global_var(t, spv_array(m, t->t_u32, lds), SpvStorageWorkgroup, 1);
+        }
     } else {
+        // clip and cull distances and the point size, sized as PA_CL_VS_OUT_CNTL says and never left unset
+        uint32_t clip, cull;
+        vs_distances(in, &clip, &cull);
+        for (int k = 0; k < 2; k++) {
+            uint32_t n = (uint32_t)__builtin_popcount(k ? cull : clip);
+            if (!n) continue;
+            SpvId var = global_var(t, spv_array(m, t->t_f32, n), SpvStorageOutput, 1);
+            deco(t, var, SpvDecorationBuiltIn, 1, k ? SpvBuiltInCullDistance : SpvBuiltInClipDistance);
+            for (uint32_t i = 0; i < n; i++)
+                st(t, emit(t, SpvOpAccessChain, spv_ptr(m, SpvStorageOutput, t->t_f32), 2, var, ku(t, i)), t->cf1);
+            if (k) t->out_cull = var;
+            else t->out_clip = var;
+        }
+        if ((in->vs_features & GCN_VS_PSIZE) && (in->vs_out_cntl & (1u << 16)) && (in->vs_out_cntl & (1u << 21))) {
+            t->out_psize = global_var(t, t->t_f32, SpvStorageOutput, 1);
+            deco(t, t->out_psize, SpvDecorationBuiltIn, 1, SpvBuiltInPointSize);
+            st(t, t->out_psize, t->cf1);
+        }
         t->in_vertidx = global_var(t, t->t_i32, SpvStorageInput, 1);
         deco(t, t->in_vertidx, SpvDecorationBuiltIn, 1, SpvBuiltInVertexIndex);
         t->in_instidx = global_var(t, t->t_i32, SpvStorageInput, 1);
@@ -2574,17 +2844,22 @@ static int translate_pass(const GcnShaderIn* in, GcnShaderOut* out, const struct
     SPV_OP(&m->caps, SpvOpCapability, SpvCapabilityImageGatherExtended);
     SPV_OP(&m->caps, SpvOpCapability, SpvCapabilityImageQuery);
     if (t->use_1d) SPV_OP(&m->caps, SpvOpCapability, SpvCapabilitySampled1D);
+    if (t->out_clip) SPV_OP(&m->caps, SpvOpCapability, SpvCapabilityClipDistance);
+    if (t->out_cull) SPV_OP(&m->caps, SpvOpCapability, SpvCapabilityCullDistance);
+    if (t->use_storage_write) SPV_OP(&m->caps, SpvOpCapability, SpvCapabilityStorageImageWriteWithoutFormat);
     if (t->use_min_lod) SPV_OP(&m->caps, SpvOpCapability, SpvCapabilityMinLod);
     if (t->use_quad) {
         SPV_OP(&m->caps, SpvOpCapability, SpvCapabilityGroupNonUniform);
         SPV_OP(&m->caps, SpvOpCapability, SpvCapabilityGroupNonUniformQuad);
     }
     SPV_OP(&m->memmodel, SpvOpMemoryModel, 5348 /*PhysicalStorageBuffer64*/, 1 /*GLSL450*/);
-    uint32_t pre[2] = {t->ps ? SpvExecutionModelFragment : SpvExecutionModelVertex, fn};
+    uint32_t pre[2] = {t->cs ? SpvExecutionModelGLCompute : t->ps ? SpvExecutionModelFragment : SpvExecutionModelVertex, fn};
     spv_string_op(&m->entries, SpvOpEntryPoint, pre, 2, "main", t->iface, t->niface);
     if (t->ps) {
         SPV_OP(&m->modes, SpvOpExecutionMode, fn, SpvExecutionModeOriginUpperLeft);
         if (out->writes_depth) SPV_OP(&m->modes, SpvOpExecutionMode, fn, SpvExecutionModeDepthReplacing);
+    } else if (t->cs) {
+        SPV_OP(&m->modes, SpvOpExecutionMode, fn, SpvExecutionModeLocalSize, in->cs_size[0], in->cs_size[1], in->cs_size[2]);
     }
     spv_name(m, fn, "main");
 
