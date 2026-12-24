@@ -1247,7 +1247,10 @@ async fn deliver_pushes(
         if let Some(t) = peer_type {
             bodies.push((0u32, t, card_key, peer));
         }
-        bodies.push((3u32, d1_bap::CHARACTER_INSTANCE_TYPE, chr, character));
+        // Empty for the experience bar, which is on the peer card alone.
+        if !character.is_empty() {
+            bodies.push((3u32, d1_bap::CHARACTER_INSTANCE_TYPE, chr, character));
+        }
         for (family, instance_type, object_key, payload) in bodies {
             let version = next_loadout_version(family);
             let mut b = d1_bap::queuez_family_header_versioned(family, acct, 1, version, d1_bap::QUEUEZ_FLAG_DELTA);

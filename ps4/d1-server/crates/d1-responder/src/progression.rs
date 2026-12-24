@@ -107,6 +107,22 @@ impl Curve {
         }
     }
 
+    /// How far `progress` is into the step it is on, 0.0 to under 1.0 (the experience bar): 0.0 at the
+    /// start of a step, and past the last one of a curve that does not repeat.
+    pub fn part(&self, progress: u64) -> f32 {
+        let mut left = progress;
+        for &s in &self.steps {
+            if left < u64::from(s) {
+                return (left as f64 / f64::from(s)) as f32;
+            }
+            left -= u64::from(s);
+        }
+        match (self.repeat_last, self.steps.last()) {
+            (true, Some(&last)) if last > 0 => ((left % u64::from(last)) as f64 / f64::from(last)) as f32,
+            _ => 0.0,
+        }
+    }
+
     /// The most progress the curve holds (None when it repeats).
     pub fn cap(&self) -> Option<u64> {
         (!self.repeat_last).then(|| self.steps.iter().map(|&s| u64::from(s)).sum())
@@ -612,6 +628,16 @@ pub fn total_xp(obj: &[u8], curves: &Curves) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_part_of_a_level_is_the_experience_bar() {
+        let c = Curves::load();
+        let level = c.by_name(CHARACTER_LEVEL).unwrap();
+        assert_eq!([level.part(0), level.part(450), level.part(900), level.part(900 + 1025)], [0.0, 0.5, 0.0, 0.25]);
+        assert_eq!((level.part(346_000), level.part(400_000)), (0.0, 0.0), "level 40: the prestige entry's bar");
+        let prestige = c.by_name(CHARACTER_PRESTIGE).unwrap();
+        assert_eq!((prestige.part(12_500), prestige.part(27_500)), (0.5, 0.1), "it repeats");
+    }
 
     fn obj() -> Vec<u8> {
         vec![0u8; layout::OBJECT_BYTES]
