@@ -47,4 +47,5 @@ the written groups (dropships), and:
 | 48 | pf_event_patrol[0] | 1 | no objective of its own |
 | 48 | pf_event_tank_drop[0] | 6 | no objective of its own |
 
-Checked offline only (`tools/script-host/test/ambient_cosmo.test.mjs`). Nothing here is seen in the game yet.
+Checked offline (`tools/script-host/test/ambient_cosmo.test.mjs`) and seen in the game on 24 December 2026, by one player on This PC
+([notes](../../../../notes/ps4-56578-patrol-enemies-2026-12-24.md)).

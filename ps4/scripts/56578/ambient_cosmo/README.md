@@ -82,4 +82,5 @@ the written groups (dropships), and:
 | 160 | followup_encounter | 2 | public event |
 | 160 | public_boss_encounter | 5 | public event |
 
-Checked offline only (`tools/script-host/test/ambient_cosmo.test.mjs`). Nothing here is seen in the game yet.
+Checked offline (`tools/script-host/test/ambient_cosmo.test.mjs`) and seen in the game on 24 December 2026, by one player on This PC
+([notes](../../../../notes/ps4-56578-patrol-enemies-2026-12-24.md)).

@@ -44,6 +44,13 @@ python3 -m pytest tests/test_script_runner.py      # the Devil's Lair replay ski
 | `D1S_OBJECTIVE_PROGRESS` | objectives send `progress: {current, total}` | the counter (#1151) |
 | `D1S_DELETE_NEW_INCARNATION` | an object is destroyed as a new incarnation with present 0 | the way the original host destroys one (not confirmed here) |
 
+A squad its script gives an objective but no task gets the task `known-orders.tsv` (`D1_SCRIPTS_KNOWN_ORDERS=1`), then
+`nearest-orders.tsv` (`D1_SCRIPTS_NEAREST_ORDERS=1`) has for it, as in `tools/script-host`; that needs `<world>.orders.json`.
+
+**Public areas** (`D1_AH_PUBLIC_AMBIENT=1`, `ps4/scripts/56578/ambient_*`): a world whose root has no phases runs only the
+bundles the host names active before the start, so each public instance places its own area's enemies. `linux/d1-linux.sh`
+sets this up with `D1_PATROL_ENEMIES=1` ([what was seen](../../notes/ps4-56578-patrol-enemies-2026-12-24.md)).
+
 Waits have no time caps and nothing carries a script on: a squad the client never reports holds its phase, and the
 log says which one. Lab-only settings (on-demand placement, live reload) are off unless set in a `lab.json` beside
 `sidecar.mjs`.
@@ -58,6 +65,7 @@ reported as missing.
 
 | Tool | Writes, beside the export |
 |---|---|
+| `worldexport.py` | the export for whole worlds (`bundlexport.py`, `squadcells.py`, `squadorders.py`), from the base game's and the update's packages together, and a check that the project's scripts find their squads in it |
 | `bundlexport.py` | `<world>.json`: the rows by bundle (an exporter without tiger) |
 | `squadcells.py` | `<world>.squads.json`: each squad row's cell count |
 | `squadorders.py` | `<world>.orders.json`: every AI objective's tasks |

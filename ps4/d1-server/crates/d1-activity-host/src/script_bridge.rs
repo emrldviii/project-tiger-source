@@ -4521,7 +4521,8 @@ impl ScriptBridge {
         // started at once, during the initial slice load, and never left it). Until then the world's own list stands, lifetime 0, and heartbeats run.
         // The short wait is for a client that says it is in the start slice set; an answer alone can come before that.
         let start = self.served_start.or(run.activity.start);
-        let here = start.is_some() && run.client_set == start;
+        // A public area's ambient run has no start slice set to wait for: its instance starts it when a player enters.
+        let here = self.ambient.is_some() || (start.is_some() && run.client_set == start);
         let delay = self.config.start_delay * if here || self.config.list_retry.is_none() { 1 } else { UNREPORTED_DELAYS };
         let anchor = if self.config.list_retry.is_some() { run.sensed_at } else { run.full_at };
         let cushion_over = anchor.is_some_and(|t| now >= t + delay) || (self.start_on_sense && self.ready_on_sense && run.row_sense_at.is_some());
@@ -5621,6 +5622,10 @@ impl ScriptBridge {
         self.rows.set(key, row.clone());
         if let (true, Some((mh, q))) = (public, self.interaction_link.as_ref()) {
             public_row_links().route_row(*mh, Arc::as_ptr(q) as usize, key, &row);
+        }
+        // D1_AH_PUBLIC_AMBIENT: this bridge's own frames are dropped, so the instance has to be given the value too.
+        if let Some(a) = &self.ambient {
+            public_row_links().route_row(a.route, a.owner, key, &row);
         }
     }
 
@@ -6953,6 +6958,20 @@ pub(crate) mod tests {
         assert_eq!((key.group, key.kind, key.index), (AMBIENT_BUNDLE, crate::row_encoders::KIND_SQUAD, AMBIENT_SQUAD_INDEX));
         assert!(row.a.is_some(), "the squad has a value");
         assert_eq!(routed.len(), 1, "only the changed row");
+        // A placed squad's objective needs a value too, or the squad never gets a member (F46): once, to the instance.
+        let placed = |index| ItemChange {
+            item: ItemRef { bundle: AMBIENT_BUNDLE, type_id: 1, type_index: index },
+            kind: "squad".into(),
+            state: serde_json::json!({"wave": 0, "roster": [1], "placedAt": 1, "objective": {"bundle": AMBIENT_BUNDLE, "typeId": 3, "typeIndex": 2}}),
+            initial: false,
+            wire: None,
+        };
+        b.apply_change(placed(5), t);
+        b.apply_change(placed(AMBIENT_SQUAD_INDEX), t);
+        let rows = inbox.lock().unwrap().rows.clone();
+        let objectives: Vec<_> = rows.iter().filter(|(k, _)| k.kind == 3).collect();
+        assert_eq!(objectives.len(), 1, "{rows:?}");
+        assert_eq!((objectives[0].0.index, objectives[0].1.a.as_ref().map(|a| a.1.len())), (2, Some(crate::row_encoders::OBJECTIVE_SIZE)));
         drop(b);
         // The bridge stopping takes its values from the route.
         let late = PublicInboxRef::default();

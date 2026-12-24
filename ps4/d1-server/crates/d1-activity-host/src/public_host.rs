@@ -1234,6 +1234,11 @@ impl PublicHost {
         self
     }
 
+    /// `D1_AH_PUBLIC_AMBIENT` is on ([`Self::with_ambient_scripts`]).
+    pub fn runs_ambient(&self) -> bool {
+        self.ambient.is_some()
+    }
+
     /// The ambient run of this connection's instance, for tests and the log.
     pub fn ambient_started(&self) -> Option<bool> {
         let run = self.ambient_runs.lock().ok()?.runs.get(&self.host_id)?.clone();

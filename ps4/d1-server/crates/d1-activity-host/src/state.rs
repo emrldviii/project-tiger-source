@@ -731,7 +731,7 @@ pub struct ActivityInstance {
     routed_resend_logged: bool,
     /// `D1_AH_SCRIPTS_INTERACTABLE=1` (read once; tests set it with [`Self::set_interactable`]).
     interactable: bool,
-    /// `D1_AH_STEP_KILLS=1` (#1389): kills on a step-driven mission pay kill XP (tests: [`Self::set_step_kills`]).
+    /// `D1_AH_STEP_KILLS=1` (#1389): kills on a step-driven mission or on patrol pay kill XP (tests: [`Self::set_step_kills`]).
     step_kills: bool,
     /// A step-only host can forward rewards without starting a script sidecar.
     step_forwarder: Option<std::sync::Mutex<crate::reward_forward::GrantForwarder>>,
@@ -855,6 +855,8 @@ pub struct ActivityInstance {
     public: Option<crate::public_host::PublicHost>,
     /// D1: the Reef's ambient life (`social_ambient`), sent on the public instance's delta path.
     social_ambient: Option<crate::social_ambient::SocialAmbient>,
+    /// The list ([`Self::frames_installed`]) the client answered from inside the world: see [`Self::own_list_held`].
+    list_answered: Option<u64>,
     /// ── stream O2 hook ── the activity framework's run of the activity this instance serves
     /// ([`crate::activity_driver`]), when `D1_AH_ACTIVITY_FRAMEWORK` installed the framework and
     /// a definition runs the launched hash. `None` otherwise: nothing changes.
@@ -1145,6 +1147,7 @@ impl ActivityInstance {
             shared_scripts: None,
             public: None,
             social_ambient: None,
+            list_answered: None,
             run_driver: None,
             framework_gap_logged: false,
             framework_players: Vec::new(),
@@ -1267,12 +1270,16 @@ impl ActivityInstance {
         self.step_kills = on;
     }
 
-    /// One chain supplies the score, any kill XP and the loot cache's grant. Only a step-driven
-    /// activity belongs here. A scripted run has its own accounting.
+    /// The players' kills are counted here: on a step-driven activity and on patrol, whose enemies no mission counts.
+    /// A scripted run has its own accounting.
+    fn counts_kills(&self) -> bool {
+        (self.mission_steps.contains_key(&self.activity_index) || self.activity_name.contains("patrol"))
+            && !self.script_bridge.as_ref().is_some_and(|b| b.scripted())
+    }
+
+    /// One chain supplies the score, any kill XP and the loot cache's grant, where [`Self::counts_kills`].
     fn step_reports(&mut self, image: &[u8], n: u32) {
-        if !self.mission_steps.contains_key(&self.activity_index)
-            || self.script_bridge.as_ref().is_some_and(|b| b.scripted())
-        {
+        if !self.counts_kills() {
             return;
         }
         let opened = (0..n.min(8) as usize).any(|k| {
@@ -1393,9 +1400,7 @@ impl ActivityInstance {
         let Some(group) = &self.group else { return };
         let Some(player) = self.joined_identity().and_then(crate::scoreboard_rows::native_identity) else { return };
         let kills = group.take_step_kills(player);
-        if kills != 0 && self.mission_steps.contains_key(&self.activity_index)
-            && !self.script_bridge.as_ref().is_some_and(|b| b.scripted())
-        {
+        if kills != 0 && self.counts_kills() {
             self.credit_step_kills(kills);
         }
     }
@@ -1873,6 +1878,7 @@ impl ActivityInstance {
             Some(_) if self.sensor_sent && self.social_ambient.as_ref().is_some_and(|a| a.settled()) => {
                 return self.sensor_heartbeat(now);
             }
+            Some(_) if self.sensor_sent && self.own_list_held() => return self.sensor_heartbeat(now),
             // Repeat mode: pace on the interval since the last send.
             Some(every) => {
                 if let Some(last) = self.sensor_last_sent {
@@ -3328,9 +3334,27 @@ impl ActivityInstance {
                 a.list_taken();
             }
         }
+        if self.sensor_sent && self.current_slice.is_some() && self.list_answered != Some(self.frames_installed) {
+            self.list_answered = Some(self.frames_installed);
+            if self.own_list_held() {
+                tracing::info!("⭐ {}: the client holds the activity's own list; it is not repeated (D1_AH_PUBLIC_AMBIENT)", self.activity_name);
+            }
+        }
         if let Some(b) = self.script_bridge.as_mut() {
             b.client_sensed(now);
         }
+    }
+
+    /// `D1_AH_PUBLIC_AMBIENT`: the own list (the mission host's) of a patrol, or of a mission that starts in a public
+    /// area, is not repeated once the client answered it. It also names that area's rows, at their defaults, so a repeat
+    /// took every enemy there out of the world until the area's own next list put it back (seen on This PC, 24 December
+    /// 2026, on patrol and in Restoration).
+    // shortcut: a step-driven activity still repeats its list (none starts in such an area); when one does
+    fn own_list_held(&self) -> bool {
+        self.list_answered == Some(self.frames_installed)
+            && (self.activity_name.contains("patrol") || self.start_region.is_some_and(|(r, _)| self.region_is_public(r)))
+            && !self.mission_steps.contains_key(&self.activity_index)
+            && self.public.as_ref().is_some_and(|p| !p.is_public_instance() && p.selected().is_none() && p.runs_ambient())
     }
 
     /// Tests: replaces the knob `D1_AH_SCRIPTS_READY_ON_SENSE`.
@@ -4201,6 +4225,13 @@ mod tests {
         assert_eq!(paid(true, 164), 1);
         assert_eq!(paid(false, 164), 0, "the knob is off");
         assert_eq!(paid(true, 165), 0, "no steps for this activity");
+        i.set_step_kills(true);
+        let mission = std::mem::replace(&mut i.activity_name, "patrol_deltas_com01".into());
+        let (xp, offered) = (log.lock().unwrap().len(), drops.lock().unwrap().len());
+        i.on_client_message(&kill, now);
+        assert_eq!((log.lock().unwrap().len(), drops.lock().unwrap().len()), (xp + 1, offered + 1), "a kill on patrol pays and may drop");
+        i.activity_name = mission;
+        log.lock().unwrap().pop();
 
         // One chain can name the same event twice. The score is independent of XP.
         i.mission_t0 = Some(now);
@@ -6655,6 +6686,52 @@ mod tests {
             personal,
             cast: None,
         }
+    }
+
+    /// The own list of a patrol, or of a mission that starts in a public area, stops repeating once the client answered it
+    /// from inside the world, and only with the ambient runs on: it names the start area's enemies as not placed.
+    #[test]
+    fn an_activitys_own_list_is_not_repeated_once_the_client_holds_it() {
+        use crate::public_host::PublicHost;
+        use std::sync::{Arc, Mutex};
+        let cfg = Arc::new(crate::script_bridge::tests::test_config(Arc::new(Mutex::new(crate::open_world::LoggedRewards))));
+        let lists = |ambient: bool, name: &str, inside: bool, public_start: bool, steps: bool| {
+            let (mut i, now) = instance();
+            i.on_client_message(&join_request([0; 4]), now);
+            let host = PublicHost::new(Arc::default(), Arc::new(Mutex::new(crate::public_registry::PublicRegistry::new(1))));
+            let c = cfg.clone();
+            i.set_public_host(if ambient { host.with_ambient_scripts(Arc::new(move || crate::script_bridge::ScriptBridge::new_ambient(c.clone()))) } else { host });
+            i.set_sensor_payload(vec![1, 0, 0, 0, 0, 0, 0, 0]);
+            i.set_sensor_repeat(Duration::from_secs(10));
+            i.activity_name = name.into();
+            i.heartbeats = 1;
+            i.current_slice = inside.then_some(56);
+            i.start_region = Some((56, 0));
+            i.public_regions = if public_start { vec![56] } else { vec![] };
+            if steps {
+                i.set_mission_steps(std::collections::HashMap::from([(i.activity_index, Vec::new())]));
+            }
+            let mut n = 0;
+            for k in 0..60 {
+                let t = now + Duration::from_secs(k);
+                n += usize::from(i.sensor_due(t).is_some());
+                if k == 5 {
+                    i.on_sense_payload(t);
+                }
+            }
+            // A new list goes out all the same.
+            i.set_sensor_payload(vec![2, 0, 0, 0, 0, 0, 0, 0]);
+            (i.sensor_sent, i.frames_installed) = (false, i.frames_installed + 1);
+            assert!(i.sensor_due(now + Duration::from_secs(61)).is_some());
+            n
+        };
+        assert_eq!(lists(true, "patrol_deltas_com01", true, true, false), 1);
+        assert_eq!(lists(true, "patrol_shat_com01", true, false, false), 1, "Venus starts in a private area");
+        assert_eq!(lists(true, "act_cosmo_m0_5_hangar", true, true, false), 1, "a mission that starts in a public area");
+        assert_eq!(lists(true, "act_cosmo_m0_highway", true, false, false), 6, "one that does not");
+        assert_eq!(lists(true, "act_cosmo_m0_5_hangar", true, true, true), 6, "a step-driven one");
+        assert_eq!(lists(false, "act_cosmo_m0_5_hangar", true, true, false), 6, "without the ambient runs, as before");
+        assert_eq!(lists(true, "patrol_deltas_com01", false, true, false), 6, "an answer from before the world was built");
     }
 
     /// #1306: one player runs each area of a shared social space. Stub frames with bit 8 clear

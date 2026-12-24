@@ -202,6 +202,7 @@ export class ActivitySession {
           objectiveMode: options.defaultObjective || undefined,
           known: options.knownOrders,
           orders: options.nearestOrders,
+          publicArea: this.activity.name.startsWith("ambient_"),
           tasks: Boolean(options.defaultTask),
           types: this.types,
         })

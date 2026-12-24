@@ -51,6 +51,8 @@
 #   D1_LAUNCHER_ITEMS_PORT=N  hosted: a free local port (1024-65535) for the item manager on our servers; the relay client listens on 127.0.0.1:N
 #                  when the server offers items and says so in RUN/relay-items.txt (N, none or cannot-bind). The launcher chooses it
 #   D1_LAUNCHER_TOWER_NPCS=0  This PC: turns off "Tower characters" (the characters of all three Tower areas, on by default)
+#   D1_PATROL_ENEMIES=1  This PC, Orbit: enemies on patrol (Cosmodrome, Moon, Venus, Mars, Dreadnaught), off by default.
+#                  The first start reads their groups from your own game files into $D1_DATA/content-56578 (some minutes, once)
 #   D1_LAUNCHER_FPS60=1   (the older D1_FPS60=1 still works) the 60 Hz engine clock client patch (ps4/patches/CUSA00219-56578-lab-orbit-60hz.xml) instead of the stock 30 Hz one: the
 #                  launcher's "Frame rate above 30 (experimental)". Off by default: above 30 the first mission's Breach -> Divide
 #                  transition has a confirmed crash (project issue 662)
@@ -732,6 +734,27 @@ cmd_pre_start() {
     check_drives
 }
 
+# Patrol enemies: each public area runs its own ambient script (ps4/scripts/56578/ambient_*) in lab/script-runner, which needs nothing
+# but Python. The table of scripted missions is an empty one, so the missions play exactly as without this.
+patrol_enemies() { # $1 = the run folder, $2 = the servers' folder
+    local fix="$D1_SRC/ps4/fixtures/56578" runner="$D1_SRC/lab/script-runner" content="$D1_DATA/content-56578" w pkgs="" dirs=""
+    local worlds=(ambient_cosmo ambient_moon ambient_venus ambient_mars ambient_hiveship)
+    [[ -f "$runner/tools/worldexport.py" ]] || { say "Patrol enemies: $runner is missing (update the checkout)"; return 1; }
+    [[ -x "$2/d1-oracle" ]] || { say "Patrol enemies: $2/d1-oracle is missing (cd $D1_SRC/ps4/d1-server && cargo build --release)"; return 1; }
+    [[ "$runner" != *[[:space:]]* ]] || { say "Patrol enemies: the path of $D1_SRC has a space, which the activity host cannot start the scripts from"; return 1; }
+    for w in "$D1_GAME/packages" "${D1_UPDATE:-}/packages"; do [[ -d "$w" ]] && pkgs="$pkgs${pkgs:+:}$w"; done
+    say "Patrol enemies: checking the enemy groups of ${#worlds[@]} planets (the first time they are read from your game files: some minutes)..."
+    python3 -I "$runner/tools/worldexport.py" "$2/d1-oracle" "$ELF" "$content" "$pkgs" "${worlds[@]}" >"$1/patrol-content.log" 2>&1 ||
+        { tail -n 5 "$1/patrol-content.log" >&2; say "Patrol enemies: the groups could not be read (see $1/patrol-content.log)"; return 1; }
+    tail -n 1 "$1/patrol-content.log"
+    for w in "${worlds[@]}"; do dirs="$dirs${dirs:+:}$D1_SRC/ps4/scripts/56578/$w"; done
+    echo "# no scripted mission (d1-linux.sh, D1_PATROL_ENEMIES)" >"$1/patrol-activities.txt"
+    export D1_AH_PUBLIC_AMBIENT=1 D1_AH_SCRIPTS=1 D1_AH_SCRIPTS_SIDECAR="python3 $runner/sidecar.py" D1_AH_SCRIPTS_ACTIVITIES="$1/patrol-activities.txt"
+    export D1_AH_SCRIPTS_SLICE_LISTS="$1/patrol-activities.txt"   # else the missions' step lists, several files, are read as one
+    export D1_AH_SCRIPTS_START_DELAY=10 D1_AH_SCRIPTS_INCIDENTS="$fix/incidents-56578.tsv" D1_AH_SCRIPTS_SLICE_STATES="$fix/scripts/slice-states.tsv"
+    export D1_SCRIPTS_DIR="$dirs" D1_BUNDLES_DIR="$content" D1_SCRIPTS_KNOWN_ORDERS=1 D1_SCRIPTS_NEAREST_ORDERS=1
+}
+
 cmd_run() {
     need D1_GAME; need D1_SRC; need D1_EMU
     check_drives
@@ -821,6 +844,9 @@ EOF
     # its world table names that list for the two Tower rows. A failure costs the extra characters, never the session.
     if [[ "$want" == orbit && "${D1_LAUNCHER_TOWER_NPCS:-1}" != 0 ]]; then
         tower_npcs "$out" || say "Tower characters: not set up (the Tower keeps only its first area's characters)"
+    fi
+    if [[ "$want" == orbit && "${D1_PATROL_ENEMIES:-}" == 1 ]]; then
+        patrol_enemies "$out" "$bin" || say "Patrol enemies: off for this session"
     fi
     env | grep -E '^D1_' | sort > "$out/server-environment.txt"
 

@@ -130,6 +130,13 @@ function rootText(world, place) {
 const PUBLIC = { ambient_cosmo: "earth", ambient_moon: "moon", ambient_venus: "venus", ambient_mars: "mars", ambient_hiveship: "dreadnaught" };
 const PUBLIC_DIR = fileURLToPath(new URL("../../../../ps4/fixtures/56578/public", import.meta.url));
 
+// Worlds whose enemies a tester saw in the game.
+const SEEN = ["ambient_cosmo", "ambient_moon", "ambient_venus", "ambient_mars"];
+const seen = (world) =>
+  SEEN.includes(world)
+    ? "Checked offline (`tools/script-host/test/ambient_cosmo.test.mjs`) and seen in the game on 24 December 2026, by one player on This PC\n([notes](../../../../notes/ps4-56578-patrol-enemies-2026-12-24.md))."
+    : "Checked offline only (`tools/script-host/test/ambient_cosmo.test.mjs`). Nothing here is seen in the game yet.";
+
 function unlisted(world, bundles) {
   const listed = fs.readdirSync(PUBLIC_DIR).flatMap((f) => f.match(new RegExp(`^public-${PUBLIC[world]}-r(\\d+)\\.txt$`))?.[1] ?? []).map(Number);
   const written = [...new Set(bundles.filter((b) => b.groups.length).flatMap((b) => b.regions))].sort((a, b) => a - b);
@@ -179,7 +186,7 @@ the written groups (dropships), and:
 | --- | --- | --- | --- |
 ${out.join("\n") || "| | none | | |"}
 
-Checked offline only (\`tools/script-host/test/ambient_cosmo.test.mjs\`). Nothing here is seen in the game yet.
+${seen(world)}
 `;
 }
 

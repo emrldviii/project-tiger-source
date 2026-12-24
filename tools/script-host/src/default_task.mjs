@@ -145,7 +145,11 @@ export class DefaultTask {
   // orders: parseOrders() of the nearest-orders table (D1_SCRIPTS_NEAREST_ORDERS), or undefined.
   // known: parseOrders() of the known-orders table (D1_SCRIPTS_KNOWN_ORDERS), or undefined.
   // first false: rule "first" is not used (the session's setting); a squad it would have settled keeps exactly what its script gave it.
-  constructor({ bundles, types, fnv1, log, geometry, objectiveMode, tasks = true, first = true, orders, known }) {
+  // publicArea true: a public area's ambient world. Its bundle that neither table names (0x8CC31436, whose rows differ between worlds: on
+  // Venus, the Ishtar Commons) takes rule "first" after all, or its squads stand where they are placed (seen on This PC, 24 December 2026).
+  // Ours, a stand-in: of the 289 recorded orders of ambient squads 178 are the first task, and the nearest one agrees no more often.
+  constructor({ bundles, types, fnv1, log, geometry, objectiveMode, tasks = true, first = true, orders, known, publicArea = false }) {
+    this.tabled = publicArea && orders?.size ? new Set([...orders.keys(), ...(known?.keys() ?? [])].map((key) => Number(key.split(":")[0]))) : undefined;
     this.orders = orders;
     this.known = known;
     this.first = first;
@@ -360,7 +364,7 @@ export class DefaultTask {
       rule = "nearest, table";
     } else if ((hit = pickNearestTask(tasks, row, bodies, this.geometry))) {
       rule = "nearest";
-    } else if (!this.first) {
+    } else if (!this.first && this.tabled?.has(objective.bundle >>> 0) !== false) {
       this.log(`default-task: ${row.name} left as placed (no recorded order, and no rule finds one)`);
     } else if ((hit = pickFirstTask(tasks))) {
       rule = hit.noOptionData ? "first, export has no option data" : "first";

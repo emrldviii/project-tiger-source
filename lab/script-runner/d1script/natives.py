@@ -83,6 +83,14 @@ class Squad(Row):
             st['task'], st['taskInfluencer'] = self.task, self.task_influencer
         elif getattr(self, 'd_task', None) is not None and not getattr(self, 'objective', None):
             st['task'], st['taskInfluencer'] = self.d_task
+        elif self.row is not None and self.placed_at is not None and getattr(self, 'objective', None):
+            # an objective without a task leaves the squad standing where it was placed
+            known = self.rt.table_task(self.bundle, self.row[1], self.objective['typeIndex']) if self.objective['bundle'] == self.bundle else None
+            if known:
+                st['task'], st['taskInfluencer'] = known[:2]
+            if not getattr(self, 't_logged', False):
+                self.t_logged = True
+                self.rt.log(f"{self.name}: " + (f"task {known[0]} ({known[2]})" if known else "no task in the order tables: stands where it is placed"))
         # a placement with no cell counts spawns no one (row_encoders.rs F46). The squad's CELLS come from content (tools/squadcells.py);
         # bodies per cell are not in content, so a STAND-IN: D1_SCRIPTHOST_BODIES (default 3) shared over the cells, at
         # least 1 each ([1, 1] for 2 cells, [3] for 1).
@@ -90,7 +98,8 @@ class Squad(Row):
         if knob('D1S_LAB_NO_SPAWN') == '1':
             n = 0          # LAB ONLY (lab.json): placed with no one, to walk a strike's phases without enemies
         if self.placed_at is not None and n > 0:
-            cells = int(getattr(self.rt, 'squad_cells', {}).get(self.name, 0) or 0)
+            sc = getattr(self.rt, 'squad_cells', {})
+            cells = int(sc.get(f'{self.bundle:#010x}:{self.name}', sc.get(self.name, 0)) or 0)
             # A squad with as many
             # NAMED members (its `<squad>__<member>` actor rows: sq_tank__tank, sq_dropship_tank__dropship) as cells is
             # placed with ONE body per cell, its named members; the stand-in's 3 per cell made 2-3 Walkers. With

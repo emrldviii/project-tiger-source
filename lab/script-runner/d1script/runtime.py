@@ -13,6 +13,7 @@ from . import natives as N
 
 ACTIVITY_COMPLETE = {'type': 'activity_complete', 'id': 965, 'name': 'activity_complete', 'name_hash': 0x42660690}
 SCRIPT_EXT = ('.es', '.esp', '.esu')
+ORDER_TABLES = Path(__file__).resolve().parents[3] / 'ps4' / 'fixtures' / '56578' / 'scripts'
 
 
 def deco(mod, name):
@@ -53,6 +54,7 @@ class Runtime:
         self.end_at, self.ended, self.completed = None, False, False
         self.root = None
         self.phases, self.phase_now = [], None
+        self.active, self.tables = None, None   # the host's active bundles; the order tables, read at first use
 
     # ---- loading ----
     def load(self, scripts_dirs, activity, bundles_path):
@@ -212,7 +214,39 @@ class Runtime:
         n = self.by_name.get((bundle, name))
         return n if (n is not None and (cls is None or isinstance(n, cls))) else None
 
+    def table_task(self, bundle, squad, objective):
+        """(task, influencer) for a squad its script gave an objective but no task, from the project's committed tables of
+        row indices, as tools/script-host/src/default_task.mjs reads them: known-orders.tsv (D1_SCRIPTS_KNOWN_ORDERS=1,
+        recorded from the original), then nearest-orders.tsv (D1_SCRIPTS_NEAREST_ORDERS=1, ours). Both leave out bundle
+        0x8CC31436, whose rows differ between worlds (on Venus, the Ishtar Commons): with the second table on, a squad of a
+        public area in neither takes its objective's first task (never in a mission). OURS, a stand-in: the recorded orders of the ambient squads
+        are the first task 178 times in 289, and the nearest one no more often. None: no table has it, or the world's
+        content (WORLD.orders.json) does not give the task's influencer."""
+        if self.tables is None:
+            self.tables = []
+            for on, name in (('D1_SCRIPTS_KNOWN_ORDERS', 'known-orders.tsv'), ('D1_SCRIPTS_NEAREST_ORDERS', 'nearest-orders.tsv')):
+                table = {}
+                if os.environ.get(on, '').strip() == '1':
+                    for line in (ORDER_TABLES / name).read_text(encoding='utf-8').splitlines():
+                        if line.startswith('0x'):
+                            b, s, o, t = line.split()[:4]
+                            table.setdefault((int(b, 16), int(s), int(o)), int(t))
+                self.tables.append((name, table))
+            self.tabled = {key[0] for _, table in self.tables for key in table}
+        tasks = next((o['tasks'] for o in self.orders.get(str(bundle)) or [] if o['typeIndex'] == objective), [])
+        for name, table in self.tables:
+            task = table.get((bundle, squad, objective))
+            if task is not None:
+                return (task, tasks[task]['influencer'], name) if 0 <= task < len(tasks) else None
+        if self.tables[1][1] and not self.phases and bundle not in self.tabled and tasks:
+            return 0, tasks[0]['influencer'], "the objective's first: its area is in no table"
+        return None
+
     def start(self):
+        # A world whose root has no phases (a public area's ambient world) runs only the bundles the host named active
+        # before the start: one instance is one area, and the other areas' squads are other instances'.
+        if self.active is not None and not deco(self.root_mod, 'phase'):
+            self.bundle_mods = [m for m in self.bundle_mods if self.bundle_of(m) in self.active]
         self.bundle_insts = {}
         for m in self.bundle_mods:
             h = self.bundle_of(m)
@@ -571,7 +605,7 @@ class Runtime:
                 return
             self.start()
             self.out({'type': 'ready', 'unresolved': self.unresolved[:200], 'drives_lifetime': True,
-                      'script_tags': [f'{h:#010x}' for h in self.bundle_insts] + [f'{self.root_bundle:#010x}']})
+                      'script_tags': [f'{h:#010x}' for h in self.bundle_insts] + ([f'{self.root_bundle:#010x}'] if self.phases else [])})
             self.flush()
         elif t == 'tick':
             self.now = int(msg.get('now', self.now + 1))
@@ -607,7 +641,7 @@ class Runtime:
             # squads still in it go with it: a
             # placed squad the game reported alive in a bundle that is no longer active counts as gone, or the strike
             # waited on it forever.
-            act = set(msg.get('bundles') or [])
+            act = self.active = set(msg.get('bundles') or [])
             for (b, ty, ix), n in list(self.natives.items()):
                 if ty == 1 and isinstance(n, N.Squad) and b not in act and n.reported and n.count > 0:
                     self.log(f'{n.name}: its area unloaded with {n.count} left; counts as gone')
