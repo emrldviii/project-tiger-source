@@ -250,6 +250,12 @@ int main() {
     EXPECT(ini.find("cross = enter") != std::string::npos);  // the fixed extras stay
     EXPECT(ini.find("l1 = f    # d1l:super") != std::string::npos && ini.find("r1 = f    # d1l:super") != std::string::npos);
     // The fork's own default layout is untagged, so it reads back as the defaults.
+    // What a binding can use: the emulator's and the game layer's own keys are not in it. The extras keep Backspace (skips a cutscene).
+    EXPECT(bindableKey("q") && bindableKey("kp7") && bindableKey("sidebuttonback") && bindableKey("backspace"));
+    for (const char* no : {"", "f8", "esc", "delete", "kpplus", "kpminus", "leftbutton", "Q", "q\nr1 = w"}) EXPECT(!bindableKey(no));
+    for (const BindAction& a : bindActions()) EXPECT(bindableKey(a.defaultKey));
+    for (const std::string& k : bindableKeys()) EXPECT(!keyLabel(k).empty());
+    EXPECT(ini.find("\ncircle = backspace\n") != std::string::npos);
     EXPECT(parseBindings("cross = space            # jump\nl3 = lshift\n") == parseBindings(""));
     EXPECT(writePromptLabelsIni(keys).find("E002=R") != std::string::npos);
     // Reserved keys: Esc, function keys, Delete, keypad + and - cannot be bound.

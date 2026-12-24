@@ -199,7 +199,7 @@ grows or a spinner turns).
   **Cancel** (the same stop as closing the window).
 - **Settings**: three tabs (Display, Controls, Keys) in the same look, opened from the gear or **Options**; **Save** writes the files
   described under "Settings" below, **Cancel** or Esc leaves without saving. In the web UI, **Options** opens the settings
-  pages, the same on Windows, Linux and macOS: Display, Controls, Game and, in a tester release, Servers (`ui/src/screens/DisplayScreen.tsx`, `ControlsScreen.tsx`, `GameScreen.tsx`, `ServersScreen.tsx`). Each saves
+  pages, the same on Windows, Linux and macOS: Display, Controls, Keys, Game and, in a tester release, Servers (`ui/src/screens/DisplayScreen.tsx`, `ControlsScreen.tsx`, `KeysScreen.tsx`, `GameScreen.tsx`, `ServersScreen.tsx`). Each saves
   its own keys only; **Other settings** opens this screen for the groups that have no page yet.
 - **Messages**: what used to be Windows message boxes (a start that failed, the bug report written, a step still running) are
   dialogs in the same look, with **Copy details** for the long ones; Enter or Esc presses the main button.

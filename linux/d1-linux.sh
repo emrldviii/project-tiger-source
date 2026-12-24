@@ -433,6 +433,7 @@ cleanup() {
     for p in "${pids[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null || true; done
     sleep 1
     for p in "${pids[@]:-}"; do [[ -n "$p" ]] && kill -9 "$p" 2>/dev/null || true; done
+    return_keys
     [[ -z "$out" ]] || say "run folder: $out"
 }
 # A signal ends the script (the EXIT trap then runs cleanup once); without the exit, a Ctrl-C would stop the cleanup's
@@ -516,6 +517,24 @@ os.replace(tmp, path)
 PY
 }
 
+# The launcher's own key bindings (Settings, Keys) go into the emulator's input_config for this start; its own files come back at the end, or at the
+# next start after a kill. Nothing happens without bindings, with the PC layout off or for the native game (it has keys of its own).
+keys_tool() {
+    local tool="$HERE/d1_ui_bridge.py"
+    [[ -f "$tool" ]] || tool="$HERE/../linux/d1_ui_bridge.py"
+    python3 -I "$tool" "$@"
+}
+lend_keys() {
+    keys_lent=1
+    [[ "${D1_PC_LAYOUT:-}" != 0 ]] || { return_keys; return 0; }      # what a killed start left still goes back
+    keys_tool lend-keys "${D1_LAUNCHER_INPUT_DIR:-$CONF_DIR/input}" "$EMU_USER/input_config" || say "WARNING: your key bindings could not be applied"
+}
+return_keys() {
+    [[ -n "${keys_lent:-}" ]] || return 0
+    keys_lent=""
+    keys_tool return-keys "$EMU_USER/input_config" || say "WARNING: the emulator's own key file could not be put back; the next start tries again"
+}
+
 # The profile's emulator knobs ($1), then the Discord ones: every start of the game goes through here. The launcher's Settings are already in the environment and win over them (an empty one is skipped).
 apply_emu_env() {
     local n kv k v chosen=()
@@ -565,6 +584,7 @@ start_emulator() {
     set_npid
     touch "$run/emu-started"
     apply_language
+    is_native_emu || lend_keys
     ( cd "$D1_EMU"
       apply_emu_env "$envfile"
       # d1native-emu.sh looks for the update itself (<game>-UPDATE) unless it is told: this script may have found <game>-patch.

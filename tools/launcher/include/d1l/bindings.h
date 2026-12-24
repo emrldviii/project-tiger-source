@@ -34,6 +34,11 @@ std::string writeBindingsIni(const std::map<std::string, std::string>& keys);
 // following the bindings (reload, switch weapon, grenade, melee, character screen).
 std::string writePromptLabelsIni(const std::map<std::string, std::string>& keys);
 
+// The key names a binding can use (letters, digits, numpad digits and the named keys), and whether `name` is one. Not in it: Esc, the function
+// keys, Delete, keypad + and -, and the left, right and middle mouse buttons, which the emulator and the game layer keep for themselves.
+std::vector<std::string> bindableKeys();
+bool bindableKey(std::string_view name);
+
 // The fork's key name for a Windows virtual-key code ("" = cannot be bound: Esc and the
 // emulator's hotkeys F2-F12, Delete and keypad + and -). `extended` is the key message's extended-key flag.
 std::string keyNameFromVirtualKey(unsigned vk, bool extended);

@@ -2520,6 +2520,11 @@ bool webHasNative() {
     return exists(dir + L"\\shadPS4.exe") && exists(dir + L"\\SDL3.dll");
 }
 
+void postKeysPage(bool saved, const std::string& error) {
+    const d1l::LauncherSettings now = d1l::settingsFromKnobs(d1l::parseKnobs(readFile(settingsFile())));
+    app.webUi->postMessageJson(d1l::encodeKeysMessage(d1l_settings::loadKeys(), now.pcLayout, now.native && webHasNative(), saved, error));
+}
+
 void webUiMessage(const std::string& json) {
     if (!app.webUi) return;
     d1l::BridgeAction action = d1l::parseClientAction(json);
@@ -2597,6 +2602,15 @@ void webUiMessage(const std::string& json) {
         loadDiscordState();
         app.webUi->postMessageJson(d1l::encodeGameMessage(d1l::settingsFromKnobs(d1l::parseKnobs(readFile(file))), webHasNative(), ok,
                                                          ok ? "" : "The settings file could not be written."));
+        break;
+    }
+    case d1l::ActionType::GetKeys:
+        postKeysPage(false, "");
+        break;
+    case d1l::ActionType::SaveKeys: {  // the launcher's own copies; a session lends them to the emulator (applySessionFiles)
+        const bool ok = d1l_settings::saveKeys(action.keys);
+        logEvent(ok ? L"settings: Keys changed" : L"settings: could not save the Keys settings");
+        postKeysPage(ok, ok ? "" : "The key bindings could not be written.");
         break;
     }
     case d1l::ActionType::GetServers:

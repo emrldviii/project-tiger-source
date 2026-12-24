@@ -98,6 +98,16 @@ export interface GameState extends GameSettings {
   saved: boolean;
   error: string;
 }
+// The Keys page: one key per action. `names` holds every key that can be bound, with its label; the host refuses any other.
+export interface KeyAction { id: string; label: string; key: string; defaultKey: string }
+export interface KeysState {
+  actions: KeyAction[];
+  names: Record<string, string>;
+  pcLayout: boolean;    // the keys belong to the PC layout (Controls)
+  native: boolean;      // the game runs without the emulator, which has its own keys (F10 in the game)
+  saved: boolean;
+  error: string;
+}
 // The Servers page. Its actions apply at once; each is answered with this. It never carries the tester key, masked or not: only whether one is saved.
 export interface ServersState {
   servers: "hosted" | "local";  // what Setup prepares and the older screens use; each Play on the home chooses its own
@@ -136,6 +146,7 @@ export type HostMessage =
   | { type: "state/display"; payload: DisplayState }
   | { type: "state/controls"; payload: ControlsState }
   | { type: "state/game"; payload: GameState }
+  | { type: "state/keys"; payload: KeysState }
   | { type: "state/servers"; payload: ServersState }
   | { type: "state/friends"; payload: FriendsUpdate };
 
@@ -151,6 +162,8 @@ export type ClientAction =
   | { type: "settings/save-controls"; payload: ControlsSettings }
   | { type: "settings/get-game" }
   | { type: "settings/save-game"; payload: GameSettings }
+  | { type: "settings/get-keys" }
+  | { type: "settings/save-keys"; payload: { keys: Record<string, string> } }  // every action
   | { type: "settings/get-servers" }
   | { type: "settings/save-key"; payload: { key: string } }  // one way: the host checks and keeps it, and never sends it back
   | { type: "settings/set-servers"; payload: { servers: "hosted" | "local" } }
@@ -220,6 +233,16 @@ export function parseHostMessage(value: unknown): HostMessage | null {
     const known = payload.unsupported === undefined ||
       (Array.isArray(payload.unsupported) && payload.unsupported.every((u) => (GAME_UNSUPPORTED as readonly unknown[]).includes(u)));
     return flags && known && typeof payload.error === "string" ? { type: "state/game", payload: payload as unknown as GameState } : null;
+  }
+  if (message.type === "state/keys") {
+    const names = record(payload.names) ?? {};
+    const known = Object.values(names).every((n) => typeof n === "string");
+    const actions = known && Array.isArray(payload.actions) && payload.actions.length > 0 && payload.actions.every((item) => {
+      const a = record(item);
+      return a !== null && validStrings(a, ["id", "label", "key", "defaultKey"]) && Object.hasOwn(names, a.key as string) && Object.hasOwn(names, a.defaultKey as string);
+    });
+    const flags = (["pcLayout", "native", "saved"] as const).every((field) => typeof payload[field] === "boolean");
+    return actions && flags && typeof payload.error === "string" ? { type: "state/keys", payload: payload as unknown as KeysState } : null;
   }
   if (message.type === "state/servers") {
     return (payload.servers === "hosted" || payload.servers === "local") && typeof payload.keySaved === "boolean" && validStrings(payload, ["thisPcWhy", "guardian", "renameWhy", "notice", "error"])

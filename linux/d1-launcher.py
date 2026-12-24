@@ -50,6 +50,7 @@ SCRIPT_NAME = "d1-mac.sh" if MAC else "d1-linux.sh"
 # (bin/<PLAT>/servers) and emulator (bin/linux/shadPS4.AppImage, bin/macos/shadps4). Nothing needs building or locating.
 REL = HERE.parent if (HERE.name == PLAT and (HERE.parent / "RELEASE.txt").is_file() and (HERE.parent / "bin" / PLAT).is_dir()) else None
 CONF_DIR = Path.home() / ".config" / "d1reimagined"
+KEYS_DIR = CONF_DIR / "input"                    # the key bindings of Settings > Keys; the start scripts lend them to the emulator
 CONF = CONF_DIR / ("mac.env" if MAC else "linux.env")
 KEYFILE = next((f for f in (CONF_DIR / "tester-key.txt", CONF_DIR / "tester-key") if f.is_file()), CONF_DIR / "tester-key.txt")   # Play-macOS.command wrote the second
 LAB_IP = "10.77.0.2"
@@ -3046,9 +3047,10 @@ class Launcher(QMainWindow):
         root.addLayout(row)
         self.on_show_log(self.show_log.isChecked())
         self.setStyleSheet(STYLE)
-        QShortcut(QKeySequence(Qt.Key.Key_Return), self, self.on_enter)
-        QShortcut(QKeySequence(Qt.Key.Key_Enter), self, self.on_enter)
-        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.on_escape)
+        self.window_keys = [QShortcut(QKeySequence(k), self, fn) for k, fn in (
+            (Qt.Key.Key_Return, self.on_enter), (Qt.Key.Key_Enter, self.on_enter), (Qt.Key.Key_Escape, self.on_escape))]
+        self.tabs.currentChanged.connect(self.share_keys)
+        self.share_keys()
 
         self.load_settings()
         self.restore_choices()
@@ -3132,6 +3134,11 @@ class Launcher(QMainWindow):
     # ---------------------------------------------------------------- tabs
     def go(self, page):
         self.tabs.setCurrentIndex(page)
+
+    def share_keys(self, _page=0):
+        """Enter and Esc are the web home's own while it is shown: a shortcut of this window would take them before the page sees them."""
+        for shortcut in self.window_keys:
+            shortcut.setEnabled(self.web is None or self.tabs.currentIndex() != 0)
 
     def on_enter(self):
         """Enter plays from the home screen, as in the Windows launcher."""
@@ -3352,6 +3359,7 @@ class Launcher(QMainWindow):
     def set_ui_mode(self, mode):
         self.ui_mode = mode
         os.environ["D1_NOTICE_FILE"] = str(NOTICE_FILE)
+        os.environ["D1_LAUNCHER_INPUT_DIR"] = str(KEYS_DIR)
         self.write_notice()
         self.ui_push()      # Missions & strikes is on or off with the mode
         os.environ["D1_LAUNCHER_SERVERS"] = mode        # d1-linux.sh / d1-mac.sh keep D1_TELEPORT only for test and test-this-pc
@@ -3530,6 +3538,22 @@ class Launcher(QMainWindow):
         error = self.save_page({**bridge.game_to_env(act), **discord_lines(act["discord"], read_env())})
         self.ui_get_game(act, saved=not error, error=error)
         self.refresh_all()              # without the emulator needs the Network step
+
+    # settings/get-keys and settings/save-keys: the Keys page; the launcher's own files, read by the next start
+    def ui_get_keys(self, act, saved=False, error=""):
+        env = read_env()
+        self.ui_send(bridge.keys_message(bridge.read_keys(KEYS_DIR), env, native_folder(env) is not None, saved, error))
+
+    def ui_save_keys(self, act):
+        try:
+            bridge.save_keys(KEYS_DIR, {a[0]: act["keys"][a[0]] for a in bridge.KEY_ACTIONS})
+            error = ""
+        except OSError as e:
+            self.say(f"key bindings: could not save ({e.strerror})")
+            error = "The key bindings could not be written."
+        if not error:
+            self.say("key bindings saved")
+        self.ui_get_keys(act, saved=not error, error=error)
 
     # settings/get-servers, set-servers, save-key and rename-guardian: the Servers page; each applies at once. The page sends a new tester
     # key once and is only ever told whether one is saved

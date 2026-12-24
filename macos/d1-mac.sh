@@ -496,6 +496,7 @@ EOF
         sudo pkill -f "socat TCP-LISTEN:(80|443),bind=($LAB_IP|127\.0\.0\.1)" 2>/dev/null || true
         sleep 1
         for p in "${pids[@]:-}"; do [[ -n "$p" ]] && kill -9 "$p" 2>/dev/null || true; done
+        return_keys
         say "run folder: $out"
     }
     trap cleanup EXIT INT TERM
@@ -552,6 +553,7 @@ EOF
     for p in "${pids[@]}"; do renice -n 10 -p "$p" >/dev/null 2>&1 || true; done
     say "servers up (shadNet, responders, activity host for ${ACTIVITY:-its default}). Starting the game; press X at the title."
     apply_language
+    lend_keys
     local patch; patch="$(client_patch)"
     ( cd "$D1_EMU"
       apply_emu_env "$out/profile/emulator.env"
@@ -704,6 +706,7 @@ hosted_cleanup() { # stops what hosted started, by exact PID; the root relays by
     sudo pkill -f "socat TCP-LISTEN:(80|443),bind=$HOST_IP,reuseaddr,fork TCP:$HOST_IP:200(80|43)" 2>/dev/null || true
     sleep 1
     for p in ${pids[@]+"${pids[@]}"}; do [[ -n "$p" ]] && kill -9 "$p" 2>/dev/null || true; done
+    return_keys
     [[ -z "$out" ]] || say "run folder: $out"
 }
 
@@ -856,6 +859,24 @@ client_patch() {
 }
 
 # Starts the emulator (background; its pid is $EMU_PID) with the profile's knobs. $1 = run folder, $2 = a file of KEY=VALUE lines.
+# The launcher's own key bindings (Settings, Keys) go into the emulator's input_config for this start; its own files come back at the end, or at the
+# next start after a kill. Nothing happens without bindings, with the PC layout off.
+keys_tool() {
+    local tool="$HERE/d1_ui_bridge.py"
+    [[ -f "$tool" ]] || tool="$HERE/../linux/d1_ui_bridge.py"
+    python3 -I "$tool" "$@"
+}
+lend_keys() {
+    keys_lent=1
+    [[ "${D1_PC_LAYOUT:-}" != 0 ]] || { return_keys; return 0; }      # what a killed start left still goes back
+    keys_tool lend-keys "${D1_LAUNCHER_INPUT_DIR:-$CONF_DIR/input}" "$EMU_USER/input_config" || say "WARNING: your key bindings could not be applied"
+}
+return_keys() {
+    [[ -n "${keys_lent:-}" ]] || return 0
+    keys_lent=""
+    keys_tool return-keys "$EMU_USER/input_config" || say "WARNING: the emulator's own key file could not be put back; the next start tries again"
+}
+
 # The launcher's game language (D1_LAUNCHER_LANGUAGE: a PS4 system language id): General.console_language of the emulator's config.json, set
 # before each start, only when it differs. Written through a temporary file in the same folder (config.json.bak is kept once). Nothing set, or a
 # config.json that does not parse or whose General is not an object: the file stays as it is.
@@ -913,6 +934,7 @@ start_emulator_hosted() {
     set_npid
     touch "$run/emu-started"
     apply_language
+    lend_keys
     ( cd "$D1_EMU"
       apply_emu_env "$envfile"
       [[ "${D1_LAUNCHER_SERVERS:-}" == test* ]] || unset D1_TELEPORT      # the F10 teleport is a Test server feature (from the settings file and the environment alike)

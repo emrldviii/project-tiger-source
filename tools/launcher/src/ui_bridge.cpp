@@ -11,6 +11,7 @@
 #include <set>
 
 #include "d1l/account.h"
+#include "d1l/bindings.h"
 #include "d1l/json.h"
 #include "d1l/session.h"
 #include "update.h"
@@ -393,6 +394,36 @@ std::string encodeGameMessage(const LauncherSettings& s, bool hasNative, bool sa
     return msg.dump(0);
 }
 
+std::string encodeKeysMessage(const std::map<std::string, std::string>& keys, bool pcLayout, bool native, bool saved, std::string_view error) {
+    // Json has no array factory: each action is its own object under its place in the list.
+    std::string list = "[";
+    for (const BindAction& a : bindActions()) {
+        const auto it = keys.find(a.id);
+        Json one = Json::object();
+        one["id"] = Json::string(a.id);
+        one["label"] = Json::string(a.label);
+        one["key"] = Json::string(it != keys.end() && bindableKey(it->second) ? it->second : std::string(a.defaultKey));
+        one["defaultKey"] = Json::string(a.defaultKey);
+        list += (list.size() > 1 ? "," : "") + one.dump(0);
+    }
+    Json actions;
+    std::string ignored;
+    Json::parse(list + "]", actions, ignored);
+    Json names = Json::object();
+    for (const std::string& k : bindableKeys()) names[k] = Json::string(keyLabel(k));
+    Json payload = Json::object();
+    payload["actions"] = std::move(actions);
+    payload["names"] = std::move(names);
+    payload["pcLayout"] = Json::boolean(pcLayout);
+    payload["native"] = Json::boolean(native);
+    payload["saved"] = Json::boolean(saved);
+    payload["error"] = Json::string(sanitizeBridgeText(error));
+    Json msg = Json::object();
+    msg["type"] = Json::string("state/keys");
+    msg["payload"] = std::move(payload);
+    return msg.dump(0);
+}
+
 std::string encodeServersMessage(const ServersSnapshot& s) {
     Json payload = Json::object();
     payload["servers"] = Json::string(s.servers == Servers::Local ? "local" : "hosted");
@@ -664,6 +695,25 @@ BridgeAction parseClientAction(std::string_view jsonText) {
     if (kind == "settings/save-game") {
         act.error = gameFromJson(doc.find("payload"), act.game);
         if (act.error.empty()) act.type = ActionType::SaveGame;
+        return act;
+    }
+    if (kind == "settings/get-keys") {
+        act.type = ActionType::GetKeys;
+        return act;
+    }
+    if (kind == "settings/save-keys") {
+        const Json* payload = doc.find("payload");
+        const Json* keys = payload ? payload->find("keys") : nullptr;
+        for (const BindAction& a : bindActions()) {
+            const Json* key = keys && keys->isObject() ? keys->find(a.id) : nullptr;
+            if (!key || !key->isString() || !bindableKey(key->asString())) {
+                act.keys.clear();
+                act.error = "settings/save-keys requires a key that can be bound for every action";
+                return act;
+            }
+            act.keys[a.id] = key->asString();
+        }
+        act.type = ActionType::SaveKeys;
         return act;
     }
     if (kind == "settings/get-servers") {

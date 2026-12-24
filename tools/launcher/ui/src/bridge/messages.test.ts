@@ -70,6 +70,17 @@ describe("state/controls", () => {
   });
 });
 
+describe("state/keys", () => {
+  it("takes a key per action that has a name, and nothing else", () => {
+    const jump = { id: "jump", label: "Jump", key: "q", defaultKey: "space" };
+    const k = { actions: [jump], names: { space: "Space", q: "Q" }, pcLayout: true, native: false, saved: false, error: "" };
+    expect(parseHostMessage({ type: "state/keys", payload: k })).toEqual({ type: "state/keys", payload: k });
+    for (const bad of [{ actions: [] }, { actions: [{ ...jump, key: "f8" }] }, { actions: [{ ...jump, label: 1 }] }, { actions: ["jump"] }, { names: null }, { names: { space: 1, q: "Q" } }, { native: "no" }, { error: null }]) {
+      expect(parseHostMessage({ type: "state/keys", payload: { ...k, ...bad } })).toBeNull();
+    }
+  });
+});
+
 describe("state/game", () => {
   it("accepts the settings and rejects bad shapes", () => {
     const g = { discord: true, native: false, towerNpcs: true, startItems: false, saved: false, error: "" };

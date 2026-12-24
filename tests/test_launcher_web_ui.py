@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "linux"))
+from test_macos_tools import find_bash  # noqa: E402
 from test_launcher_live_updates import load  # noqa: E402
 import d1_ui_bridge as B  # noqa: E402
 
@@ -46,7 +47,7 @@ class Contract(unittest.TestCase):
             self.assertTrue(callable(getattr(L.Launcher, method, None)), f"{kind}: Launcher.{method} is missing")
 
     def test_host_messages_have_the_fields_messages_ts_declares(self):
-        self.assertEqual(set(ts_union("HostMessage")), {"init", "state/update", "state/info", "state/display", "state/controls", "state/game", "state/servers", "state/friends"})
+        self.assertEqual(set(ts_union("HostMessage")), {"init", "state/update", "state/info", "state/display", "state/controls", "state/game", "state/keys", "state/servers", "state/friends"})
         got = {
             "InitState": json.loads(B.init_message("1.2.3", "Tester release 1.2.3", True, "hosted"))["payload"],
             "UpdateState": json.loads(B.update_message("updating", "download", 5, 10, "1.2.4"))["payload"],
@@ -61,6 +62,9 @@ class Contract(unittest.TestCase):
         self.assertEqual(set(controls), ts_fields("ControlsSettings") | {"saved", "error"})
         self.assertEqual(set(B.controls_from_env({})), ts_fields("ControlsSettings"))
         self.assertEqual(set(json.loads(B.servers_message("hosted", "", True))["payload"]), ts_fields("ServersState"))
+        keys = json.loads(B.keys_message(B.default_keys(), {}, True))["payload"]
+        self.assertEqual(set(keys), ts_fields("KeysState"))
+        self.assertEqual(set(keys["actions"][0]), set(re.findall(r"(\w+):", re.search(r"export interface KeyAction \{(.*?)\}", TS).group(1))))
         game = json.loads(B.game_message({}, True, False))["payload"]
         self.assertEqual(set(game), ts_fields("GameSettings") | {"unsupported", "saved", "error"})
         self.assertEqual(set(B.GAME_KEYS), ts_fields("GameSettings"))
@@ -773,6 +777,109 @@ class Platform(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+
+class Keys(unittest.TestCase):
+    """Settings > Keys: the launcher's own key files, lent to the emulator for a start (linux/d1_ui_bridge.py, d1-linux.sh, d1-mac.sh)."""
+    CPP = (ROOT / "tools" / "launcher" / "src" / "bindings.cpp").read_text(encoding="utf-8")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.own, self.emu = Path(tmp.name) / "conf" / "input", Path(tmp.name) / "emu" / "input_config"
+
+    def files(self):
+        return {f.name: f.read_text() for f in self.emu.iterdir()} if self.emu.exists() else {}
+
+    def test_the_tables_and_the_files_text_are_the_windows_launchers(self):
+        unquote = lambda text: "".join(json.loads(f'"{x}"') for x in re.findall(r'"((?:[^"\\]|\\.)*)"', text))
+        between = lambda a, b: self.CPP[self.CPP.index(a) + len(a):self.CPP.index(b, self.CPP.index(a) + len(a))]
+        rows = re.findall(r'\{"(\w+)", "([^"]+)", "(\w+)", "(\w+)", (?:nullptr|"(\w+)")\}', between("bindActions() {", "return actions;"))
+        self.assertEqual([(i, label, key, tuple(c for c in (one, two) if c)) for i, label, key, one, two in rows], list(B.KEY_ACTIONS))
+        self.assertEqual(tuple(re.findall(r'\{"(\w+)", "(\w+)"\}', between("kExtras[] = {", "};"))), B.KEY_EXTRAS)
+        labels = {k: json.loads(f'"{v}"') for k, v in re.findall(r'\{"(\w+)", "((?:[^"\\]|\\.)*)"\}', between("kLabels[] = {", "};"))}
+        for reserved in ("delete", "kpplus", "kpminus"):
+            self.assertIn(f'name != "{reserved}"', self.CPP)
+            del labels[reserved]
+        self.assertEqual({k: v for k, v in B.KEY_LABELS.items() if len(k) > 1 and not re.fullmatch(r"kp\d", k)}, labels)
+        self.assertEqual(unquote(between("std::string writeBindingsIni(", "std::vector<std::string> used;")), B.KEYS_HEAD)
+        body = self.CPP[self.CPP.index("std::string writeBindingsIni("):self.CPP.index("std::string writePromptLabelsIni(")]
+        self.assertEqual(unquote(body[body.index('"\\n# Controller'):]), B.KEYS_TAIL)
+        for line in re.findall(r'"([^"]*\\n)"', between("std::string writePromptLabelsIni(", "return out;"))[:3]:
+            self.assertIn(line.replace("\\n", "\n"), B.prompts_ini(B.default_keys()))
+
+    def test_the_page_saves_the_launchers_own_files_and_the_defaults_leave_none(self):
+        w = MagicMock()
+        w.ui_get_keys = lambda *a, **kw: L.Launcher.ui_get_keys(w, *a, **kw)
+        shown = lambda: json.loads(w.ui_send.call_args.args[0])["payload"]
+        keys = {**B.default_keys(), "jump": "sidebuttonback", "reload": "lbracket", "super": "backspace"}
+        with patch.object(L, "KEYS_DIR", self.own), patch.object(L, "read_env", return_value={"D1_PC_LAYOUT": "0"}), patch.object(L, "native_folder", return_value=None):
+            act, why = B.parse_action(json.dumps({"type": "settings/save-keys", "payload": {"keys": {**keys, "extra": "f8"}}}))
+            self.assertEqual(why, "")
+            L.Launcher.ui_save_keys(w, act)
+            self.assertEqual({a["id"]: a["key"] for a in shown()["actions"]}, keys)
+            self.assertEqual((shown()["saved"], shown()["error"], shown()["pcLayout"], shown()["native"]), (True, "", False, False))
+            ini, prompts = ((self.own / n).read_text() for n in B.KEY_FILES)
+            self.assertIn("cross = sidebuttonback    # d1l:jump\n", ini)
+            self.assertIn("l1 = backspace    # d1l:super\nr1 = backspace    # d1l:super\n", ini)
+            self.assertNotIn("circle = backspace", ini)            # an extra gives way to a binding
+            self.assertIn("E002=\nE003=1\n", prompts)              # a bracket cannot be a label
+            with patch.object(B.os, "replace", side_effect=OSError(28, "full")):
+                L.Launcher.ui_save_keys(w, act)
+            self.assertEqual((shown()["saved"], shown()["error"]), (False, "The key bindings could not be written."))
+            L.Launcher.ui_save_keys(w, {"keys": B.default_keys()})
+            self.assertFalse(any((self.own / n).exists() for n in B.KEY_FILES))
+        for bad in ({**keys, "jump": "f8"}, {**keys, "jump": "q\nl1 = w"}, {"jump": "q"}, "q"):
+            self.assertIsNone(B.parse_action(json.dumps({"type": "settings/save-keys", "payload": {"keys": bad}}))[0], bad)
+
+    def test_enter_and_esc_reach_the_web_home_and_belong_to_the_window_elsewhere(self):
+        for web, page, window in ((None, 0, True), (object(), 0, False), (object(), 2, True)):
+            w = MagicMock(web=web, window_keys=[MagicMock(), MagicMock()])
+            w.tabs.currentIndex.return_value = page
+            L.Launcher.share_keys(w)
+            for shortcut in w.window_keys:
+                shortcut.setEnabled.assert_called_once_with(window)
+
+    def test_a_start_borrows_the_keys_and_the_emulators_own_come_back(self):
+        pc, prompts = B.KEY_FILES
+        B.lend_keys(self.own, self.emu)                            # no keys of the launcher's: nothing is made or changed
+        self.assertEqual(self.files(), {})
+        mine = {**B.default_keys(), "jump": "x"}
+        B.save_keys(self.own, mine)
+        self.emu.mkdir(parents=True)
+        (self.emu / pc).write_text("cross = z  # set with F10\n")
+        before = self.files()
+        for killed in (False, True):                               # the second start finds what a killed one left
+            B.lend_keys(self.own, self.emu)
+            self.assertEqual((self.files()[pc], self.files()[prompts]), (B.keys_ini(mine), B.prompts_ini(mine)))
+            if killed:
+                B.lend_keys(self.own, self.emu)
+        B.save_keys(self.own, B.default_keys())                    # back at the defaults after a kill: the next start still puts them back
+        B.lend_keys(self.own, self.emu)
+        self.assertEqual(self.files(), before)
+        # a file that was not there, changed by hand after a kill, is the player's
+        B.save_keys(self.own, mine)
+        (self.emu / pc).unlink()
+        B.lend_keys(self.own, self.emu)
+        (self.emu / pc).write_text("cross = y\n")
+        B.return_keys(self.emu)
+        self.assertEqual(self.files(), {pc: "cross = y\n"})
+
+    @unittest.skipUnless(find_bash(), "needs bash")
+    def test_both_start_scripts_lend_them_and_give_them_back(self):
+        B.save_keys(self.own, {**B.default_keys(), "jump": "x"})
+        for script in ("linux/d1-linux.sh", "macos/d1-mac.sh"):
+            text = (ROOT / script).read_text(encoding="utf-8")
+            funcs = text[text.index("keys_tool() {"):text.index("\n}\n", text.index("\nreturn_keys() {")) + 3]
+            for layout, lent in (("", True), ("1", True), ("0", False)):
+                code = (f'set -euo pipefail\nsay() {{ echo "$*"; }}\npython3() {{ "{Path(sys.executable).as_posix()}" "$@"; }}\nHERE="{(ROOT / script).parent.as_posix()}"; EMU_USER="{self.emu.parent.as_posix()}"; CONF_DIR=/nowhere\n'
+                        f'D1_LAUNCHER_INPUT_DIR="{self.own.as_posix()}"; D1_PC_LAYOUT="{layout}"\n' + funcs +
+                        'return_keys\nlend_keys\n[[ -f "$EMU_USER/input_config/d1-pc.ini" ]] && echo lent\nreturn_keys\nls "$EMU_USER/input_config" 2>/dev/null || true\n')
+                r = subprocess.run([find_bash(), "-c", code], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+                self.assertEqual((r.returncode, r.stdout.split()), (0, ["lent"] if lent else []), (script, layout, r.stderr))
+            for start in re.findall(r"\n    apply_language\n(.*)\n", text):
+                self.assertIn("lend_keys", start)
+            self.assertEqual(len(re.findall(r"kill -9 \"\$p\" 2>/dev/null \|\| true; done\n +return_keys\n", text)), text.count("cleanup() {"))
 
 
 if __name__ == "__main__":

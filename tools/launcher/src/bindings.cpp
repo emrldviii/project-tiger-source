@@ -41,7 +41,7 @@ struct Extra {
 };
 const Extra kExtras[] = {
     {"triangle", "2"},        {"triangle", "grave"}, {"triangle", "mousewheelup"}, {"triangle", "mousewheeldown"},
-    {"touchpad_center", "m"}, {"cross", "enter"},    {"pad_up", "up"},             {"pad_down", "down"},
+    {"circle", "backspace"},  {"touchpad_center", "m"}, {"cross", "enter"},    {"pad_up", "up"},             {"pad_down", "down"},
     {"pad_left", "left"},     {"pad_right", "right"}, {"triangle", "kp8"},         {"circle", "kp6"},
     {"cross", "kp2"},         {"square", "kp4"},
 };
@@ -91,7 +91,7 @@ std::map<std::string, std::string> parseBindings(std::string_view ini) {
 
 std::string writeBindingsIni(const std::map<std::string, std::string>& keys) {
     std::string out =
-        "# Destiny PC key bindings. Written by Destiny.exe (Settings); change them there.\n"
+        "# Destiny PC key bindings. Written by the launcher (Settings, Keys); change them there.\n"
         "# Format: <controller control> = <key>. The mouse (look, fire, aim, menu clicks) and Esc are\n"
         "# handled by the game layer, not here. F8 reloads this file in game.\n\n";
     std::vector<std::string> used;
@@ -132,7 +132,7 @@ std::string writePromptLabelsIni(const std::map<std::string, std::string>& keys)
     // Icon codes measured on build 56578 (Settings > Button Layout names each control). Cross and
     // circle stay Enter and Esc: that is what they are in every menu, where most prompts appear.
     std::string out =
-        "# Keyboard labels for the game's button icons. Written by Destiny.exe (Settings) from the\n"
+        "# Keyboard labels for the game's button icons. Written by the launcher (Settings, Keys) from the\n"
         "# key bindings; an empty value leaves that icon as the game draws it.\n"
         "E000=Enter\nE001=Esc\n";
     out += "E002=" + key("reload") + "\n";     // square
@@ -142,6 +142,23 @@ std::string writePromptLabelsIni(const std::map<std::string, std::string>& keys)
     out += "E009=" + key("melee") + "\n";      // R1
     out += "E018=" + key("character") + "\n";  // Options
     return out;
+}
+
+std::vector<std::string> bindableKeys() {
+    std::vector<std::string> out;
+    for (char c = 'a'; c <= 'z'; ++c) out.emplace_back(1, c);
+    for (char c = '0'; c <= '9'; ++c) out.emplace_back(1, c);
+    for (char c = '0'; c <= '9'; ++c) out.push_back(std::string("kp") + c);
+    for (const Named& n : kLabels) {
+        const std::string_view name = n.name;
+        if (name != "delete" && name != "kpplus" && name != "kpminus") out.emplace_back(name);
+    }
+    return out;
+}
+
+bool bindableKey(std::string_view name) {
+    const std::vector<std::string> keys = bindableKeys();
+    return std::find(keys.begin(), keys.end(), name) != keys.end();
 }
 
 std::string keyNameFromVirtualKey(unsigned vk, bool extended) {

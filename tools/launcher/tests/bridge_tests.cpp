@@ -6,6 +6,7 @@
 #include <string>
 
 #include "d1l/json.h"
+#include "d1l/bindings.h"
 #include "d1l/ui_bridge.h"
 
 namespace {
@@ -209,6 +210,25 @@ int main() {
         for (const char* bad : {R"({"key":5})", R"({"key":null})", "{}"}) {
             EXPECT(parseClientAction(std::string(R"({"type":"settings/save-key","payload":)") + bad + "}").type == ActionType::Invalid);
         }
+        // The Keys page: every action needs a key that can be bound.
+        std::map<std::string, std::string> binds = parseBindings("");
+        const auto saveKeys = [&] {
+            std::string list;
+            for (const auto& [id, key] : binds) list += (list.empty() ? "\"" : ",\"") + id + "\":\"" + key + "\"";
+            return parseClientAction("{\"type\":\"settings/save-keys\",\"payload\":{\"keys\":{" + list + "}}}");
+        };
+        EXPECT(parseClientAction(R"({"type":"settings/get-keys"})").type == ActionType::GetKeys);
+        binds["jump"] = "sidebuttonback";
+        EXPECT(saveKeys().type == ActionType::SaveKeys && saveKeys().keys == binds);
+        EXPECT(has(encodeKeysMessage(binds, true, false, true, ""), R"("type":"state/keys")") && has(encodeKeysMessage(binds, true, false, true, ""), R"("key":"sidebuttonback")"));
+        for (const char* bad : {"f8", "delete", "", "leftbutton"}) {
+            binds["jump"] = bad;
+            EXPECT(saveKeys().type == ActionType::Invalid && saveKeys().keys.empty());
+        }
+        EXPECT(!has(encodeKeysMessage(binds, true, false, false, ""), "leftbutton"));  // a file edited by hand: the default is shown
+        binds.erase("jump");
+        EXPECT(saveKeys().type == ActionType::Invalid);
+        EXPECT(parseClientAction(R"({"type":"settings/save-keys","payload":{"keys":"q"}})").type == ActionType::Invalid);
         ServersSnapshot sv;
         sv.servers = Servers::Local;
         sv.guardian = "Ada_1";

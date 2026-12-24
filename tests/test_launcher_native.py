@@ -166,7 +166,7 @@ class NativePrepare(unittest.TestCase):
                 script(t / "native" / "d1native", '#!/bin/sh\necho "folder=$1 base=$D1_BASE"\n')
                 (t / "knobs").write_text("")
                 code = (f'set -euo pipefail\nD1_GAME="{t}/game"\n{pick}D1_EMU="{t}"\nD1_EMU_BIN="{t}/native/d1native-emu.sh"\nEMU_EXE="$D1_EMU_BIN"\n'
-                        'NET=lab; OFFSET=0; LAB_IP=10.77.0.2; pids=()\nclient_patch() { echo p.xml; }\nset_npid() { :; }\napply_language() { :; }\napply_emu_env() { :; }\n'
+                        'NET=lab; OFFSET=0; LAB_IP=10.77.0.2; pids=()\nclient_patch() { echo p.xml; }\nset_npid() { :; }\napply_language() { :; }\nlend_keys() { :; }\napply_emu_env() { :; }\n'
                         + HELPERS + start + f'start_emulator "{t}" "{t}/knobs"\nwait "$EMU_PID"\n')
                 r = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": str(t), "D1_PLAYER_NAME": "Tester"})
                 self.assertEqual(r.returncode, 0, r.stderr)
@@ -187,7 +187,7 @@ class NativePrepare(unittest.TestCase):
                 script(t / "d1native-emu.sh", '#!/bin/sh\necho "prompts=${D1_KBM_PROMPTS-none} size=${D1_RESOLUTION-none}"\n')
                 code = (f'set -euo pipefail\nD1_GAME="{t}/game"\nD1_UPDATE=""\nD1_SRC="{t}"\nD1_EMU="{t}"\nD1_EMU_BIN="{t}/d1native-emu.sh"\nEMU_EXE="$D1_EMU_BIN"\n'
                         f'NET=lab; OFFSET=0; LAB_IP=10.77.0.2; pids=()\n[[ -z "{native}" ]] || native_start=1\nclient_patch() {{ echo p.xml; }}\nset_npid() {{ :; }}\n'
-                        'apply_language() { :; }\nexport_discord_knobs() { :; }\n' + HELPERS + funcs + f'start_emulator "{t}" "{t}/knobs"\nwait "$EMU_PID"\n')
+                        'apply_language() { :; }\nlend_keys() { :; }\nexport_discord_knobs() { :; }\n' + HELPERS + funcs + f'start_emulator "{t}" "{t}/knobs"\nwait "$EMU_PID"\n')
                 r = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": str(t), **own})
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn(f"prompts={want}\n", (t / "emulator.log").read_text(), (native, own))

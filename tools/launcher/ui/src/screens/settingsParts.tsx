@@ -4,7 +4,7 @@
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 
-export const SETTINGS_TABS = [{ id: "display", label: "Display" }, { id: "controls", label: "Controls" }, { id: "game", label: "Game" }, { id: "servers", label: "Servers" }] as const;
+export const SETTINGS_TABS = [{ id: "display", label: "Display" }, { id: "controls", label: "Controls" }, { id: "keys", label: "Keys" }, { id: "game", label: "Game" }, { id: "servers", label: "Servers" }] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
 // What every settings page gets from the app.

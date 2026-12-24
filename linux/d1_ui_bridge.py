@@ -32,6 +32,8 @@ HANDLERS = {
     "settings/save-controls": "ui_save_controls",
     "settings/get-game": "ui_get_game",
     "settings/save-game": "ui_save_game",
+    "settings/get-keys": "ui_get_keys",
+    "settings/save-keys": "ui_save_keys",
     "settings/get-servers": "ui_get_servers",
     "settings/set-servers": "ui_set_servers",
     "settings/rename-guardian": "ui_rename_guardian",
@@ -109,6 +111,8 @@ def parse_action(text):
         return None, controls_problem(p)
     if kind == "settings/save-game" and not all(isinstance(p.get(k), bool) for k in GAME_KEYS):
         return None, "settings/save-game requires every Game setting"
+    if kind == "settings/save-keys" and not (isinstance(p.get("keys"), dict) and all(p["keys"].get(a[0]) in KEY_LABELS for a in KEY_ACTIONS)):
+        return None, "settings/save-keys requires a key that can be bound for every action"
     if kind == "settings/set-servers" and p.get("servers") not in ("hosted", "local"):
         return None, "settings/set-servers requires payload.servers of hosted or local"
     if kind == "settings/save-key" and not isinstance(p.get("key"), str):
@@ -398,6 +402,159 @@ def game_to_env(p):
     """The settings file lines for a checked settings/save-game payload, less Discord's (discord_lines in d1-launcher.py); "" removes the line."""
     return {"D1_LAUNCHER_NATIVE": "1" if p["native"] else "", "D1_LAUNCHER_TOWER_NPCS": "" if p["towerNpcs"] else "0",
             "D1_LAUNCHER_START_ITEMS": "1" if p["startItems"] else ""}
+
+
+# The key bindings: the launcher keeps them in <its folder>/input/ (KEY_FILES) and a start lends them to the emulator (lend_keys below). The
+# tables and the files' text are those of tools/launcher/src/bindings.cpp (a test compares them): (id, label, default key, pad controls).
+KEY_FILES = ("d1-pc.ini", "d1-kbm-prompts.ini")
+KEY_ACTIONS = (
+    ("forward", "Move forward", "w", ("axis_left_y_minus",)), ("back", "Move back", "s", ("axis_left_y_plus",)),
+    ("left", "Move left", "a", ("axis_left_x_minus",)), ("right", "Move right", "d", ("axis_left_x_plus",)),
+    ("jump", "Jump", "space", ("cross",)), ("sprint", "Sprint", "lshift", ("l3",)), ("crouch", "Crouch", "lctrl", ("circle",)),
+    ("reload", "Reload", "r", ("square",)), ("interact", "Interact (hold)", "e", ("square",)), ("melee", "Melee", "c", ("r1",)),
+    ("grenade", "Grenade", "q", ("l1",)), ("super", "Super", "f", ("l1", "r1")), ("switch", "Switch weapon", "1", ("triangle",)),
+    ("heavy", "Heavy weapon (hold)", "3", ("triangle",)), ("character", "Character screen", "i", ("options",)),
+    ("ghost", "Ghost / Director", "tab", ("touchpad_center",)))
+# Every key a binding can use, with its label. Not here: what the emulator and the game layer keep for themselves (bindings.h).
+KEY_LABELS = {
+    **{c: c.upper() for c in "abcdefghijklmnopqrstuvwxyz0123456789"}, **{f"kp{n}": f"Numpad {n}" for n in range(10)},
+    "lshift": "Left Shift", "rshift": "Right Shift", "lctrl": "Left Ctrl", "rctrl": "Right Ctrl", "lalt": "Left Alt", "ralt": "Right Alt",
+    "space": "Space", "tab": "Tab", "enter": "Enter", "capslock": "Caps Lock", "backspace": "Backspace", "insert": "Insert", "home": "Home",
+    "end": "End", "pgup": "Page Up", "pgdown": "Page Down", "up": "Up", "down": "Down", "left": "Left", "right": "Right", "grave": "`",
+    "minus": "-", "equals": "=", "lbracket": "[", "rbracket": "]", "backslash": "\\", "semicolon": ";", "apostrophe": "'", "comma": ",",
+    "period": ".", "slash": "/", "kpenter": "Numpad Enter", "kpasterisk": "Numpad *", "kpslash": "Numpad /", "kpperiod": "Numpad .",
+    "sidebuttonback": "Mouse 4", "sidebuttonforward": "Mouse 5", "mousewheelup": "Wheel Up", "mousewheeldown": "Wheel Down",
+    "mousewheelleft": "Wheel Left", "mousewheelright": "Wheel Right"}
+KEY_EXTRAS = (("triangle", "2"), ("triangle", "grave"), ("triangle", "mousewheelup"), ("triangle", "mousewheeldown"), ("circle", "backspace"),
+              ("touchpad_center", "m"), ("cross", "enter"), ("pad_up", "up"), ("pad_down", "down"), ("pad_left", "left"), ("pad_right", "right"),
+              ("triangle", "kp8"), ("circle", "kp6"), ("cross", "kp2"), ("square", "kp4"))
+KEYS_HEAD = """# Destiny PC key bindings. Written by the launcher (Settings, Keys); change them there.
+# Format: <controller control> = <key>. The mouse (look, fire, aim, menu clicks) and Esc are
+# handled by the game layer, not here. F8 reloads this file in game.
+
+"""
+KEYS_TAIL = """
+# Controller: any gamepad keeps working beside the keyboard
+triangle = triangle
+cross = cross
+square = square
+circle = circle
+l1 = l1
+l2 = l2
+l3 = l3
+r1 = r1
+r2 = r2
+r3 = r3
+options = options
+touchpad_center = back
+pad_up = pad_up
+pad_down = pad_down
+pad_left = pad_left
+pad_right = pad_right
+axis_left_x = axis_left_x
+axis_left_y = axis_left_y
+axis_right_x = axis_right_x
+axis_right_y = axis_right_y
+
+analog_deadzone = leftjoystick, 5, 127
+analog_deadzone = rightjoystick, 5, 127
+analog_deadzone = l2, 5, 127
+analog_deadzone = r2, 5, 127
+
+override_controller_color = false, 0, 0, 255
+"""
+
+
+def default_keys():
+    return {a[0]: a[2] for a in KEY_ACTIONS}
+
+
+def read_keys(folder):
+    """The launcher's own bindings (action id -> key name); the defaults for what the file in `folder` does not say or cannot be bound."""
+    keys = default_keys()
+    try:
+        with open(os.path.join(folder, KEY_FILES[0]), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                m = re.fullmatch(r"[^=]*=([^=]*?)# d1l:(.*)", line.rstrip("\n"))
+                if m and m[2].strip() in keys and m[1].strip() in KEY_LABELS:
+                    keys[m[2].strip()] = m[1].strip()
+    except OSError:
+        pass
+    return keys
+
+
+def keys_ini(keys):
+    used = [keys[a[0]] for a in KEY_ACTIONS]
+    return (KEYS_HEAD + "".join(f"{control} = {keys[a[0]]}    # d1l:{a[0]}\n" for a in KEY_ACTIONS for control in a[3]) +
+            "\n# Fixed extras of the layout (left out when a binding above uses the key)\n" +
+            "".join(f"{control} = {key}\n" for control, key in KEY_EXTRAS if key not in used) + KEYS_TAIL)
+
+
+def prompts_ini(keys):
+    label = lambda a: "" if KEY_LABELS[keys[a]] in "[]" else KEY_LABELS[keys[a]]      # brackets are the game layer's own marks
+    return ("# Keyboard labels for the game's button icons. Written by the launcher (Settings, Keys) from the\n"
+            "# key bindings; an empty value leaves that icon as the game draws it.\n"
+            f"E000=Enter\nE001=Esc\nE002={label('reload')}\nE003={label('switch')}\nE006=LMB\nE007=RMB\n"
+            f"E008={label('grenade')}\nE009={label('melee')}\nE018={label('character')}\n")
+
+
+def replace_file(path, data):
+    tmp = f"{path}.tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def save_keys(folder, keys):
+    """Keep `keys` in `folder`. Back at the defaults the files go away, so that a start changes nothing of the emulator's. Raises OSError."""
+    if keys == default_keys():
+        for name in KEY_FILES:
+            Path(folder, name).unlink(missing_ok=True)
+        return
+    os.makedirs(folder, exist_ok=True)
+    for name, text in zip(KEY_FILES, (keys_ini(keys), prompts_ini(keys))):
+        replace_file(os.path.join(folder, name), text.encode("utf-8"))
+
+
+def keys_message(keys, env, has_native, saved=False, error=""):
+    """The state/keys message (KeysState in messages.ts)."""
+    return message("state/keys", {
+        "actions": [{"id": a[0], "label": a[1], "key": keys[a[0]], "defaultKey": a[2]} for a in KEY_ACTIONS], "names": KEY_LABELS,
+        "pcLayout": env.get("D1_PC_LAYOUT", "") != "0", "native": has_native and env.get("D1_LAUNCHER_NATIVE") == "1", "saved": bool(saved), "error": sanitize(error)})
+
+
+def return_keys(input_config):
+    """Put back what lend_keys changed in the emulator's input_config, also after a start that was killed. An original comes back byte for byte;
+    a file that was not there goes away, unless it is no longer what the launcher wrote: then it is the player's (F10 in the game) and stays."""
+    for name in KEY_FILES:
+        file, before, added = (Path(input_config, name + s) for s in ("", ".before-launcher", ".added-by-launcher"))
+        if before.exists():
+            os.replace(before, file)
+        elif added.exists():
+            if file.exists() and file.read_bytes() == added.read_bytes():
+                file.unlink()
+        added.unlink(missing_ok=True)
+
+
+def lend_keys(folder, input_config):
+    """Before a start: the launcher's own key files, when there are any, go into the emulator's input_config until return_keys."""
+    return_keys(input_config)
+    for name in KEY_FILES:
+        try:
+            want = Path(folder, name).read_bytes()
+        except FileNotFoundError:
+            continue
+        file = Path(input_config, name)
+        os.makedirs(input_config, exist_ok=True)
+        if not file.exists():
+            replace_file(f"{file}.added-by-launcher", want)      # the note first: a kill in between leaves nothing behind
+        elif file.read_bytes() != want:
+            replace_file(f"{file}.before-launcher", file.read_bytes())
+        else:
+            continue
+        replace_file(str(file), want)
 
 
 def servers_message(servers, guardian, key_saved, rename_why="", notice="", error=""):
@@ -691,6 +848,12 @@ def game_copy_check(game, update, cache, pkg_tool, table, native=False):
     return "", warnings
 
 
+if __name__ == "__main__" and sys.argv[1:2] in (["lend-keys"], ["return-keys"]):      # the start scripts: lend-keys FOLDER INPUT_CONFIG; return-keys INPUT_CONFIG
+    try:
+        (lend_keys if sys.argv[1] == "lend-keys" else return_keys)(*sys.argv[2:])
+    except OSError as e:
+        sys.exit(f"{e.__class__.__name__}: {e.strerror}")
+    sys.exit(0)
 if __name__ == "__main__" and sys.argv[1:2] == ["copy"]:      # the start scripts: copy GAME UPDATE CACHE PKG_TOOL TABLE [native]; exit 3 = this copy cannot start
     stop, notes = game_copy_check(*sys.argv[2:7], native=sys.argv[7:] == ["native"])
     print(stop or "\n".join(notes))

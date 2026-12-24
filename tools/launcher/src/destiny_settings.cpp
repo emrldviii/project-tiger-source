@@ -176,7 +176,7 @@ void refreshAccountFields() {
 void load() {
     s.knobs = d1l::parseKnobs(d1lw::readFile(settingsPath()));
     applyValues(d1l::settingsFromKnobs(s.knobs));
-    s.keys = d1l::parseBindings(inputDir().empty() ? std::string() : d1lw::readFile(bindingsPath()));
+    s.keys = loadKeys();
     s.pcInfo = describePc();
     s.tester = d1l_wizard::testerMode();
     if (s.tester) {
@@ -258,19 +258,7 @@ std::string save() {
     }
     if (!ok) problems += "The settings file could not be written.\n";
 
-    // The keys: kept here. A session copies them into the emulator's input_config and puts the originals back
-    // at its end. Back at the defaults, the files here are removed so the session changes nothing.
-    if (!inputDir().empty()) {
-        if (s.keys == d1l::parseBindings("")) {
-            DeleteFileW(bindingsPath().c_str());
-            DeleteFileW(promptsPath().c_str());
-        } else {
-            d1lw::makeDirs(inputDir());
-            if (!d1lw::writeFile(bindingsPath(), d1l::writeBindingsIni(s.keys)) || !d1lw::writeFile(promptsPath(), d1l::writePromptLabelsIni(s.keys))) {
-                problems += "The key bindings could not be written.\n";
-            }
-        }
-    }
+    if (!inputDir().empty() && !saveKeys(s.keys)) problems += "The key bindings could not be written.\n";
     return problems;
 }
 
@@ -540,6 +528,23 @@ bool takeStartOverRequest() {
     const bool asked = s.startOverRequest;
     s.startOverRequest = false;
     return asked;
+}
+
+std::map<std::string, std::string> loadKeys() {
+    return d1l::parseBindings(inputDir().empty() ? std::string() : d1lw::readFile(bindingsPath()));
+}
+
+// Kept here: a session copies them into the emulator's input_config and puts the originals back at its end. Back at the defaults, the files here
+// are removed so the session changes nothing.
+bool saveKeys(const std::map<std::string, std::string>& keys) {
+    if (inputDir().empty()) return false;
+    if (keys == d1l::parseBindings("")) {
+        const auto gone = [](const std::wstring& file) { return DeleteFileW(file.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND; };
+        const bool bindings = gone(bindingsPath()), prompts = gone(promptsPath());
+        return bindings && prompts;
+    }
+    d1lw::makeDirs(inputDir());
+    return d1l::writeDurable(bindingsPath(), d1l::writeBindingsIni(keys)) && d1l::writeDurable(promptsPath(), d1l::writePromptLabelsIni(keys));
 }
 
 std::string savedGuardianName() {

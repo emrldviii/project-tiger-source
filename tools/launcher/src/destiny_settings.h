@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <map>
 #include <string>
 
 #include "imgui.h"
@@ -35,6 +36,9 @@ std::string guardianName();
 bool takeStartOverRequest();
 // The Guardian name the servers gave this key (account.json cache); "" when none is saved. Settings need not be open.
 std::string savedGuardianName();
+// The key bindings (action id -> key name) in the launcher's own files, and keeping them there; false when they could not be written.
+std::map<std::string, std::string> loadKeys();
+bool saveKeys(const std::map<std::string, std::string>& keys);
 // Reads the saved account again (after a rename went through).
 void refreshAccount();
 
