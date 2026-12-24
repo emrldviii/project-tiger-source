@@ -288,6 +288,7 @@ one unnamed cinematic (233). They play a video or launch another activity.
 |---|---|---|---|---|---|---|
 | Completion rewards (the activity's reward list) | yes | verified (manifest) | `D1_REWARDS=1`, `D1_STORE=1` | #311, #323, #327 | unit | Granted from scripted runs and `ActivityRun` only. Every item has a content index since #327. |
 | End-of-activity engram drops | partial | placeholder (level 15 or below: Uncommon 400‰; above: Rare 400‰, Legendary 100‰, Exotic 10‰) | `D1_REWARDS=1`, `D1_ACTIVITY_ENGRAMS=1` | #311, #1093 | unit | Rolls come from the time; the drop chances are placeholders. |
+| Engrams from killed enemies | partial | capture (44 Rare and 2 Legendary in 2,046 kills, build 51539) | `D1_REWARDS=1`, `D1_ENEMY_DROPS=1` | #1641 | unit; native on This PC with `all` (drop, pickup, decode) | Every enemy has the same chance; a teammate's kill drops nothing; one picked up with no engram slot free is lost at the next sign-in. Patrol enemies and two players not seen. |
 | Engram decryption | partial | verified (bucket, Uncommon → materials at 40); community (pools, class, minimum tier); placeholder (upgrade chance, fallback pool) | `D1_REWARDS=1` | #311 | unit | – |
 | Drop Light | partial | verified (caps 400 and 385, at-or-above rule, Rare 365, Exotic 400); community (Legendary 390, the basis); placeholder (spread, slow zone) | `D1_REWARDS=1` | #311 | unit | – |
 | Character Light | partial | community (DIM's weights) | – | #311 | unit | Read the client's own sum (`0x265EF0`). The lab Guardian is Light 385 throughout. |
