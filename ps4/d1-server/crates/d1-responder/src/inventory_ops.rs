@@ -161,7 +161,9 @@ pub fn transfer<S: PlayerStore + Clone>(s: &mut S, t: &Tables, chr: CharacterId,
 /// client's action block names a reward set per item, `data/social/items.tsv` `reward_set`, and
 /// the set's rewards are empty in the client). The sets below are the ones the dismantle note found
 /// by tier and bucket (the row comment is the set's most common tier); used only when
-/// `D1_DISMANTLE_PLACEHOLDER=1`. A sourced `D1_DISMANTLE_YIELDS` row always wins.
+/// `D1_DISMANTLE_PLACEHOLDER=1`. A sourced `D1_DISMANTLE_YIELDS` row always wins. Half of the game's gear
+/// names another set (Year 1 and event gear mostly): it gets its tier's row here
+/// (`rewards::currencies::dismantle_yield`).
 ///
 /// **Live rows** (`LIVE`) are what the Xbox 360 live servers (build 51539) credited for one
 /// dismantle of that tier in the 5 November Tower capture (`notes/d1-live-captures-patrol-tower-2026-11-06.md`,
@@ -184,6 +186,7 @@ pub const PLACEHOLDER_YIELDS: &[(i32, &[(u16, u32, u8)])] = &[
     (739, &[(4548, 3, 0x23), (1604, 3, 0x05), (869, 88, 0x1f)]),  // legendary weapons (LIVE, 1 seen)
     (728, &[(879, 1, 0x05)]),                                     // exotic armour (PLACEHOLDER)
     (737, &[(879, 1, 0x05)]),                                     // exotic weapons (PLACEHOLDER)
+    (732, &[(4548, 3, 0x23)]),                                    // legendary artifacts (PLACEHOLDER: the Marks of other gear)
     (1117, &[(869, 25, 0x1f)]),                                   // the Khvostov (PLACEHOLDER)
 ];
 
