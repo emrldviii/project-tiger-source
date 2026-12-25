@@ -99,7 +99,7 @@ it names unlicensed paths). Where this document differs, the difference is marke
 | `capturable` | `…, sense` (`{locked, lockStamp, owner, progressTenths?, resetStamp}`) | udt 6 (later) | |
 | `faction` | `…, faction` | udt 6 (later) | |
 | `safe_zone` | `…, inside` | udt 6 (later) | |
-| `interaction` | `names[]` (hashes), `key?`, `at?` | interaction incidents | who used it, and where he stood; an object with no import identifier has the empty name, and is the one that is open to him (`<object>.next_user()`) |
+| `interaction` | `names[]` (hashes), `key?`, `at?`, `class?` (the user's: 0 Titan, 1 Hunter, 2 Warlock) | interaction incidents | who used it, and where he stood; an object with no import identifier has the empty name, and is the one that is open to him (`<object>.next_user()`) |
 | `loot` | `materials[]` (hashes) | gather incidents | |
 | `hard_wipe` | none | the membership hard-wipe handshake completed | the running phase resets (`resetCurrentPhase`) |
 | `sandbox` | `args[]` (the words after `sandbox` in a control line) | `D1_SANDBOX=1` (#1150): `phase N`, `place SQUAD [COUNT]`, `clear SQUAD\|all`, `trigger NAME`, `list` | the named step, through BullShcript's own phase jump and row actions; a bad word logs one `sandbox:` line and changes nothing (`scale` stays in the host) |

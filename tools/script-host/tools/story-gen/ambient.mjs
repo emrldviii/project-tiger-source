@@ -66,6 +66,13 @@ export function groupsOf(bundle) {
   return { groups, excluded, loose };
 }
 
+// A public area's patrol beacons: rows `patrol_beacons[0..]`, one array.
+export function beaconsOf(bundle) {
+  const found = bundle.rows.filter((r) => r.typeId === 4 && /^patrol_beacons\[\d+\]$/.test(r.name ?? "")).map((r) => r.name);
+  if (!found.every((_, i) => found.includes(`patrol_beacons[${i}]`))) throw new Error("gap in patrol_beacons");
+  return found.length;
+}
+
 const kind = (world, g) => `${world}_group_${g.single ? "single" : g.squads}${g.watched ? "" : "_unwatched"}`;
 
 const HEAD = (file) => `${HDR}#\n# ${file}\n#\n`;
@@ -97,7 +104,16 @@ ${dead}
 `;
 }
 
-function bundleText(world, place, id, groups, regions) {
+const each = (n, line) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+const beaconText = (n) => `static_array<object, ${n}> patrol_beacons
+
+@startup()
+script sc_patrol_beacons():
+${each(n, (i) => `    patrol_beacons[${i}].create()`)}
+`;
+const BEACONS = "The beacons are there from the start, as the original's were in recorded missions of these areas (act_mars_m01_valley). They are the posts alone: what a player uses at one is the patrol's own (patrol_*).";
+
+function bundleText(world, place, id, groups, regions, beacons) {
   const hex = id.toString(16).padStart(8, "0");
   const scripts = groups.map((g) => `script sc_${g.name}():
     sleep_until_timeout(${g.name}.reached(), ${WAIT})  # open value, ours
@@ -106,11 +122,11 @@ function bundleText(world, place, id, groups, regions) {
         sleep_until(${g.name}.back())  # dead ${RETURN} s (open value, ours); monitored: no player in its volume
         ${g.name}.start()
 `);
-  return `${HEAD(`es\\${world}\\${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: ambient bundle 0x${hex}, ${groups.length} groups, ${groups.reduce((n, g) => n + g.squads, 0)} squads. ${LABELS}`)}
+  return `${HEAD(`es\\${world}\\${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: ambient bundle 0x${hex}, ${groups.length} groups, ${groups.reduce((n, g) => n + g.squads, 0)} squads${beacons ? `, ${beacons} patrol beacons` : ""}. ${LABELS}${beacons ? ` ${BEACONS}` : ""}`)}
 
 @activity_bundle(0x${hex})
 ${groups.map((g) => `${kind(world, g)} ${g.name}`).join("\n")}
-
+${beacons ? beaconText(beacons) : ""}
 @startup()
 script sc_ambient():
 ${groups.map((g) => `    ${g.name}.arm()`).join("\n")}
@@ -146,7 +162,7 @@ function unlisted(world, bundles) {
 
 function readme(world, place, bundles) {
   const count = (b) => b.groups.reduce((n, g) => n + g.squads, 0);
-  const row = (b) => `| ${b.regions.join(", ")} | \`0x${b.hex}\` | ${b.groups.map((g) => `${g.name} ${g.squads}`).join(", ")} | ${count(b)} |`;
+  const row = (b) => `| ${b.regions.join(", ")} | \`0x${b.hex}\` | ${b.groups.map((g) => `${g.name} ${g.squads}`).join(", ")} | ${count(b)} | ${b.beacons} |`;
   const out = bundles.flatMap((b) => b.excluded.map((x) => `| ${b.regions.join(", ")} | ${x.name} | ${x.squads} | ${x.why} |`));
   const loose = bundles.reduce((n, b) => n + b.loose, 0);
   const others = bundles.reduce((n, b) => n + b.groups.reduce((m, g) => m + g.others, 0), 0);
@@ -166,6 +182,8 @@ ${unlisted(world, bundles)}
 | Placing a group on a player or after ${WAIT} seconds; a group with no monitor row only after the wait | ours |
 | Placing a group again once every squad has been reported dead for ${RETURN} seconds (a group with a monitor row: and no player is in its volume) | ours |
 | ${WAIT} and ${RETURN} seconds (no row names a count or a time; the \`_respawn_timer\` rows carry no value) | open value (ours) |
+| The patrol beacons (\`patrol_beacons[..]\`), there from the start | row; the original created them so in recorded missions of these areas |
+| A beacon's terminal, what a player uses at the post | not here: the patrol's own world has it (\`patrol_*\`) |
 | Firing areas, squad groups, dropships and their paths, respawn timer rows | not written |
 
 The return needs the client's own squad reports (\`held_down\`): the activity host passes each member's udt 6 squad and
@@ -173,8 +191,8 @@ monitor counts to the instance's ambient run.
 
 ## Written
 
-| Slice set | Bundle | Groups and their squads | Squads |
-| --- | --- | --- | --- |
+| Slice set | Bundle | Groups and their squads | Squads | Beacons |
+| --- | --- | --- | --- | --- |
 ${bundles.filter((b) => b.groups.length).map(row).join("\n")}
 
 ## Left out
@@ -206,12 +224,12 @@ export function ambient() {
     for (const b of j.bundles) {
       const id = b.bundle >>> 0;
       const regions = j.slices.filter((s) => s.bundles.some((x) => x >>> 0 === id)).map((s) => s.slice_set);
-      const found = { ...groupsOf(b), regions, hex: id.toString(16).padStart(8, "0") };
+      const found = { ...groupsOf(b), beacons: beaconsOf(b), regions, hex: id.toString(16).padStart(8, "0") };
       if (!found.groups.length && !found.excluded.length && !found.loose) continue;
       bundles.push(found);
       if (!found.groups.length) continue;
       for (const g of found.groups) classes.set(kind(world, g), classText(world, g));
-      put(path.join(root, world, `bundle_${found.hex}.es`), bundleText(world, place, id, found.groups, regions));
+      put(path.join(root, world, `bundle_${found.hex}.es`), bundleText(world, place, id, found.groups, regions, found.beacons));
     }
     bundles.sort((a, b) => a.regions[0] - b.regions[0]);
     for (const [name, text] of classes) put(path.join(root, `${name}.esu`), text);

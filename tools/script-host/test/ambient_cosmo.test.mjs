@@ -13,7 +13,7 @@ import { findBullshcript, loadBullshcript } from "../src/bullshcript.mjs";
 import { IncidentTable } from "../src/incidents.mjs";
 import { ScriptSet, synthesiseLifetimeBinders } from "../src/scripts.mjs";
 import { ActivitySession, bundlesPathFor, readBundlesFile } from "../src/session.mjs";
-import { AMBIENT_WORLDS, RETURN, WAIT, groupsOf } from "../tools/story-gen/ambient.mjs";
+import { AMBIENT_WORLDS, RETURN, WAIT, beaconsOf, groupsOf } from "../tools/story-gen/ambient.mjs";
 
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../ps4/scripts/56578");
 
@@ -59,6 +59,8 @@ for (const world of Object.keys(AMBIENT_WORLDS)) {
       assert.deepEqual(step(WAIT - 1), [], `${where}: none before the wait is over`);
       assert.deepEqual(ids(step(RETURN + 60)), want, where);
       assert.deepEqual(messages.find((m) => m.type === "ready").unresolved, [], where);
+      const usable = messages.filter((m) => m.type === "rows").flatMap((m) => m.changes).filter((c) => c.kind === "object" && c.state.present && c.state.interactable?.enabled);
+      assert.equal(ids(usable).length, world === "ambient_cosmo_plaguelands" ? 0 : beaconsOf(tag), `${where}: its patrol beacons`);
       checked++;
     }
     assert.ok(checked > 0);

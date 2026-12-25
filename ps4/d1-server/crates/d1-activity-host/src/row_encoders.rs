@@ -25,7 +25,7 @@
 //! | cinematic (6) | `0x8080254D` | start (+0), change counter (+4), playing (+8) | `0x403140` setter; live start = stamp − 1 |
 //! | player trigger (29) | `0x80800463` | enabled (+0), arming (+4, 16 bits) | our armed images; live +4 changes |
 //! | squad (1) | `0x8080071E` | objective ref (+0), count (+0x2C/+0x30), generation (+0x44) | d1-squad-states.py layout; live objective ref |
-//! | player objective (32) | `0x80802A1B` | mode (+0), nav point (+0x60..), path bubble (+0x4C; we send the machine id, or none under `D1_AH_OBJECTIVE_NO_PATH_HINT`), and with `progress` the counter: current (+0x30), total (+0x34), source ref none (+0x38) | sensor_objective.rs (native divide16) |
+//! | player objective (32) | `0x80802A1B` | mode (+0), nav point (+0x60..) and its place (+0x50: where the marker goes while the client cannot find the nav point, 56578 `0x3d8a62`), path bubble (+0x4C; we send the machine id, or none under `D1_AH_OBJECTIVE_NO_PATH_HINT`), and with `progress` the counter: current (+0x30), total (+0x34), source ref none (+0x38) | sensor_objective.rs (native divide16) |
 //! | object (4) | `0x808007D9` | incarnation (+0), created (+8); with `D1_AH_SCRIPTS_INTERACTABLE` also the placement's interactable command (slot 0) and device command (slot 1) | blockers-2026-10-15 layout |
 //! | scoreboard (15) | `0x808008D0` | player row 0 stats, f32 at +0x20 + 4·column | the post-game scoreboard (kills 0, precision 18, deaths 22) |
 //! | sequence (5) | `0x808029A1` | start (+0, i32), step (+4, u8), target ref (+0x18) | 56578 apply `0x40CE50`/evaluator `0x40D000` (native, breach-sequences 31 Oct); the reference's move to +0x18 (final-build note); TU0 SequenceAuth [3] is the target |
@@ -282,9 +282,26 @@ pub const TAG_ZONE: u32 = 0x8080_06EB;
 /// An object a player can pick up and carry: an empty command beside the object's others (1 byte).
 pub const TAG_CARRY_COMMAND: u32 = 0x8080_063A;
 /// The marker an object has over it on the screen (the client's reader: 56578 0x3c89f0): `+0` a bool, it shows; `+4` the filter
-/// that says who sees it (none: everybody); `+0xC` an i8 and `+0x10` a name, both left as the content has them at -1 and the
-/// empty name; `+0x14` an i32, which marker (-1: the content's); `+0x18` and `+0x1C` two distances (0: the content's).
+/// that says who sees it (none: everybody); `+0xC` an i8, its kind (0 to 31), by which the HUD picks its picture (`0x3c838a`,
+/// `0x65c9a7`, `0xa6bb07`), and `+0x10` the name of a faction, whose emblem a marker of kind 18 has (`0xa7875e`, `0x54d000`), both
+/// left as they are at -1 and the empty name; `+0x14` an i32 the HUD has as a number of the mark's own (`0x3c853a`, `0xa78ded`;
+/// -1: as it is); `+0x18` and `+0x1C` two distances (0: the content's).
+///
+/// The kinds, seen one after the other over a patrol beacon (25 Dec 2026): 3, 4 and 18 (the beacons' own) a star in a circle, 13 a
+/// public event, 14 a shield, 15 a Ghost, 16 a diamond in four arrows, 17 a triangle, 21 a ring, 5 to 9, 19, 22, 26, 27, 30 and 31
+/// others, 29 an empty diamond; no picture for the rest.
+///
+/// With kind 18 the number is the kind of patrol mission. Seen the same way: 0 a star in a filled circle, 1 a star in a ring, 2 a
+/// diamond in four arrows (kill), 4 a triangle (collect), 5 a Ghost (scan), 6 a compass (survey), 7 two Ghosts, 8 a clock, 9 a IX,
+/// 10 a skull in four arrows, 11 and 12 the halves of a ring, 13 SIVA's sign (quarantine); 3 was not in the recording, 14 to 20 empty.
 pub const TAG_MARKER_COMMAND: u32 = 0x8080_2BA1;
+/// Where a player objective's value has a number the HUD's entry for it takes (56578 `0x40b01c` -> `0x992346`), 0 where nothing is
+/// told. Ours, by its likeness to the marker's: the kind of patrol mission, for the picture beside the text.
+pub const OBJECTIVE_PATROL: usize = 0x2C4;
+/// Where an objective's first waypoint stands, three floats: its place while the nav point's area is not loaded.
+const OBJECTIVE_PLACE: usize = 0x50;
+/// And which of its definition's directives (title, text, look of the counter: 20 bytes each) it shows, 0 the first (56578 `0x40ae6d`).
+pub const OBJECTIVE_DIRECTIVE: usize = 0x0C;
 /// What the client reports of a carried object, a component of the object's B: a bool (somebody has it), the holder's
 /// key after it.
 pub const TAG_CARRY_STATE: u32 = 0x8080_0478;
@@ -746,12 +763,8 @@ pub fn set_object_commands(image: &mut [u8], cmds: &[Value]) -> bool {
             put_u32(image, at, TAG_DEVICE_COMMAND);
             put_device_payload(image, at + 0x10, ch);
         } else if let Some(m) = c.get("marker") {
-            put_u32(image, at, TAG_MARKER_COMMAND);
-            image[at + 0x10] = u8::from(m.get("shown").and_then(Value::as_bool).unwrap_or(false));
-            put_ref(image, at + 0x14, None);
-            image[at + 0x1C] = 0xFF;
-            put_u32(image, at + 0x20, NONE_HASH);
-            put_u32(image, at + 0x24, m.get("which").and_then(Value::as_i64).unwrap_or(-1) as i32 as u32);
+            let shown = m.get("shown").and_then(Value::as_bool).unwrap_or(false);
+            put_marker_command(image, at, shown, -1, NONE_HASH, m.get("which").and_then(Value::as_i64).unwrap_or(-1) as i32);
         } else {
             put_u32(image, at, if c.get("carry").is_some() { TAG_CARRY_COMMAND } else { u32::MAX });
         }
@@ -778,6 +791,29 @@ pub fn set_interactable_commands(image: &mut [u8], mode: i8, filter: Option<Mapp
     put_u32(image, second, TAG_DEVICE_COMMAND);
     put_device_payload(image, second + 0x10, device);
     true
+}
+
+/// Beside an interactable placement's two commands ([`set_interactable_commands`]) a third: its marker, shown to everybody or to
+/// nobody, of the kind `kind`, with a faction's emblem and a number ([`TAG_MARKER_COMMAND`]; -1, the empty name and -1: as they
+/// were). False when the image is too short.
+pub fn set_marker(image: &mut [u8], shown: bool, kind: i8, faction: u32, number: i32) -> bool {
+    let at = COMMAND_FIRST + 2 * COMMAND_STRIDE;
+    if image.len() < at + COMMAND_STRIDE {
+        return false;
+    }
+    put_u32(image, COMMAND_COUNT, 3);
+    image[at..at + COMMAND_STRIDE].fill(0);
+    put_marker_command(image, at, shown, kind, faction, number);
+    true
+}
+
+fn put_marker_command(image: &mut [u8], at: usize, shown: bool, kind: i8, faction: u32, number: i32) {
+    put_u32(image, at, TAG_MARKER_COMMAND);
+    image[at + 0x10] = u8::from(shown);
+    put_ref(image, at + 0x14, None);
+    image[at + 0x1C] = kind as u8;
+    put_u32(image, at + 0x20, faction);
+    put_u32(image, at + 0x24, number as u32);
 }
 
 /// ⭐ An object filter image (`0x80800750`, 400 bytes) of "players holding one of these activity
@@ -1108,6 +1144,8 @@ pub struct RowEncoders {
     interactable: bool,
     /// [`loot_rows_knob`].
     pub(crate) loot_rows: bool,
+    /// The activity is a patrol with its beacons' missions, which need loot rows.
+    pub(crate) patrol_loot: bool,
     /// [`device_rows_knob`].
     pub(crate) device_rows: bool,
     /// An object's timer goes out: [`object_countdown_knob`], or the row knobs (the plates of the raid run on it).
@@ -1194,6 +1232,7 @@ impl RowEncoders {
             objective_incoming_mode: objective_incoming_mode_from(std::env::var("D1_AH_OBJECTIVE_INCOMING_MODE").ok().as_deref()),
             interactable: std::env::var("D1_AH_SCRIPTS_INTERACTABLE").is_ok_and(|v| v.trim() == "1"),
             loot_rows: loot_rows_knob(),
+            patrol_loot: false,
             device_rows: device_rows_knob(),
             object_countdown: object_countdown_knob(),
             countdown_wanted: object_countdown_knob(),
@@ -1626,7 +1665,7 @@ impl RowEncoders {
                 if let Some(e) = expect(KIND_PLAYER_OBJECTIVE) {
                     return e;
                 }
-                self.note_fields(kind, state, &["state", "navPoints", "progress"]);
+                self.note_fields(kind, state, &["state", "navPoints", "progress", "banner", "patrol", "directive"]);
                 // PlayerObjectiveStage: None 0, Incoming 1, Active 2, Complete 3, Failed 4.
                 // 56578 mode 1 shows the NEW MISSION banner with the title, 3 the title alone
                 // (native divide16). Incoming → 1 and Active → 3 is our reading of those; the
@@ -1634,10 +1673,13 @@ impl RowEncoders {
                 // Incoming goes out as mode 2 instead: what the live host sent on build 51539
                 // (an observation of another build, not a decoded 56578 fact): every objective
                 // went 0 → 2 → 3 → 0, 3 following 2 by 20 ticks, mode 1 never. Under test on 56578.
+                // Mode 4 is the HUD's "complete" (56578 `0x991cb9`, `0x991e85`: it queues the notice of it, for a patrol's
+                // objective as well; the display keeps that state 5 s, `0xa714e8`). A script asks for it with `banner`.
                 let stage = state.get("state").and_then(Value::as_u64).unwrap_or(0);
                 let mode = match stage {
                     1 => self.objective_incoming_mode,
                     2 => 3,
+                    3 if state.get("banner").and_then(Value::as_bool).unwrap_or(false) => 4,
                     _ => return with_a(TAG_PLAYER_OBJECTIVE, d1_oracle::sensor_objective::cleared()),
                 };
                 let nav = state
@@ -1656,6 +1698,14 @@ impl RowEncoders {
                             };
                         image[0] = mode;
                         image[0x64] = n.kind;
+                        // Its place, if the script side knows it. The client takes the nav point's own while its area is
+                        // loaded, and this one until then (56578 0x3d8a62): left zero, the marker stood at the world's
+                        // origin (a Taken hunt on Venus: under the Citadel).
+                        let point = state.pointer("/navPoints/0");
+                        for (i, axis) in ["x", "y", "z"].into_iter().enumerate() {
+                            let at = point.and_then(|p| p.get(axis)).and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                            put_u32(&mut image, OBJECTIVE_PLACE + 4 * i, at.to_bits());
+                        }
                         image
                     }
                     _ => {
@@ -1687,13 +1737,19 @@ impl RowEncoders {
                         put_ref(&mut image, 0x38, None);
                     }
                 }
+                if let Some(patrol) = state.get("patrol").and_then(Value::as_i64).filter(|_| image.len() >= OBJECTIVE_PATROL + 4) {
+                    put_u32(&mut image, OBJECTIVE_PATROL, patrol as u32);
+                }
+                if let Some(directive) = state.get("directive").and_then(Value::as_u64).and_then(|d| u32::try_from(d).ok()) {
+                    put_u32(&mut image, OBJECTIVE_DIRECTIVE, directive);
+                }
                 with_a(TAG_PLAYER_OBJECTIVE, image)
             }
             "object" => {
                 if let Some(e) = expect(KIND_OBJECT) {
                     return e;
                 }
-                let known: &[&str] = if self.interactable { &["incarnation", "present", "device", "interactable", "countdown", "objectTimer"] } else { &["incarnation", "present", "device", "countdown", "objectTimer"] };
+                let known: &[&str] = if self.interactable { &["incarnation", "present", "device", "interactable", "countdown", "objectTimer", "icon", "marker", "markerFaction", "markerNumber"] } else { &["incarnation", "present", "device", "countdown", "objectTimer"] };
                 self.note_fields_rows(kind, state, known, &["commands"]);
                 // D1_AH_SCRIPTS_INTERACTABLE: the placement's mission-interactable command, from
                 // the script's own set_enabled_player_filter / set_disabled_player_filter / enable_all_players / clear.
@@ -1760,6 +1816,12 @@ impl RowEncoders {
                     }
                     if !set_interactable_commands(&mut image, mode, filter, stamp, channels) {
                         return Encoded::Unsupported("the object image is too short for its command list".into());
+                    }
+                    let (kind, shown) = (state.get("icon").and_then(Value::as_i64), state.get("marker").and_then(Value::as_bool));
+                    if kind.is_some() || shown.is_some() {
+                        let faction = state.get("markerFaction").and_then(Value::as_u64).unwrap_or(u64::from(NONE_HASH)) as u32;
+                        let number = state.get("markerNumber").and_then(Value::as_i64).unwrap_or(-1) as i32;
+                        set_marker(&mut image, shown.unwrap_or(true), kind.unwrap_or(-1) as i8, faction, number);
                     }
                     if let Some(f) = filter {
                         let filter_key = RowKey { group: f.group, kind: f.kind, index: f.index };
@@ -2217,7 +2279,7 @@ impl RowEncoders {
                 image[6] = u8::from(state.get("snap").and_then(Value::as_bool).unwrap_or(false));
                 with_a(TAG_DEVICE_ROW, image)
             }
-            "loot" if self.loot_rows => {
+            "loot" if self.loot_rows || self.patrol_loot => {
                 if let Some(e) = expect(KIND_LOOT) {
                     return e;
                 }
@@ -3344,6 +3406,19 @@ mod tests {
     }
 
     #[test]
+    fn a_nav_points_place_goes_out_with_it() {
+        let k = RowKey { group: 0x992B_B471, kind: 32, index: 7 };
+        let at = |x: f32, y: f32, z: f32| {
+            let state = json!({"state": 2, "navPoints": [{"ref": {"bundle": 0x992B, "typeId": 0x2C, "typeIndex": 52}, "x": x, "y": y, "z": z}]});
+            image(&RowEncoders::new().encode(k, "playerObjective", &state, None, CTX, &map)).to_vec()
+        };
+        let (none, some) = (at(0.0, 0.0, 0.0), at(10.5, -20.25, 30.75));
+        let place: Vec<f32> = some[0x50..0x60].chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        assert_eq!(place, [10.5, -20.25, 30.75, 1.0]);
+        assert_eq!((&some[..0x50], &some[0x5C..]), (&none[..0x50], &none[0x5C..]), "nothing else changes");
+    }
+
+    #[test]
     fn the_no_nav_knob_sends_the_objective_without_its_nav_point() {
         // #805: with D1_AH_OBJECTIVE_NO_NAV=1 an objective naming a nav point goes out as one with no navPoints.
         let k = RowKey { group: 0x992B_B471, kind: 32, index: 7 };
@@ -3733,6 +3808,47 @@ mod tests {
         assert_eq!(u32le(&dev, 0x70), 0x8080_279A);
         assert_eq!(u32le(&dev, 0x80 + 0x18), 3, "channel 2's counter");
         assert_eq!(f32::from_le_bytes(dev[0x80 + 0x20..0x80 + 0x24].try_into().unwrap()), 1.0);
+    }
+
+    /// A patrol beacon's icon: the marker command after the two of the placement. A patrol's objective done: mode 4, with what
+    /// it had; a mission's, without `banner`, is taken off as before.
+    #[test]
+    fn a_placements_marker_has_its_kind_and_an_objective_can_be_shown_complete() {
+        let mut e = RowEncoders::new();
+        e.set_interactable(true);
+        let mut state = json!({"incarnation": 1, "present": true, "interactable": {"enabled": true, "used": {"stamp": 0, "value": false}}});
+        let plain = image(&e.encode(PLACEMENT, "object", &state, None, CTX, &map_filter)).to_vec();
+        state["icon"] = json!(15);
+        let img = image(&e.encode(PLACEMENT, "object", &state, None, CTX, &map_filter)).to_vec();
+        assert_eq!((u32le(&plain, 0x20), u32le(&img, 0x20), u32le(&img, 0xB0)), (2, 3, TAG_MARKER_COMMAND));
+        assert_eq!(img[0x30..0xB0], plain[0x30..0xB0], "the interactable and the device stay");
+        assert_eq!((img[0xC0], img[0xCC], u32le(&img, 0xD0), u32le(&img, 0xD4)), (1, 15, NONE_HASH, u32::MAX));
+        assert_eq!(&img[0xC4..0xCC], &[0xC5, 0x9D, 0x1C, 0x81, 0xFF, 0, 0xFF, 0xFF], "everybody sees it");
+        state["marker"] = json!(false);
+        let off = image(&e.encode(PLACEMENT, "object", &state, None, CTX, &map_filter)).to_vec();
+        assert_eq!((off[0xC0], off[0xCC]), (0, 15), "not on the screen, its kind as it was");
+        (state["markerFaction"], state["markerNumber"]) = (json!(FLAG), json!(3));
+        let emblem = image(&e.encode(PLACEMENT, "object", &state, None, CTX, &map_filter)).to_vec();
+        assert_eq!((u32le(&emblem, 0xD0), u32le(&emblem, 0xD4)), (FLAG, 3));
+        for k in ["markerFaction", "markerNumber"] {
+            state.as_object_mut().unwrap().remove(k);
+        }
+        state.as_object_mut().unwrap().remove("icon");
+        state["marker"] = json!(true);
+        let on = image(&e.encode(PLACEMENT, "object", &state, None, CTX, &map_filter)).to_vec();
+        assert_eq!((u32le(&on, 0x20), on[0xC0], on[0xCC]), (3, 1, 0xFF), "back, of the content's own kind");
+        let k = RowKey { group: FILTER_GROUP, kind: 32, index: 7 };
+        let mut said = |state: Value| image(&e.encode(k, "playerObjective", &state, None, CTX, &map_filter)).to_vec();
+        let running = said(json!({"state": 2, "navPoints": [], "progress": {"current": 20, "total": 20}}));
+        let done = said(json!({"state": 3, "navPoints": [], "progress": {"current": 20, "total": 20}, "banner": true}));
+        assert_eq!((running[0], done[0]), (3, 4));
+        assert_eq!(done[1..], running[1..]);
+        let survey = said(json!({"state": 2, "navPoints": [], "progress": {"current": 20, "total": 20}, "patrol": 6}));
+        assert_eq!((u32le(&running, OBJECTIVE_PATROL), u32le(&survey, OBJECTIVE_PATROL)), (0, 6));
+        assert_eq!((&survey[..OBJECTIVE_PATROL], &survey[OBJECTIVE_PATROL + 4..]), (&running[..OBJECTIVE_PATROL], &running[OBJECTIVE_PATROL + 4..]));
+        assert_eq!(said(json!({"state": 3, "navPoints": []})), d1_oracle::sensor_objective::cleared());
+        let race = said(json!({"state": 2, "navPoints": [], "progress": {"current": 20, "total": 20}, "directive": 11}));
+        assert_eq!((race[OBJECTIVE_DIRECTIVE], &race[..OBJECTIVE_DIRECTIVE], &race[OBJECTIVE_DIRECTIVE + 1..]), (11, &running[..OBJECTIVE_DIRECTIVE], &running[OBJECTIVE_DIRECTIVE + 1..]));
     }
 
     /// `enable_all_players()`: mode 2 with the none reference; `clear()`: mode 1 and the next stamp.

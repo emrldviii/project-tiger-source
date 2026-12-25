@@ -14,6 +14,8 @@ A run starts only in a region that has a public list. Written regions with one: 
 | Placing a group on a player or after 20 seconds; a group with no monitor row only after the wait | ours |
 | Placing a group again once every squad has been reported dead for 120 seconds (a group with a monitor row: and no player is in its volume) | ours |
 | 20 and 120 seconds (no row names a count or a time; the `_respawn_timer` rows carry no value) | open value (ours) |
+| The patrol beacons (`patrol_beacons[..]`), there from the start | row; the original created them so in recorded missions of these areas |
+| A beacon's terminal, what a player uses at the post | not here: the patrol's own world has it (`patrol_*`) |
 | Firing areas, squad groups, dropships and their paths, respawn timer rows | not written |
 
 The return needs the client's own squad reports (`held_down`): the activity host passes each member's udt 6 squad and
@@ -21,11 +23,11 @@ monitor counts to the instance's ambient run.
 
 ## Written
 
-| Slice set | Bundle | Groups and their squads | Squads |
-| --- | --- | --- | --- |
-| 8 | `0xc91e47bb` | pf_simple_accel_hco 1, pf_simple_crater_ridge 1, pf_simple_int_back_a 1, pf_simple_int_back_b 1, pf_simple_int_front 2, pf_simple_loiter_left 1, pf_simple_loiter_right 1, pf_simple_loiter_stealth 1, pf_simple_north_dome_a 1, pf_simple_north_ridge 1, pf_simple_west 1, pf_simple_wisdom_bouncers 1 | 13 |
-| 16 | `0xbb01bfea` | pf_dropship_henge 1, pf_dropship_ledge 1, pf_dropship_village 1, pf_encounter_simple_henge_wave1_a 2, pf_encounter_simple_henge_wave1_b 2, pf_simple_bridge 2, pf_simple_gate 2, pf_simple_hall_bouncers 2, pf_simple_maw 2, pf_simple_ridge 2, pf_simple_village_anchor_a 1, pf_simple_village_deck_a 1, pf_simple_village_sniper_rear 1 | 20 |
-| 48 | `0xc4e501ec` | sp_dropship_tower 1, sp_simple_commtower_main 1, sp_simple_crossroads_big 1, sp_simple_crossroads_small 1, sp_simple_defense_large 1, sp_simple_defense_small 1, sp_simple_dome 1, sp_simple_edge 1, sp_simple_hab_1f 1, sp_simple_hab_2f 2, sp_simple_hab_outer 1, sp_simple_hab_support 1, sp_simple_loot_hab 1, sp_simple_loot_tower 1, sp_simple_lz_lurkers 1, sp_simple_tower_hill 1, sp_simple_tower_large 1, sp_simple_tower_small 1, sp_simple_tower_sniper 1 | 20 |
+| Slice set | Bundle | Groups and their squads | Squads | Beacons |
+| --- | --- | --- | --- | --- |
+| 8 | `0xc91e47bb` | pf_simple_accel_hco 1, pf_simple_crater_ridge 1, pf_simple_int_back_a 1, pf_simple_int_back_b 1, pf_simple_int_front 2, pf_simple_loiter_left 1, pf_simple_loiter_right 1, pf_simple_loiter_stealth 1, pf_simple_north_dome_a 1, pf_simple_north_ridge 1, pf_simple_west 1, pf_simple_wisdom_bouncers 1 | 13 | 3 |
+| 16 | `0xbb01bfea` | pf_dropship_henge 1, pf_dropship_ledge 1, pf_dropship_village 1, pf_encounter_simple_henge_wave1_a 2, pf_encounter_simple_henge_wave1_b 2, pf_simple_bridge 2, pf_simple_gate 2, pf_simple_hall_bouncers 2, pf_simple_maw 2, pf_simple_ridge 2, pf_simple_village_anchor_a 1, pf_simple_village_deck_a 1, pf_simple_village_sniper_rear 1 | 20 | 3 |
+| 48 | `0xc4e501ec` | sp_dropship_tower 1, sp_simple_commtower_main 1, sp_simple_crossroads_big 1, sp_simple_crossroads_small 1, sp_simple_defense_large 1, sp_simple_defense_small 1, sp_simple_dome 1, sp_simple_edge 1, sp_simple_hab_1f 1, sp_simple_hab_2f 2, sp_simple_hab_outer 1, sp_simple_hab_support 1, sp_simple_loot_hab 1, sp_simple_loot_tower 1, sp_simple_lz_lurkers 1, sp_simple_tower_hill 1, sp_simple_tower_large 1, sp_simple_tower_small 1, sp_simple_tower_sniper 1 | 20 | 4 |
 
 ## Left out
 

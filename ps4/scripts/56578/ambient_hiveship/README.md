@@ -14,6 +14,8 @@ A run starts only in a region that has a public list. Written regions with one: 
 | Placing a group on a player or after 20 seconds; a group with no monitor row only after the wait | ours |
 | Placing a group again once every squad has been reported dead for 120 seconds (a group with a monitor row: and no player is in its volume) | ours |
 | 20 and 120 seconds (no row names a count or a time; the `_respawn_timer` rows carry no value) | open value (ours) |
+| The patrol beacons (`patrol_beacons[..]`), there from the start | row; the original created them so in recorded missions of these areas |
+| A beacon's terminal, what a player uses at the post | not here: the patrol's own world has it (`patrol_*`) |
 | Firing areas, squad groups, dropships and their paths, respawn timer rows | not written |
 
 The return needs the client's own squad reports (`held_down`): the activity host passes each member's udt 6 squad and
@@ -21,11 +23,11 @@ monitor counts to the instance's ambient run.
 
 ## Written
 
-| Slice set | Bundle | Groups and their squads | Squads |
-| --- | --- | --- | --- |
-| 8 | `0x4e8d6ed0` | sp_enc_ca_champ_fill 1, sp_enc_ca_champ_w_b 1, sp_enc_ca_plateau_a 3, sp_enc_ca_plateau_b 1, sp_enc_ca_plateau_c 2, sp_enc_ca_plateau_d 1, sp_enc_ca_plateau_e 1, sp_enc_ca_ribs_a 1, sp_enc_ca_rift_a 2, sp_enc_ca_rift_b 2, sp_enc_ca_rift_c 1, sp_enc_hi_bowl_a 2, sp_enc_hi_champ_fill 1, sp_enc_hi_champ_main 1, sp_enc_hi_champ_w_a 1, sp_enc_hi_champ_w_b 1, sp_enc_hi_harass_a 1, sp_enc_hi_harass_b 1, sp_enc_hi_harass_c 2, sp_enc_hi_plateau_a 4, sp_enc_hi_plateau_b 2, sp_enc_hi_ribs_a 1, sp_enc_hi_ribs_b 1, sp_enc_hi_rift_a 2, sp_enc_hi_rift_b 2 | 38 |
-| 72 | `0x189e3872` | sp_amb_chamber_a 3, sp_amb_drop_e_w_a 1, sp_amb_drop_e_w_b 1, sp_amb_drop_n_s_a 1, sp_amb_drop_n_s_b 1, sp_amb_drop_s_n_a 1, sp_amb_drop_s_n_b 1, sp_amb_drop_w_e_a 1, sp_amb_drop_w_e_b 1, sp_amb_grub_a 2, sp_amb_moth_a 2, sp_amb_tb_bridge_a 1, sp_amb_tb_ent_a 1, sp_amb_tb_ent_b 1, sp_amb_tb_plat_a 1, sp_amb_tw_bridge_a 1, sp_amb_tw_ent_a 1, sp_amb_tw_ent_b 1 | 22 |
-| 152 | `0x40d0d5a7` | sp_enc_ca_hilltop_l_a 1, sp_enc_ca_hilltop_mid_a 1, sp_enc_ca_hilltop_r_a 1, sp_enc_ca_hilltop_roam_a 1, sp_enc_ca_hilltop_snipe_a 1, sp_enc_ca_hilltop_snipe_b 1, sp_enc_ca_pat_a 1, sp_enc_ca_pat_b 1, sp_enc_hi_b_ent_a 2, sp_enc_hi_guard_a 4, sp_enc_hi_hill_a 2, sp_enc_hi_hill_l_a 1, sp_enc_hi_rampart_a 2, sp_enc_hi_stairs_a 1 | 20 |
+| Slice set | Bundle | Groups and their squads | Squads | Beacons |
+| --- | --- | --- | --- | --- |
+| 8 | `0x4e8d6ed0` | sp_enc_ca_champ_fill 1, sp_enc_ca_champ_w_b 1, sp_enc_ca_plateau_a 3, sp_enc_ca_plateau_b 1, sp_enc_ca_plateau_c 2, sp_enc_ca_plateau_d 1, sp_enc_ca_plateau_e 1, sp_enc_ca_ribs_a 1, sp_enc_ca_rift_a 2, sp_enc_ca_rift_b 2, sp_enc_ca_rift_c 1, sp_enc_hi_bowl_a 2, sp_enc_hi_champ_fill 1, sp_enc_hi_champ_main 1, sp_enc_hi_champ_w_a 1, sp_enc_hi_champ_w_b 1, sp_enc_hi_harass_a 1, sp_enc_hi_harass_b 1, sp_enc_hi_harass_c 2, sp_enc_hi_plateau_a 4, sp_enc_hi_plateau_b 2, sp_enc_hi_ribs_a 1, sp_enc_hi_ribs_b 1, sp_enc_hi_rift_a 2, sp_enc_hi_rift_b 2 | 38 | 3 |
+| 72 | `0x189e3872` | sp_amb_chamber_a 3, sp_amb_drop_e_w_a 1, sp_amb_drop_e_w_b 1, sp_amb_drop_n_s_a 1, sp_amb_drop_n_s_b 1, sp_amb_drop_s_n_a 1, sp_amb_drop_s_n_b 1, sp_amb_drop_w_e_a 1, sp_amb_drop_w_e_b 1, sp_amb_grub_a 2, sp_amb_moth_a 2, sp_amb_tb_bridge_a 1, sp_amb_tb_ent_a 1, sp_amb_tb_ent_b 1, sp_amb_tb_plat_a 1, sp_amb_tw_bridge_a 1, sp_amb_tw_ent_a 1, sp_amb_tw_ent_b 1 | 22 | 3 |
+| 152 | `0x40d0d5a7` | sp_enc_ca_hilltop_l_a 1, sp_enc_ca_hilltop_mid_a 1, sp_enc_ca_hilltop_r_a 1, sp_enc_ca_hilltop_roam_a 1, sp_enc_ca_hilltop_snipe_a 1, sp_enc_ca_hilltop_snipe_b 1, sp_enc_ca_pat_a 1, sp_enc_ca_pat_b 1, sp_enc_hi_b_ent_a 2, sp_enc_hi_guard_a 4, sp_enc_hi_hill_a 2, sp_enc_hi_hill_l_a 1, sp_enc_hi_rampart_a 2, sp_enc_hi_stairs_a 1 | 20 | 3 |
 
 ## Left out
 

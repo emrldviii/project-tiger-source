@@ -7581,8 +7581,12 @@ fn apply_kill_xp(s: &mut Store, elements: &mut Vec<(u64, Vec<u8>)>, total: u32) 
 /// A `kill` from the activity host: `D1_KILL_XP` x `count` to the character and its equipped items
 /// (the subclass included when it has a grid), then the profile and the items pushed.
 fn run_kill(m: &Mutex<Store>, count: u32) -> anyhow::Result<String> {
+    pay_xp(m, kill_xp()?.saturating_mul(count), &format!("kill XP ({count} kill(s))"))
+}
+
+/// `total` XP to the character and its equipped items, then the profile and the items pushed.
+fn pay_xp(m: &Mutex<Store>, total: u32, why: &str) -> anyhow::Result<String> {
     use crate::investment::snapshot::element as el;
-    let total = kill_xp()?.saturating_mul(count);
     let oracle = crate::vendor::oracle_path();
     let ops = crate::vendor::between_ops();
     let (object, payload, level_before) = {
@@ -7615,7 +7619,7 @@ fn run_kill(m: &Mutex<Store>, count: u32) -> anyhow::Result<String> {
             s.chr_mut().profile_object = Some(obj);
         }
         let g = apply_kill_xp(&mut s, &mut elements, total)?;
-        let what = format!("kill XP +{total} ({count} kill(s)): level {} -> {}, prestige {} -> {}, {} item(s)",
+        let what = format!("{why} +{total}: level {} -> {}, prestige {} -> {}, {} item(s)",
                            g.level_before, g.level_after, g.prestige_before, g.prestige_after, elements.len());
         let items = put_encoded(&mut s, &elements, &what);
         (what, items)
@@ -7739,6 +7743,7 @@ fn claim_in(s: &mut Store, claim: &d1_bap::loot::LootClaim, template: Option<&[u
         seed: None,
         source: Some("drop".into()),
         reputation: Vec::new(),
+        xp: 0,
         item: Some(remote::NamedItem::Hash(item)),
     };
     let index = remote::ResponderIndex::from_slots(&s.record.account.slots);
@@ -7993,8 +7998,15 @@ fn run_grant(m: &Mutex<Store>, g: &crate::rewards::remote::GrantCommand) -> anyh
         Some(source) if g.outcome == remote::GrantOutcome::Completed && !summary.retargeted && crate::investment::bounties::counts_on() => count_crucible(m, source),
         _ => String::new(),
     };
+    let paid = match g.xp {
+        0 => String::new(),
+        xp => match pay_xp(m, xp, "XP") {
+            Ok(w) => format!("; {w}"),
+            Err(e) => format!("; its {xp} XP NOT paid: {e:#}"),
+        },
+    };
     Ok(format!(
-        "{} for {:#018x}{}: {} currency line(s), {} item(s) ({} delivered), rules {:?}{completion}{counted}",
+        "{} for {:#018x}{}: {} currency line(s), {} item(s) ({} delivered), rules {:?}{completion}{counted}{paid}",
         summary.line,
         summary.character,
         if summary.retargeted { " (the grant named another key; D1_MP is off, one player per responder: applied to it)" } else { "" },
@@ -8236,6 +8248,21 @@ pub fn state_file_for(control: &Path) -> PathBuf {
     control.with_extension("state.json")
 }
 
+/// Each player's class (0 Titan, 1 Hunter, 2 Warlock) by his character's and his profile's SOID ([`Identity::named_by`]):
+/// `s`'s and every other player's this responder has open. A class nothing says is left out.
+fn classes(s: &Store) -> serde_json::Map<String, Value> {
+    let of = |s: &Store| {
+        let who = s.identity();
+        let c = s.chr();
+        let object = c.profile_object.clone().or_else(|| decoded(&crate::vendor::oracle_path(), "0x80801743", c.profile.as_ref()?).ok());
+        let class = guardian_class(object.as_deref())?;
+        Some([who.character, who.profile].map(|id| (format!("{id:#018x}"), Value::from(class))))
+    };
+    // `try_lock`: `s` may be one of them.
+    let others: Vec<_> = others().into_iter().filter_map(|m| m.try_lock().ok().and_then(|o| of(&o))).collect();
+    others.into_iter().chain(of(s)).flatten().collect()
+}
+
 /// What the activity host reads back: the signed-on character, its checkpoints (the `step` the
 /// host wrote, `checkpoints::parse_step`), its weekly loot lockouts and the last grants.
 pub fn state_json(s: &Store) -> Value {
@@ -8247,6 +8274,7 @@ pub fn state_json(s: &Store) -> Value {
         "account": format!("{:#018x}", s.record.account_soid),
         "character": format!("{:#018x}", s.character),
         "checkpoints": c.checkpoints.iter().map(|(a, cp)| (a.to_string(), Value::String(cp.step.clone()))).collect::<serde_json::Map<_, _>>(),
+        "classes": classes(s),
         "lockouts": c.lockouts.iter().map(|(a, l)| (a.to_string(), serde_json::json!(l))).collect::<serde_json::Map<_, _>>(),
         "grants": c.attributes.get(crate::rewards::remote::ATTR_GRANTS).cloned().unwrap_or(Value::Array(Vec::new())),
         "next_activity": c.next_activity.as_ref().map(|h| serde_json::json!({"activity": h.activity, "hash": h.hash, "from": h.from})),
@@ -8306,7 +8334,7 @@ fn take_commands(path: &Path) -> Option<String> {
 }
 
 /// Poll the control file once a second: each line is a [`Command`]; the file is renamed `.taken`.
-/// After each batch (and at the start) the store's state file is written for the activity host.
+/// After each batch, each other change of the store and at the start its state file is written for the activity host.
 fn start_control(path: PathBuf) {
     // `global()` calls this from inside its own `OnceLock` initialiser, so nothing here may touch the
     // store on this thread: `write_state` reads it through `global()`, and that re-entrant
@@ -8338,6 +8366,9 @@ fn merge_kills<'a>(commands: impl Iterator<Item = (&'a str, anyhow::Result<Comma
 }
 
 fn control_loop(path: PathBuf) {
+    // Another character, or a new one: the state file names his class before he joins an activity.
+    let now = || view(|s| (s.character, s.record.revision));
+    let mut written = now();
     loop {
         if let Some(text) = take_commands(&path) {
             let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
@@ -8348,6 +8379,10 @@ fn control_loop(path: PathBuf) {
                 }
             }
             write_state(&path);
+            written = now();
+        } else if now() != written {
+            write_state(&path);
+            written = now();
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
@@ -10452,6 +10487,11 @@ mod tests {
         s.set_lockout(15, "the-abyss", 2965);
         let v = state_json(&s);
         assert_eq!(v["character"], format!("{:#018x}", s.identity().character));
+        s.chr_mut().profile_object = Some(profile_object());
+        let class = guardian_class(s.chr().profile_object.as_deref());
+        let named = state_json(&s)["classes"].clone();
+        assert_eq!(named[format!("{:#018x}", s.identity().character)].as_u64(), class.map(u64::from));
+        assert_eq!(named[format!("{:#018x}", s.identity().profile)].as_u64(), class.map(u64::from));
         assert_eq!(v["checkpoints"]["15"], "1 the-bridge week=2965");
         assert_eq!(v["lockouts"]["15"]["the-abyss"], 2965);
         assert_eq!(state_file_for(Path::new("run/store-control.txt")), Path::new("run/store-control.state.json"));
@@ -11048,7 +11088,7 @@ mod tests {
     fn a_scripted_completed_grant_names_its_store_completion() {
         use crate::rewards::remote::{GrantCommand, GrantOutcome, GrantTarget};
         let g = |hash: u32, outcome, source: &str| GrantCommand {
-            target: GrantTarget::Key(1), activity_hash: hash, outcome, page: None, engrams: false, seed: None, source: Some(source.into()), reputation: Vec::new(), item: None,
+            target: GrantTarget::Key(1), activity_hash: hash, outcome, page: None, engrams: false, seed: None, source: Some(source.into()), reputation: Vec::new(), xp: 0, item: None,
         };
         assert_eq!(completion_index(&g(0x6E0D_AE89, GrantOutcome::Completed, "script")), Some(164), "A Guardian Rises");
         assert_eq!(completion_index(&g(0x6E0D_AE89, GrantOutcome::Incomplete, "script")), None);
@@ -11463,6 +11503,18 @@ mod tests {
             None => std::env::remove_var("D1_KILL_XP"),
         }
         let kill = take_loadout_push();
+        // A grant's `xp=` (a finished patrol mission) moves it as well.
+        let who = format!("{:#018x}", m.lock().unwrap().identity().character);
+        let grant = ["0x00000000", "completed", "stacks=3159615086:50", "xp=250", "source=patrol"];
+        let grant = crate::rewards::remote::parse(&[&[who.as_str()], &grant[..]].concat()).unwrap();
+        let rewards = std::env::var_os("D1_REWARDS");
+        std::env::set_var("D1_REWARDS", "1");
+        let paid = run_grant(m, &grant);
+        match rewards {
+            Some(v) => std::env::set_var("D1_REWARDS", v),
+            None => std::env::remove_var("D1_REWARDS"),
+        }
+        let mission = take_loadout_push();
         let still = card_follows_xp();
         let none = take_loadout_push();
         let up = run_command(Command::Complete(168));
@@ -11483,6 +11535,8 @@ mod tests {
         same_but_bar[PEER_LEVEL_PART_AT..PEER_LEVEL_PART_AT + 4].fill(0);
         assert_eq!(same_but_bar, first, "nothing but the bar changes");
         assert_eq!(part(&object(&kill.expect("three kills move the bar").0)), 150.0 / 900.0);
+        assert!(paid.as_ref().unwrap().contains("XP +250: level 1 -> 1"), "{paid:?}");
+        assert_eq!(part(&object(&mission.expect("so does a patrol mission").0)), 400.0 / 900.0);
         assert!(!still.unwrap() && none.is_none(), "no XP: nothing is sent");
         let peer = object(&pushed.expect("the level-up's cards").0);
         assert!(level.unwrap() > 1);

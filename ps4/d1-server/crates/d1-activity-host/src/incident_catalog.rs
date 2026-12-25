@@ -51,6 +51,9 @@ pub mod known {
     pub const GATHER_MATERIAL: Known = Known { index: 1851, hash: 0x7A0F_D954, name: "gather_material" };
     pub const GATHER_QUEST_ITEM: Known = Known { index: 3642, hash: 0xED63_9013, name: "" };
 
+    /// The client's own, whenever its player dances, waves, sits or points (seen from 56578 clients).
+    pub const EMOTE: Known = Known { index: 2792, hash: 0xB60E_BD27, name: "emote" };
+
     /// D1_AH_HARD_WIPE: the host's wipe incidents (private capture analysis, not in the repository: 51539 ids translated by exact name hash).
     pub const HARD_WIPE: Known = Known { index: 3026, hash: 0xC446_E77C, name: "hard_wipe" };
     pub const INSERTION_POINT: Known = Known { index: 3732, hash: 0xF41E_F26B, name: "insertion_point" };
@@ -58,7 +61,7 @@ pub mod known {
     /// Its name is not known, so `verify_known` checks only its hash against the table.
     pub const RESTART_370: Known = Known { index: 370, hash: 0x1866_3362, name: "" };
 
-    pub const ALL: [Known; 15] = [
+    pub const ALL: [Known; 16] = [
         CINEMATIC_FINISHED,
         CINEMATIC_STARTED,
         CINEMATIC_SKIP,
@@ -74,6 +77,7 @@ pub mod known {
         RESTART_370,
         GATHER_MATERIAL,
         GATHER_QUEST_ITEM,
+        EMOTE,
     ];
 }
 

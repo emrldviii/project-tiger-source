@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Copyright 2026 Destiny 1 Preservation Project
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# es\patrol_accel_com01\patrol_accel_com01_taken_watch.esu
+#
+# Whether a squad is dead (no row). Ours, as for a VIP mission's target: when everybody leaves its area the game takes a squad away, so one
+# that goes with no kill of the fireteam's within 2 seconds comes back. One that the game never brought in, 30 seconds after the last kill
+# while the others of its group came, is not waited for.
+
+bool dead = false
+int bodies = 0
+int gone = 0  # tenths of a second since it went
+
+def begin(sq, count):
+    dead = false
+    bodies = count
+    gone = 0
+    sq.place(count)
+
+def step(sq, calm, met):
+    if dead:
+        pass
+    elif not sq.was_reported_alive():
+        if met and calm > 300:
+            dead = true
+    elif sq.is_alive():
+        gone = 0
+    else:
+        gone = gone + 1
+        if calm < 20:
+            dead = true
+        elif gone > 20:
+            sq.place(bodies)
+            gone = 0
+
+def is_dead():
+    return dead

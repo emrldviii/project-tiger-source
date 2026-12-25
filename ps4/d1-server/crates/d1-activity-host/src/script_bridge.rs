@@ -213,7 +213,17 @@ pub enum HostMsg {
         key: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         at: Option<[f32; 3]>,
+        /// The user's class, where the player store says it: 0 Titan, 1 Hunter, 2 Warlock.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        class: Option<u8>,
     },
+    /// On a scripted patrol: a member of the fireteam killed `count` enemies, in whichever public area.
+    Kill { key: String, count: u32 },
+    /// On a scripted patrol: a member of the fireteam did something else its missions count, `count` times: `emote`, `gather` (a
+    /// chest or a material node opened) or `orb` (an orb made).
+    Deed { what: &'static str, count: u32 },
+    /// On a scripted patrol: a member of the fireteam dropped the mission.
+    MissionDropped {},
     /// The client's pickup incident carried an enabled loot row's material.
     Loot { materials: Vec<u32> },
     SquadAlive { bundle: u32, type_index: i16, count: i32 },
@@ -782,6 +792,16 @@ pub enum SidecarMsg {
         #[serde(default)]
         player: Option<String>,
     },
+    /// A patrol's mission is done: every present member is paid, and told so by `bounty_complete` and `incident` (a name's
+    /// hash; one of [`crate::completion::PATROL_DONE_CHAINS`]' second ones).
+    PatrolMission {
+        reputation: u32,
+        glimmer: u32,
+        #[serde(default)]
+        xp: u32,
+        #[serde(default)]
+        incident: Option<u32>,
+    },
     /// The answer to `event_start` / `event_stop`: `started`, `stopped` or `refused`.
     Event {
         bundle: u32,
@@ -974,7 +994,7 @@ pub struct ScriptedActivity {
     /// world table builds it. Stream R's Crucible worlds start at it; the script bridge starts at
     /// [`Self::initial_lifetime`].
     pub lifetime_state: i8,
-    /// The `@phase` the list names itself, if it does.
+    /// The `@phase` the list names itself, or the table line's `lifetime=`, if either does.
     pub listed_phase: Option<i8>,
     /// The spawn team written into the player bundle's A value (`team=`, -1 by default).
     pub team: i32,
@@ -1084,7 +1104,7 @@ impl ScriptedActivity {
     ) -> Result<Self, String> {
         let f: Vec<&str> = line.split_whitespace().collect();
         if f.len() < 4 {
-            return Err(format!("{line:?}: want `INDEX ACTIVITY GROUP LIST [hash=H] [kind=cinematic] [type=H type2=H place=H] [bundles=PATH] [map=B:G,...] [regions=P:R,...] [team=0] [world=W] [start=N] [next=I:H]`"));
+            return Err(format!("{line:?}: want `INDEX ACTIVITY GROUP LIST [hash=H] [kind=cinematic] [type=H type2=H place=H] [bundles=PATH] [map=B:G,...] [regions=P:R,...] [team=0] [world=W] [start=N] [lifetime=N] [next=I:H]`"));
         }
         let num = |s: &str| {
             s.strip_prefix("0x").map_or_else(|| s.parse::<u32>().ok(), |h| u32::from_str_radix(h, 16).ok())
@@ -1094,7 +1114,7 @@ impl ScriptedActivity {
         let (mut hash, mut bundles_path, mut team) = (0, None, -1);
         let (mut bundle_groups, mut regions) = (HashMap::new(), HashMap::new());
         let (mut end, mut kind, mut kind2, mut place) = (EndKind::Gameplay, None, None, None);
-        let (mut world, mut start, mut next) = (f[1].to_string(), None, None);
+        let (mut world, mut start, mut next, mut lifetime_first) = (f[1].to_string(), None, None, None);
         for t in &f[4..] {
             if let Some(v) = t.strip_prefix("hash=") {
                 hash = num(v).ok_or_else(|| format!("{line:?}: bad hash"))?;
@@ -1134,6 +1154,8 @@ impl ScriptedActivity {
                 world = v.to_string();
             } else if let Some(v) = t.strip_prefix("start=") {
                 start = Some(num(v).ok_or_else(|| format!("{line:?}: bad start"))?);
+            } else if let Some(v) = t.strip_prefix("lifetime=") {
+                lifetime_first = Some(v.parse::<i8>().map_err(|_| format!("{line:?}: bad lifetime"))?);
             } else if let Some(v) = t.strip_prefix("next=") {
                 let (i, h) = v.split_once(':').ok_or_else(|| format!("{line:?}: next is INDEX:HASH"))?;
                 let i = u16::try_from(num(i).ok_or_else(|| format!("{line:?}: bad next index"))?)
@@ -1195,7 +1217,7 @@ impl ScriptedActivity {
             rows: params.clients.iter().map(Row::from_client).collect(),
             lifetime: RowKey { group, kind: params.name_i8, index: params.name_sub },
             lifetime_state: params.phase,
-            listed_phase: crate::sensor_list::listed_phase(&text),
+            listed_phase: lifetime_first.or_else(|| crate::sensor_list::listed_phase(&text)),
             team,
             authority: params.authority.clone(),
             bundles_path,
@@ -1227,7 +1249,7 @@ impl ScriptedActivity {
     /// slice set's globals and the private bubbles' shared rows), and the client's move into a private slice set a phase names
     /// relists [`GeneratedWorlds::mission_host_relist_clients`]; any other move
     /// relists nothing. Served values already on a row are kept. Returns the join list's row count
-    /// (the lifetime record included), or `None` when the start is not public (nothing changes).
+    /// (the lifetime record included), or `None` when the start is not public (nothing changes; but a patrol's lists are its own).
     pub fn use_public_start_list(
         &mut self,
         w: &crate::generated::GeneratedWorlds,
@@ -1245,11 +1267,17 @@ impl ScriptedActivity {
         public_relists: bool,
     ) -> Result<Option<usize>, String> {
         let Some(start) = self.start else { return Ok(None) };
-        let Some(set) = w.slices.get(&(self.world.clone(), start)).filter(|s| s.public) else { return Ok(None) };
-        let _ = set;
-        let Some(private_start) = w.activities.get(&self.index).and_then(|a| a.private_start) else {
+        let patrol = self.activity.contains("patrol");
+        let Some(set) = w.slices.get(&(self.world.clone(), start)) else { return Ok(None) };
+        // A patrol that starts in a private area (Venus) has the same lists, from that area's own on.
+        let public_start = set.public;
+        if !public_start && !patrol {
+            return Ok(None);
+        }
+        let private_start = w.activities.get(&self.index).and_then(|a| a.private_start);
+        if private_start.is_none() && !patrol {
             return Err("has no private start slice set".into());
-        };
+        }
         let rows_of = |this: &Self, clients: &[(u32, crate::generated::Client)], title: &str| -> Result<Vec<(RowKey, Row)>, String> {
             let text = crate::generated::GeneratedWorlds::clients_text(title, clients);
             let p = crate::sensor_list::params_for_list(base, this.group, this.team, &text).map_err(|e| format!("{e:#}"))?;
@@ -1268,7 +1296,15 @@ impl ScriptedActivity {
                 })
                 .collect())
         };
-        let clients = w.mission_host_clients(&self.world, private_start).map_err(|e| format!("{e:#}"))?;
+        // A patrol's lists leave out the private bubbles' shared rows: its list never had them, and it loads without
+        // (runs pat93f to pat96f). The live hosts' lists above are story missions'.
+        let public_clients = |id: u32| if patrol { w.globals_only(&self.world, id) } else { w.mission_host_start_clients(&self.world, id) };
+        let start_clients = |id: u32| if public_start { public_clients(id) } else { w.sensor_clients(&self.world, id) };
+        let clients = if patrol {
+            start_clients(start)
+        } else {
+            w.mission_host_clients(&self.world, private_start.expect("checked")).map_err(|e| format!("{e:#}"))?
+        };
         let lifetime = clients.iter().any(|(g, c)| *g == self.lifetime.group && c.kind == self.lifetime.kind && c.index == self.lifetime.index);
         if !lifetime {
             return Err(format!("{}: the mission host's list lacks the lifetime record {}", self.activity, self.lifetime));
@@ -1278,24 +1314,24 @@ impl ScriptedActivity {
         let mut relists = HashMap::new();
         for id in w.slice_sets(&self.world) {
             if w.slices.get(&(self.world.clone(), id)).is_some_and(|s| !s.public) {
-                let c = w.mission_host_relist_clients(&self.world, id);
+                let c = if patrol { w.sensor_clients(&self.world, id) } else { w.mission_host_relist_clients(&self.world, id) };
                 relists.insert(id, rows_of(self, &c, &format!("{} slice set {id}: mission host relist", self.world))?);
             }
         }
-        let c = w.mission_host_start_clients(&self.world, start);
+        let c = start_clients(start);
         let start_relist = (start, rows_of(self, &c, &format!("{} slice set {start}: mission host start relist", self.world))?);
         if public_relists {
             let known: std::collections::HashSet<RowKey> = rows.iter().chain(&start_relist.1).map(|(k, _)| *k).collect();
             let public = w.public_slice_sets(&self.world);
             let adds = |id: &u32| {
-                w.mission_host_start_clients(&self.world, *id)
+                public_clients(*id)
                     .iter()
                     .any(|(g, c)| !known.contains(&RowKey { group: *g, kind: c.kind, index: c.index }))
             };
             if public.iter().any(adds) {
                 // All of them: a set that adds nothing must still restore what the one before it left out.
                 for id in public {
-                    let c = w.mission_host_start_clients(&self.world, id);
+                    let c = public_clients(id);
                     relists.insert(id, rows_of(self, &c, &format!("{} slice set {id}: mission host public relist", self.world))?);
                 }
             }
@@ -1303,6 +1339,15 @@ impl ScriptedActivity {
         self.mission_list = Some(MissionHostList { public_slices: w.public_slice_sets(&self.world), relists, start_relist });
         self.rows = rows;
         Ok(Some(n))
+    }
+
+    /// The group that has the players' records: the lifetime's own, or the global one where that has none, which is a
+    /// patrol's case (as [`crate::generated::player_bundle_index`]). The client stays on the loading screen until a record
+    /// names its player (a scripted patrol, 24 December 2026).
+    pub fn players_group(&self) -> u32 {
+        let has = |g: u32| self.rows.iter().any(|(k, _)| k.group == g && k.kind == crate::row_encoders::KIND_PLAYER_BUNDLE);
+        let global = crate::generated::GLOBAL_GROUP;
+        if !has(self.lifetime.group) && has(global) { global } else { self.lifetime.group }
     }
 
     /// The lifetime value the bridge's first full list carries: the list's own `@phase`, else 0,
@@ -1647,6 +1692,8 @@ pub struct ScriptConfig {
     /// logs it as `⚠ ASSIST (lab, synthetic)`. Never in a profile; a run that used it is not a
     /// played mission. Reaches the sidecar through its environment ([`AssistKnob::sidecar_env`]).
     pub assist: Option<AssistKnob>,
+    /// `D1_AH_PUBLIC_AMBIENT=1`: the patrols that run by their scripts.
+    pub patrols: Option<Patrols>,
 }
 
 /// `D1_AH_SCRIPTS_ASSIST` (lab, synthetic; see [`ScriptConfig::assist`]): the wait in seconds and the
@@ -2049,7 +2096,63 @@ impl std::fmt::Debug for ScriptConfig {
     }
 }
 
+/// What a patrol's own host runs beside the enemies of the public areas (`D1_AH_PUBLIC_AMBIENT`): the patrol beacons and their
+/// missions (`ps4/scripts/56578/patrol_*`). They need the project's own runner and its content export, whichever script host the
+/// other activities have.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Patrols {
+    /// The table's lines (`scripts/patrol-activities.txt`) whose world has an export, with that export.
+    pub rows: Vec<(String, String)>,
+    /// The worlds that have none: those patrols play as without scripts.
+    pub without: Vec<String>,
+    pub runner: Vec<String>,
+    /// The folder of the worlds' script folders.
+    pub scripts: std::path::PathBuf,
+}
+
+impl Patrols {
+    /// `worlds` is `D1_AH_WORLDS` (`<repo>/ps4/fixtures/56578/worlds`); `content` the folder `lab/script-runner/tools/worldexport.py`
+    /// wrote. An export of another tool does not do: only its `<world>.ids.json` tells which beacon a player used.
+    pub fn find(worlds: &std::path::Path, content: Option<&std::path::Path>) -> Result<Self, String> {
+        let table = worlds.join("../scripts/patrol-activities.txt");
+        let text = std::fs::read_to_string(&table).map_err(|e| format!("{}: {e}", table.display()))?;
+        let repo = worlds.join("../../../..");
+        let mut out = Self {
+            runner: if cfg!(windows) { vec!["py".into(), "-3".into()] } else { vec!["python3".into()] },
+            scripts: repo.join("ps4/scripts/56578"),
+            ..Self::default()
+        };
+        out.runner.push(repo.join("lab/script-runner/sidecar.py").display().to_string());
+        for line in text.lines().map(|l| l.split('#').next().unwrap_or("").trim()).filter(|l| !l.is_empty()) {
+            let world = line.split_whitespace().nth(1).unwrap_or_default();
+            let export = content.map(|d| d.join(format!("{world}.json"))).filter(|p| p.is_file() && p.with_extension("ids.json").is_file());
+            match export {
+                Some(p) => out.rows.push((line.to_string(), p.display().to_string())),
+                None if out.without.iter().any(|w| w == world) => {}
+                None => out.without.push(world.to_string()),
+            }
+        }
+        Ok(out)
+    }
+
+    fn sidecar_env(&self, activity: &str) -> Vec<(String, String)> {
+        let mut env = vec![("D1_SCRIPTS_DIR".to_string(), self.scripts.join(activity).display().to_string())];
+        env.extend(["D1S_OBJECTIVE_PROGRESS", "D1_SCRIPTS_KNOWN_ORDERS", "D1_SCRIPTS_NEAREST_ORDERS"].map(|k| (k.to_string(), "1".to_string())));
+        env
+    }
+}
+
 impl ScriptConfig {
+    /// The sidecar's command for an activity, and what its environment has beside the host's: a patrol of [`Patrols`] has its own.
+    pub fn sidecar_for(&self, a: &ScriptedActivity) -> (&[String], Vec<(String, String)>) {
+        match &self.patrols {
+            Some(p) if p.rows.iter().any(|(l, _)| l.split_whitespace().next() == Some(a.index.to_string().as_str())) => {
+                (&p.runner, p.sidecar_env(&a.activity))
+            }
+            _ => (&self.sidecar, Vec::new()),
+        }
+    }
+
     /// The oracle codec on its own thread.
     /// The host's wire codec, as the listener chooses it: stream B's native one under
     /// `D1_RSAT_NATIVE=1` (the client's own for schemas it does not cover), else the client's own.
@@ -2123,6 +2226,33 @@ impl ScriptConfig {
                     .map(|p| p.display().to_string());
             }
             activities.insert(a.index, a);
+        }
+        // D1_AH_PUBLIC_AMBIENT=1: with the enemies of the public areas, the patrol beacons and their missions. A patrol the table
+        // above names itself stays as it is there. D1_AH_PUBLIC_PATROL_CONTENT: their export, else D1_BUNDLES_DIR.
+        let mut patrols = None;
+        if on("D1_AH_PUBLIC_AMBIENT") {
+            let content = std::env::var("D1_AH_PUBLIC_PATROL_CONTENT").ok().filter(|d| !d.trim().is_empty()).or_else(|| bundles_dir.clone());
+            match Patrols::find(std::path::Path::new(&worlds_dir), content.as_deref().map(std::path::Path::new)) {
+                Ok(mut p) => {
+                    p.rows.retain(|(line, _)| !skipped(line) && !line.split_whitespace().next().and_then(|i| i.parse().ok()).is_some_and(|i: u16| activities.contains_key(&i)));
+                    for (line, export) in &p.rows {
+                        let mut a = ScriptedActivity::parse_cached(line, base, &read, worlds.as_ref(), &mut cache)
+                            .map_err(|e| format!("patrol-activities.txt: {e}"))?;
+                        a.bundles_path = Some(export.clone());
+                        activities.insert(a.index, a);
+                    }
+                    tracing::info!("⭐ D1_AH_PUBLIC_AMBIENT=1 - {} patrols have their beacons' missions", p.rows.len());
+                    if !p.without.is_empty() {
+                        tracing::warn!(
+                            "⚠ no beacon can be used in {}: no content export of lab/script-runner/tools/worldexport.py for them \
+                             (D1_AH_PUBLIC_PATROL_CONTENT, else D1_BUNDLES_DIR)",
+                            p.without.join(", ")
+                        );
+                    }
+                    patrols = Some(p);
+                }
+                Err(e) => tracing::warn!("⚠ D1_AH_PUBLIC_AMBIENT=1: no beacon can be used: {e}"),
+            }
         }
         // The hand world table (`D1_AH_WORLD_TABLE`, rows that win over the generated worlds): a
         // scripted activity it names starts from the world's own list, as the world table serves
@@ -2252,6 +2382,7 @@ impl ScriptConfig {
             world_loot,
             device_rules,
             assist,
+            patrols,
         }))
     }
 }
@@ -2562,6 +2693,12 @@ pub struct ScriptBridge {
     interaction_link: Option<(u64, InteractionQueue)>,
     /// The mission host and fireteam size last told to the public instances beside it.
     party_told: Option<(u64, u8)>,
+    /// On a scripted patrol: the last kill reports the scripts were told of (killer, serial), newest first.
+    patrol_kills: VecDeque<(String, Option<u32>)>,
+    /// And the bodies of the last other deeds ([`HostMsg::Deed`]).
+    patrol_deeds: VecDeque<Vec<u8>>,
+    /// The last pickup reports on a patrol: whether a public area's connection brought it, and its body.
+    pickups: VecDeque<(bool, Vec<u8>)>,
     /// The consoles and filters routed to the public instances: every later value of theirs follows.
     routed_consoles: std::collections::BTreeSet<RowKey>,
     /// `D1_AH_SCRIPTS_READY_ON_SENSE`: a player is ready at the client's second, changed
@@ -2913,10 +3050,12 @@ impl ScriptBridge {
     }
 
     fn process_launcher(config: &Arc<ScriptConfig>) -> Launcher {
-        let command = config.sidecar.clone();
+        let config = config.clone();
         let assist_env = config.assist.as_ref().map(AssistKnob::sidecar_env);
         Box::new(move |a: &ScriptedActivity| {
+            let (command, own) = config.sidecar_for(a);
             let mut env = vec![("D1_SCRIPT_ACTIVITY".to_string(), a.activity.clone())];
+            env.extend(own);
             // LAB ONLY: the assist knob, only when it is set.
             env.extend(assist_env.clone().unwrap_or_default());
             let rows = std::env::var("D1_AH_SCRIPTS_ROWS_ACTIVITIES").ok();
@@ -2924,7 +3063,7 @@ impl ScriptBridge {
             if let Some(p) = &a.bundles_path {
                 env.push(("D1_SCRIPT_BUNDLES".to_string(), p.clone()));
             }
-            ProcessLink::spawn(&command, &env).map(|l| Box::new(l) as Box<dyn SidecarLink>)
+            ProcessLink::spawn(command, &env).map(|l| Box::new(l) as Box<dyn SidecarLink>)
         })
     }
 
@@ -2977,6 +3116,9 @@ impl ScriptBridge {
             host_id: 0,
             interaction_link: None,
             party_told: None,
+            patrol_kills: VecDeque::new(),
+            patrol_deeds: VecDeque::new(),
+            pickups: VecDeque::new(),
             routed_consoles: Default::default(),
             ready_on_sense: on(ready_on_sense_knob()),
             start_on_sense: on(start_on_sense_knob()),
@@ -3135,7 +3277,8 @@ impl ScriptBridge {
     pub fn player_team_sensed(&mut self, rows: &[PlayerRowSense]) {
         use crate::row_encoders as re;
         let Some(run) = self.run.as_mut() else { return };
-        for r in rows.iter().filter(|r| r.group == run.activity.lifetime.group) {
+        let group = run.activity.players_group();
+        for r in rows.iter().filter(|r| r.group == group) {
             let Some(team) = re::bundle_team(&r.image) else { continue };
             let key = RowKey { group: r.group, kind: re::KIND_PLAYER_BUNDLE, index: r.index };
             let Some(mut row) = self.rows.get(&key).cloned() else { continue };
@@ -3151,8 +3294,8 @@ impl ScriptBridge {
     }
 
     /// `D1_AH_SCRIPTS_READY_ON_SENSE`: a decoded udt 6 frame from player `key`'s connection to
-    /// this (mission) host. Its first sense of its own player row (kind `0xC` in the activity's
-    /// lifetime group) is noted (it starts the scripts only with `D1_AH_SCRIPTS_START_ON_SENSE`;
+    /// this (mission) host. Its first sense of its own player row (kind `0xC` in
+    /// [`ScriptedActivity::players_group`]) is noted (it starts the scripts only with `D1_AH_SCRIPTS_START_ON_SENSE`;
     /// otherwise the start cushion does); its second, whose row image differs from the first's,
     /// makes the player ready.
     pub fn player_row_sense(&mut self, key: &str, rows: &[PlayerRowSense], now: Instant) {
@@ -3160,7 +3303,7 @@ impl ScriptBridge {
             return;
         }
         let Some(run) = self.run.as_mut() else { return };
-        let group = run.activity.lifetime.group;
+        let group = run.activity.players_group();
         match run.row_trackers.entry(key.to_string()).or_default().observe(rows, Some(group)) {
             RowSense::First => {
                 run.row_first_at.entry(key.to_string()).or_insert(now);
@@ -3411,7 +3554,7 @@ impl ScriptBridge {
     fn personalise(
         rows: &mut [(crate::rows::RowKey, crate::rows::Row)],
         authority: Option<d1_oracle::sensor::SensorAuthority>,
-        world_group: u32,
+        players_group: u32,
         player: Option<&CharacterRef>,
         bubbles: Option<usize>,
         team: i32,
@@ -3420,9 +3563,9 @@ impl ScriptBridge {
         use crate::row_encoders as re;
         let Some(p) = player else { return authority };
         if let Some(key) = re::player_key_of_identity(&p.identity) {
-            let first = players_0_row(rows.iter().map(|(k, _)| k), world_group, world);
+            let first = players_0_row(rows.iter().map(|(k, _)| k), players_group, world);
             for (k, r) in rows.iter_mut() {
-                if k.group == world_group && k.kind == re::KIND_PLAYER_BUNDLE && k.index == first && r.a.is_none() && r.has_a {
+                if k.group == players_group && k.kind == re::KIND_PLAYER_BUNDLE && k.index == first && r.a.is_none() && r.has_a {
                     let mut image = re::player_bundle_image(key, true);
                     set_bundle_team(&mut image, team);
                     r.a = Some((re::TAG_PLAYER_BUNDLE, image));
@@ -3444,7 +3587,7 @@ impl ScriptBridge {
     fn name_later_players(&mut self) {
         use crate::row_encoders as re;
         let Some(run) = self.run.as_ref() else { return };
-        let (group, team) = (run.activity.lifetime.group, run.activity.team);
+        let (group, team) = (run.activity.players_group(), run.activity.team);
         let first = players_0_row(self.rows.rows().map(|(k, _)| k), group, &run.activity.world);
         let key = |slot: usize| RowKey { group, kind: re::KIND_PLAYER_BUNDLE, index: first + slot as i16 };
         let armed = self.rows.get(&key(0)).and_then(|r| r.a.as_ref()).is_none_or(|(_, image)| bundle_armed(image));
@@ -3491,11 +3634,20 @@ impl ScriptBridge {
         member.or_else(|| self.guests.contains(&key).then(|| key.iter().rev().map(|b| format!("{b:02x}")).collect()))
     }
 
+    /// The class of the member the sidecar knows as `label` (without one: of the only member), as the player store's state
+    /// file has it now.
+    fn class_of(&self, label: Option<&str>) -> Option<u8> {
+        let state = self.granted.as_ref()?.with_extension("state.json");
+        let mut members = present_of(&self.players, &self.left_players).filter(|c| label.is_none_or(|l| player_key(c) == l));
+        let member = members.next().filter(|_| members.next().is_none())?;
+        crate::checkpoints::store_class(&state, &member.identity)
+    }
+
     /// The bundle row of everybody who has one, by how the sidecar knows him.
     fn bundles_by_label(&self) -> HashMap<String, MappedRef> {
         use crate::row_encoders as re;
         let Some(run) = self.run.as_ref() else { return HashMap::new() };
-        let group = run.activity.lifetime.group;
+        let group = run.activity.players_group();
         let first = players_0_row(self.rows.rows().map(|(k, _)| k), group, &run.activity.world);
         let named = |index: i16| {
             let row = self.rows.get(&RowKey { group, kind: re::KIND_PLAYER_BUNDLE, index })?;
@@ -3518,7 +3670,7 @@ impl ScriptBridge {
     fn write_player_flags(&mut self) {
         use crate::row_encoders as re;
         let Some(run) = self.run.as_ref() else { return };
-        let group = run.activity.lifetime.group;
+        let group = run.activity.players_group();
         let first = players_0_row(self.rows.rows().map(|(k, _)| k), group, &run.activity.world);
         for index in first..first + PLAYER_BUNDLES as i16 {
             let key = RowKey { group, kind: re::KIND_PLAYER_BUNDLE, index };
@@ -3549,7 +3701,7 @@ impl ScriptBridge {
             }
         }
         let Some(run) = self.run.as_ref() else { return };
-        let group = run.activity.lifetime.group;
+        let group = run.activity.players_group();
         let first = players_0_row(self.rows.rows().map(|(k, _)| k), group, &run.activity.world);
         for index in first..first + PLAYER_BUNDLES as i16 {
             let key = RowKey { group, kind: re::KIND_PLAYER_BUNDLE, index };
@@ -4337,7 +4489,7 @@ impl ScriptBridge {
         let authority = Self::personalise(
             &mut rows,
             activity.authority.clone(),
-            activity.lifetime.group,
+            activity.players_group(),
             self.players.last(),
             self.world_bubbles,
             activity.team,
@@ -4345,9 +4497,9 @@ impl ScriptBridge {
         );
         // F54: a Guardian who starts the activity unarmed is served unarmed (D1_AH_UNARMED_UNTIL_PHASE).
         if unarmed_until(activity_index).is_some() {
-            let first = players_0_row(rows.iter().map(|(k, _)| k), activity.lifetime.group, &activity.world);
+            let (group, first) = (activity.players_group(), players_0_row(rows.iter().map(|(k, _)| k), activity.players_group(), &activity.world));
             for (k, r) in rows.iter_mut() {
-                if k.group == activity.lifetime.group && k.kind == crate::row_encoders::KIND_PLAYER_BUNDLE
+                if k.group == group && k.kind == crate::row_encoders::KIND_PLAYER_BUNDLE
                     && k.index == first
                 {
                     if let Some((_, image)) = r.a.as_mut() {
@@ -4366,6 +4518,8 @@ impl ScriptBridge {
         let here = self.encoders.rows_here(u32::from(activity_index));
         (self.object_states, self.hard_wipe) = (self.rows_wanted.0 && here, self.rows_wanted.1 && here);
         self.encoders.set_hard_wipe(self.hard_wipe);
+        // A patrol's collect missions are its enemies' drops.
+        self.encoders.patrol_loot = self.config.patrols.is_some() && activity.activity.contains("patrol");
         self.in_flight = None;
         tracing::info!(
             "⭐ script bridge: activity {activity_index} is {} ({} rows, {} with values, lifetime {first}{}); starting its sidecar",
@@ -4376,7 +4530,7 @@ impl ScriptBridge {
         );
         if activity.mission_list.is_some() {
             tracing::info!(
-                "⭐ script bridge: {} starts public: mission host list = globals + private shared rows ({} rows) (D1_AH_SCRIPTS_PUBLIC_START_LIST)",
+                "⭐ script bridge: {}: mission host list = globals + private shared rows ({} rows) (D1_AH_SCRIPTS_PUBLIC_START_LIST)",
                 activity.activity,
                 activity.rows.len() + 1
             );
@@ -4498,6 +4652,8 @@ impl ScriptBridge {
             self.count_reports(image, counts);
         }
         self.enemy_kills(image, counts.kills);
+        self.patrol_deed(image, n, counts.orbs_created);
+        self.mission_dropped(image, n);
         if self.hard_wipe {
             let ids: Vec<u32> = (0..n.min(8) as usize)
                 .filter_map(|k| image.get(4 + 4 * k..8 + 4 * k).map(|b| u32::from_le_bytes(b.try_into().unwrap())))
@@ -4542,13 +4698,14 @@ impl ScriptBridge {
                 let at = crate::state::interaction_place(image);
                 if hash.is_some() || at.is_some() {
                     tracing::info!("⭐ script bridge: interaction {:#010x} at {at:?} by {key:?} (incident {t}) → scripts", hash.unwrap_or(0));
-                    self.send(HostMsg::Interaction { names: hash.into_iter().collect(), key, at });
+                    let class = self.class_of(key.as_deref());
+                    self.send(HostMsg::Interaction { names: hash.into_iter().collect(), key, at, class });
                 }
             }
             if t == known::GATHER_MATERIAL.index || t == known::GATHER_QUEST_ITEM.index {
                 if let Some(materials) = self.gathered(t, image) {
                     // Once per message: a chain naming both candidates is one pickup.
-                    if !gathered {
+                    if !gathered && !self.pickup_again(image, via_public) {
                         gathered = true;
                         self.send(HostMsg::Loot { materials });
                     }
@@ -4590,6 +4747,19 @@ impl ScriptBridge {
         tracing::info!("⭐ script bridge: pickup incident {t}, body {body}");
         let materials: Vec<u32> = run.loot_materials.values().copied().filter(|m| crate::state::body_holds(image, *m)).collect();
         (!materials.is_empty()).then_some(materials)
+    }
+
+    /// Whether a client's other connection (the mission host's or its public area's) already brought this pickup: the same body.
+    // shortcut: kill reports come on both, seen in game; for pickups it is taken to be so, and their bodies to be the same then
+    fn pickup_again(&mut self, image: &[u8], via_public: bool) -> bool {
+        let body = image.get(0xD8..).unwrap_or(&[]).to_vec();
+        if let Some(at) = self.pickups.iter().position(|(public, b)| *public != via_public && *b == body) {
+            self.pickups.remove(at);
+            return true;
+        }
+        self.pickups.truncate(31);
+        self.pickups.push_front((via_public, body));
+        false
     }
 
     /// `D1_AH_SCRIPTS_SKIP_STOP`: the client skipped a cinematic. As in A Guardian Rises, the host
@@ -4658,7 +4828,7 @@ impl ScriptBridge {
             None => return,
         };
         for hash in hashes {
-            self.send(HostMsg::Interaction { names: vec![hash], key: None, at: None });
+            self.send(HostMsg::Interaction { names: vec![hash], key: None, at: None, class: None });
         }
     }
 
@@ -4758,10 +4928,55 @@ impl ScriptBridge {
             return;
         }
         let Some(killer) = self.killer(image) else { return };
+        // A patrol's kills are paid by the connections (`ActivityInstance::counts_kills`); its missions count them here.
+        if self.run.as_ref().is_some_and(|r| r.activity.activity.contains("patrol")) {
+            let key = player_key(killer);
+            let report = (key.clone(), crate::state::incident_serial(image));
+            if report.1.is_some() && self.patrol_kills.contains(&report) {
+                return; // the same report on another of the client's connections
+            }
+            self.patrol_kills.truncate(31);
+            self.patrol_kills.push_front(report);
+            self.send(HostMsg::Kill { key, count: kills });
+            return;
+        }
         pay_kills(&self.config.rewards, killer, kills);
         // shortcut: only the reporting player's own kills drop, a teammate's client numbers its reports by itself; when a two-player capture shows the rule
         if self.reporter.or_else(|| crate::state::incident_sender(image)) == crate::state::kill_credit(image) {
             drop_for_kill(&self.config.rewards, killer, image);
+        }
+    }
+
+    /// On a patrol: what else than kills its missions count ([`HostMsg::Deed`]). A report that comes on a second connection has
+    /// the same body, and is not told again.
+    fn patrol_deed(&mut self, image: &[u8], n: u32, orbs: u32) {
+        if !self.run.as_ref().is_some_and(|r| r.activity.activity.contains("patrol")) {
+            return;
+        }
+        let ids: Vec<u32> = (0..n.min(8) as usize).filter_map(|k| Some(u32::from_le_bytes(image.get(4 + 4 * k..8 + 4 * k)?.try_into().ok()?))).collect();
+        let deeds = [("emote", u32::from(ids.contains(&known::EMOTE.index))), ("gather", u32::from(ids.contains(&known::GATHER_MATERIAL.index))), ("orb", orbs)];
+        if deeds.iter().all(|(_, count)| *count == 0) {
+            return;
+        }
+        let body = image.get(0xD8..).unwrap_or(&[]).to_vec();
+        if self.patrol_deeds.contains(&body) {
+            return;
+        }
+        self.patrol_deeds.truncate(31);
+        self.patrol_deeds.push_front(body);
+        for (what, count) in deeds.into_iter().filter(|(_, count)| *count > 0) {
+            self.send(HostMsg::Deed { what, count });
+        }
+    }
+
+    /// On a patrol, the client's own incident for its player's Abandon of the objective ([`OBJECTIVE_DROPPED`]): the scripts end
+    /// the mission. Otherwise the beacons, off while one runs, would stay off.
+    fn mission_dropped(&mut self, image: &[u8], n: u32) {
+        let Some(id) = self.config.incidents.index_of(OBJECTIVE_DROPPED) else { return };
+        let named = (0..n.min(8) as usize).any(|k| image.get(4 + 4 * k..8 + 4 * k).is_some_and(|b| b == id.to_le_bytes()));
+        if named && self.run.as_ref().is_some_and(|r| r.activity.activity.contains("patrol")) {
+            tracing::info!("⭐ script bridge: a member dropped the patrol mission (incident {id})");
+            self.send(HostMsg::MissionDropped {});
         }
     }
 
@@ -5222,11 +5437,11 @@ impl ScriptBridge {
             tracing::warn!("script bridge: no incident of 56578 is named {name_hash:#010x}; not announced");
             return;
         };
-        let head = wipe_incident_key(self.host_id);
+        let host = self.host_id;
         let sent = match (self.config.incidents.payload_selector(id), player.map(|p| (p, self.record_of(p)))) {
-            (Some(0), None) => self.queue_wipe_incident(id, |counter| Some(incident_head(counter, head))),
+            (Some(0), None) => self.queue_wipe_incident(id, |counter| Some(host_incident_head(counter, host))),
             (Some(INCIDENT_ABOUT_A_PLAYER), Some((_, Some((key, record))))) => {
-                self.queue_wipe_incident(id, |counter| Some(crate::state::player_incident_body(&incident_head(counter, head), &record, key)))
+                self.queue_wipe_incident(id, |counter| Some(crate::state::player_incident_body(&host_incident_head(counter, host), &record, key)))
             }
             (selector, player) => {
                 tracing::warn!("script bridge: incident {id} ({name_hash:#010x}) not announced: body selector {selector:?}, player {player:?}");
@@ -5235,6 +5450,25 @@ impl ScriptBridge {
         };
         if sent.is_some() {
             tracing::info!("⭐ script bridge: incident {id} ({name_hash:#010x}) for the scripts {}", player.unwrap_or(""));
+        }
+    }
+
+    /// "Mission complete": `bounty_complete` and `name`'s incident in one message with one body, for each present member his own.
+    fn say_patrol_done(&mut self, name: u32) {
+        let id = self.config.incidents.index_of(name);
+        let Some(chain) = crate::completion::PATROL_DONE_CHAINS.iter().find(|c| Some(c[1]) == id) else {
+            tracing::warn!("script bridge: {name:#010x} is no incident of a patrol mission done; not sent");
+            return;
+        };
+        let players: Vec<u64> = present_of(&self.players, &self.left_players).filter_map(player_key_bytes).map(u64::from_le_bytes).collect();
+        for player in players {
+            let word = self.incident_counter.unwrap_or((self.host_id & 0xFFFF) as u32);
+            self.incident_counter = Some(word.wrapping_add(1));
+            self.bodies_pending.push_back(chain);
+            let image = crate::completion::event_body(word, self.host_id, player);
+            let codec = self.codec.get_or_insert_with(|| (self.config.codec)());
+            codec.submit(CodecJob::Object { tag: crate::completion::EVENT_BODY_TAG, image });
+            tracing::info!("⭐ script bridge: patrol mission done: incidents {chain:?} with one {:#010x} body", crate::completion::EVENT_BODY_TAG);
         }
     }
 
@@ -5702,9 +5936,9 @@ impl ScriptBridge {
                 // the rifle's checkpoint (527 s); our scripts' phase 3 is the rifle in hand.
                 if unarmed_until(run.activity.index).is_some_and(|p| index as i32 >= p) {
                     let key = RowKey {
-                        group: run.activity.lifetime.group,
+                        group: run.activity.players_group(),
                         kind: crate::row_encoders::KIND_PLAYER_BUNDLE,
-                        index: players_0_row(self.rows.rows().map(|(k, _)| k), run.activity.lifetime.group, &run.activity.world),
+                        index: players_0_row(self.rows.rows().map(|(k, _)| k), run.activity.players_group(), &run.activity.world),
                     };
                     if let Some(mut row) = self.rows.get(&key).cloned() {
                         if let Some((_, image)) = row.a.as_mut() {
@@ -5908,6 +6142,19 @@ impl ScriptBridge {
                 );
             }
             SidecarMsg::Announce { name_hash, player } => self.announce(name_hash, player.as_deref()),
+            SidecarMsg::PatrolMission { reputation, glimmer, xp, incident } => {
+                if let Ok(mut rewards) = self.config.rewards.lock() {
+                    for c in present_of(&self.players, &self.left_players) {
+                        if let Err(e) = rewards.patrol_mission(c, reputation, glimmer, xp) {
+                            tracing::warn!("patrol mission for {c:?}: {e}");
+                        }
+                    }
+                }
+                tracing::info!("⭐ script bridge: a patrol mission is done: {reputation} Vanguard reputation, {glimmer} Glimmer and {xp} XP each");
+                if let Some(name) = incident {
+                    self.say_patrol_done(name);
+                }
+            }
             SidecarMsg::ActivityFlag { hash, active, .. } => {
                 tracing::warn!("script bridge: activity flag {hash:#010x} = {active} has no 56578 encoding yet; not sent");
             }
@@ -6690,6 +6937,15 @@ pub fn incident_head(counter: u32, key: [u8; 8]) -> Vec<u8> {
     b
 }
 
+/// The head of an incident the mission host says (`0x8080056F`): the counter, 3 bits of the sender's kind (3 on the wire: an
+/// activity host) and the host's id straight after them, 99 bits in 13 bytes. A client's own reports have the sender at the same
+/// bit ([`crate::state::incident_sender`]). The client compares the id with that of the host its player is with (56578
+/// `0x24a500`) before it plays an incident's line; [`incident_head`], which writes it five bits further on, names no host.
+pub fn host_incident_head(counter: u32, host: u64) -> Vec<u8> {
+    let bits = (u128::from(counter) << 72) | (3 << 69) | (u128::from(host) << 5);
+    bits.to_be_bytes()[3..].to_vec()
+}
+
 /// Incident 3026 `hard_wipe`: the head and 8 zero bytes (21 bytes).
 pub fn hard_wipe_body(counter: u32, key: [u8; 8]) -> Vec<u8> {
     let mut b = incident_head(counter, key);
@@ -6874,6 +7130,10 @@ const PLAYER_BUNDLES: usize = 16;
 /// The body selector of an incident about one player (`c_player_incident_metadata`, `0x80800854`): "picked up a Relic".
 const INCIDENT_ABOUT_A_PLAYER: u8 = 3;
 
+/// The name's hash of the incident the client reports when its player drops the objective he is on (56578 `0x40bd30`, which also
+/// marks it dropped on his screen).
+const OBJECTIVE_DROPPED: u32 = 0x099B_DF0C;
+
 /// The spawn team of a player bundle's A image (`+0x38`, as `sensor_list::params_for_list` patches a
 /// hand list's): the activity row's `team=`, -1 without one.
 pub fn set_bundle_team(image: &mut [u8], team: i32) {
@@ -7016,6 +7276,7 @@ pub(crate) mod ambient_test_support {
             world_loot: Vec::new(),
             device_rules: Vec::new(),
             assist: None,
+            patrols: None,
         };
         let log = log.clone();
         ScriptBridge::ambient_with_launcher(
@@ -7168,6 +7429,36 @@ pub(crate) mod tests {
         assert!(b.config.start_phase_regions(&HashMap::from([(164, 1)])).is_empty());
         assert_eq!(b.config.start_phase_regions(&HashMap::from([(165, 1)])), vec![(165, Some(26))]);
         assert_eq!(b.config.start_phase_regions(&HashMap::from([(165, 9)])), vec![(165, None)]);
+    }
+
+    #[test]
+    fn a_patrol_runs_by_its_script_where_its_own_export_is() {
+        let worlds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/56578/worlds");
+        let content = std::env::temp_dir().join(format!("d1-patrol-content-{}", std::process::id()));
+        std::fs::create_dir_all(&content).unwrap();
+        // Venus has the export of another tool, the Moon has ours, the others none.
+        for f in ["patrol_shat_com01.json", "patrol_accel_com01.json", "patrol_accel_com01.ids.json"] {
+            std::fs::write(content.join(f), "{}").unwrap();
+        }
+        let p = Patrols::find(&worlds, Some(&content)).unwrap();
+        std::fs::remove_dir_all(&content).unwrap();
+        let of = |(line, _): &(String, String)| line.split(' ').take(2).collect::<Vec<_>>().join(" ");
+        assert_eq!(p.rows.iter().map(of).collect::<Vec<_>>(), ["9 patrol_accel_com01", "96 patrol_accel_com01"]);
+        assert!(p.rows.iter().all(|(_, export)| export.ends_with("patrol_accel_com01.json")));
+        assert_eq!(p.without, ["patrol_shat_com01", "patrol_plains_com01", "patrol_deltas_com01"]);
+        assert_eq!(Patrols::find(&worlds, None).unwrap().rows, [], "no export: every patrol as without scripts");
+        // They run on the project's own runner, whatever the other activities run on.
+        assert!(std::path::Path::new(p.runner.last().unwrap()).is_file() && p.scripts.join("patrol_accel_com01").is_dir());
+        let mut c = config_with(&Arc::default(), HashMap::new(), Duration::ZERO);
+        let mut a = ScriptedActivity::parse_with(GAMEPLAY_LINE, &base(), &|_| Ok(LIST.to_string()), None).unwrap();
+        c.patrols = Some(p.clone());
+        assert_eq!(c.sidecar_for(&a), (&c.sidecar[..], Vec::new()));
+        (a.index, a.activity) = (96, "patrol_accel_com01".into());
+        let (command, env) = c.sidecar_for(&a);
+        assert_eq!(command, p.runner);
+        assert!(env.iter().any(|(k, v)| k == "D1_SCRIPTS_DIR" && v.ends_with("patrol_accel_com01")), "{env:?}");
+        c.patrols = None;
+        assert_eq!(c.sidecar_for(&a).0, c.sidecar);
     }
 
     #[test]
@@ -7359,6 +7650,8 @@ pub(crate) mod tests {
         lifecycle: Vec<(&'static str, u32, usize)>,
         /// `(character key, kills)` from `enemy_killed`.
         kills: Vec<(u64, u32)>,
+        /// `(character key, reputation, Glimmer, XP)` from `patrol_mission`.
+        patrols: Vec<(u64, u32, u32, u32)>,
         launches: u32,
         /// The fake sidecar sets pregame and the cinematic hold in its answer to `start`.
         combined_start: bool,
@@ -7509,6 +7802,10 @@ pub(crate) mod tests {
             s.lifecycle.push(("ended", hash, at));
             Ok(())
         }
+        fn patrol_mission(&mut self, c: &CharacterRef, reputation: u32, glimmer: u32, xp: u32) -> Result<(), String> {
+            self.0.lock().unwrap().patrols.push((c.key(), reputation, glimmer, xp));
+            Ok(())
+        }
         fn enemy_killed(&mut self, c: &CharacterRef, count: u32) -> Result<(), String> {
             self.0.lock().unwrap().kills.push((c.key(), count));
             Ok(())
@@ -7619,6 +7916,7 @@ pub(crate) mod tests {
             world_loot: Vec::new(),
             device_rules: Vec::new(),
             assist: None,
+            patrols: None,
         }
     }
 
@@ -7803,7 +8101,7 @@ pub(crate) mod tests {
     // ── D1_AH_SCRIPTS_SCOREBOARD: the kind-15 scoreboard at the completion ──
 
     /// The synthetic catalogue with the kill chain's two incidents at their real indices
-    /// (734 `any_kill`, 1825 `kill`) and the real name hashes.
+    /// (734 `any_kill`, 1825 `kill`) and the real name hashes, and the one of a dropped objective.
     fn kill_catalogue() -> crate::incident_catalog::IncidentCatalog {
         use crate::pvp_driver::incidents;
         let mut text = String::from("index\tname_hash\tname\tpayload_selector\taux\n");
@@ -7811,6 +8109,7 @@ pub(crate) mod tests {
             let hash = match i {
                 734 => incidents::ANY_KILL,
                 1825 => incidents::KILL,
+                158 => OBJECTIVE_DROPPED,
                 _ => match crate::incident_catalog::known::ALL.iter().find(|k| k.index == i) {
                     Some(k) => k.hash,
                     None => 0x1000_0000 + i,
@@ -7895,6 +8194,60 @@ pub(crate) mod tests {
         play_reveal(&mut b, &mut t, &mut wire, &[chain_by(&[734, 1825], 0x0707_0707_0707_0707), chain_by(&[734, 1825, 2079], 0x0707_0707_0707_0707), chain(&[2079]), chain_by(&[734, 1825], 0x0707_0707_0707_0707)]);
         let key = u64::from_le_bytes([7; 8]);
         assert_eq!(shared.lock().unwrap().kills, vec![(key, 1), (key, 1)], "two kill chains; the death chains pay nothing");
+    }
+
+    /// The connections pay a patrol's kills (`ActivityInstance::counts_kills`); its scripts are told of each once, for
+    /// their missions, and have a finished mission paid.
+    #[test]
+    fn a_scripted_patrol_counts_kills_for_its_missions_and_leaves_the_pay_to_the_connections() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let mut b = scoreboard_bridge(&shared, false);
+        let t = Instant::now();
+        b.on_client_message(&join(7), 165, HOST, t);
+        run_for(&mut b, &mut t.clone(), 1.0, &mut Vec::new());
+        let kill = chain_by(&[734, 1825], 0x0707_0707_0707_0707);
+        let told = |shared: &Arc<Mutex<Shared>>| shared.lock().unwrap().sent.iter().filter(|m| matches!(m, HostMsg::Kill { .. })).cloned().collect::<Vec<_>>();
+        b.on_client_message(&kill, 165, HOST, t);
+        assert_eq!(told(&shared), [], "a mission's scripts are told nothing");
+        assert_eq!(shared.lock().unwrap().kills.len(), 1, "its run pays");
+        b.run.as_mut().unwrap().activity.activity = "patrol_deltas_com01".into();
+        b.on_client_message(&kill, 165, HOST, t);
+        b.on_client_message(&kill, 165, HOST, t);
+        assert_eq!(shared.lock().unwrap().kills.len(), 1, "a patrol's pays nothing");
+        assert_eq!(told(&shared), [HostMsg::Kill { key: "0707070707070707".into(), count: 1 }], "the report of one kill, on two connections");
+        assert_eq!(serde_json::to_string(&told(&shared)[0]).unwrap(), r#"{"type":"kill","key":"0707070707070707","count":1}"#);
+        // An emote counts once as well; the serial its body starts with tells one from the next.
+        let emote = |serial: u8| {
+            let ClientMessage::Other { mut struct_image, user_defined_type } = chain_by(&[2792], 0x0707_0707_0707_0707) else { unreachable!() };
+            struct_image[0xD8] = serial;
+            ClientMessage::Other { struct_image, user_defined_type }
+        };
+        let deeds = |shared: &Arc<Mutex<Shared>>| shared.lock().unwrap().sent.iter().filter(|m| matches!(m, HostMsg::Deed { .. })).cloned().collect::<Vec<_>>();
+        for (serial, told) in [(1, 1), (1, 1), (2, 2)] {
+            b.on_client_message(&emote(serial), 165, HOST, t);
+            assert_eq!(deeds(&shared), vec![HostMsg::Deed { what: "emote", count: 1 }; told]);
+        }
+        assert_eq!(serde_json::to_string(&deeds(&shared)[0]).unwrap(), r#"{"type":"deed","what":"emote","count":1}"#);
+        let dropped = |shared: &Arc<Mutex<Shared>>| shared.lock().unwrap().sent.iter().filter(|m| matches!(m, HostMsg::MissionDropped {})).count();
+        b.on_client_message(&chain_by(&[158], 0x0707_0707_0707_0707), 165, HOST, t);
+        assert_eq!(dropped(&shared), 1, "the player's own Abandon");
+        assert_eq!(serde_json::to_string(&HostMsg::MissionDropped {}).unwrap(), r#"{"type":"mission_dropped"}"#);
+        let done = parse_sidecar_line(r#"{"type":"patrol_mission","reputation":40,"glimmer":50,"xp":250}"#).unwrap().unwrap();
+        b.apply(done, t);
+        assert_eq!(shared.lock().unwrap().patrols, [(u64::from_le_bytes([7; 8]), 40, 50, 250)]);
+        while b.take_incident().is_some() {}
+        shared.lock().unwrap().bodies.clear();
+        // With the incident of its kind (the test catalogue's name for 2840) he is told as well; another incident is not sent.
+        for incident in [0x1000_0000 + 2840, 0x1000_0000 + 2841] {
+            b.apply(SidecarMsg::PatrolMission { reputation: 40, glimmer: 50, xp: 250, incident: Some(incident) }, t);
+        }
+        run_for(&mut b, &mut t.clone(), 1.0, &mut Vec::new());
+        let bodies = shared.lock().unwrap().bodies.clone();
+        assert_eq!(bodies.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(), [crate::completion::EVENT_BODY_TAG]);
+        assert_eq!((&bodies[0].1[0x10..0x18], &bodies[0].1[0x28..0x30]), (&HOST.to_le_bytes()[..], &[7; 8][..]), "this host says it of him");
+        let image = b.take_incident().expect("one message");
+        assert_eq!([u32_at(&image, 0), u32_at(&image, 4), u32_at(&image, 8)], [2, 462, 2840]);
+        assert!(b.take_incident().is_none());
     }
 
     #[test]
@@ -8315,7 +8668,7 @@ pub(crate) mod tests {
         b.apply(say(0xBD1F_B418), t);
         let image = b.take_incident().expect("one of the catalogue");
         assert_eq!((u32_at(&image, 0), u32_at(&image, 4), u32_at(&image, 0xD4)), (1, 1674, 13));
-        assert_eq!((image[0xD8 + 4], image[0xD8 + 5..0xD8 + 13].to_vec()), (0x60, wipe_incident_key(HOST).to_vec()));
+        assert_eq!((image[0xD8 + 4] >> 5, crate::state::incident_sender(&image)), (3, Some(HOST.to_be_bytes())), "said by this host");
         assert!(b.take_incident().is_none(), "neither a name the build does not have nor an incident with a body of its own (2899)");
     }
 
@@ -8344,6 +8697,7 @@ pub(crate) mod tests {
             let said = b.take_incident().expect(label);
             assert_eq!((u32_at(&said, 4), u32_at(&said, 0xD4)), (1, 38));
             assert_eq!(crate::state::incident_player(&said), Some(key));
+            assert_eq!(crate::state::incident_sender(&said), Some(HOST.to_be_bytes()));
             assert_eq!(crate::state::incident_player_record(&said).unwrap()[8..], record[8..]);
         }
         b.apply(say(9, "0909090909090909"), t);
@@ -9010,6 +9364,61 @@ pub(crate) mod tests {
         let smaller = activities.iter().filter(|(i, a)| a.mission_list.is_some() && a.rows.len() < before[*i]).count();
         eprintln!("{smaller} of the {given} mission host lists are smaller than the public start's whole list");
         assert!(activities[&166].rows.len() < before[&166]);
+    }
+
+    /// The patrols' table (linux/d1-linux.sh): active from the first list, and each public area's own list has its
+    /// beacons' terminals, which no other area's list has.
+    #[test]
+    fn a_patrol_lists_the_beacon_terminals_of_the_area_the_player_is_in() {
+        let f = fixtures();
+        let mut worlds = crate::generated::GeneratedWorlds::load(&f.join("worlds")).expect("the generated worlds");
+        worlds.load_slice_states(&std::fs::read_to_string(f.join("scripts/slice-states.tsv")).unwrap()).unwrap();
+        let table = std::fs::read_to_string(f.join("scripts/patrol-activities.txt")).unwrap();
+        // (index, the public slice sets with beacons: terminals)
+        let want: [(u16, &[(u32, usize)]); 7] = [
+            (9, &[(8, 3), (16, 3), (48, 4)]),
+            (10, &[(24, 1), (32, 3), (72, 2), (80, 3), (120, 2), (160, 3), (224, 2)]),
+            (11, &[(8, 3), (48, 2), (112, 2), (144, 3), (192, 3), (208, 3)]),
+            (93, &[(0, 2), (48, 3), (56, 3), (88, 2), (96, 2), (160, 3)]),
+            (95, &[(8, 3), (48, 2), (112, 2), (144, 3), (192, 3), (208, 3)]),
+            (96, &[(8, 3), (16, 3), (48, 4)]),
+            (97, &[(24, 1), (32, 3), (72, 2), (80, 3), (120, 2), (160, 3), (224, 2)]),
+        ];
+        let lines: Vec<&str> = table.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(lines.len(), want.len());
+        for (line, (index, areas)) in lines.into_iter().zip(want) {
+            let mut a = ScriptedActivity::parse_with(line, &lab_base(), &|_| Err("no file".into()), Some(&worlds)).unwrap();
+            assert_eq!((a.index, a.initial_lifetime()), (index, 3));
+            assert!(a.use_public_start_list_with(&worlds, &lab_base(), true).unwrap().is_some(), "{index} has a list for each area");
+            let scripts = f.join(format!("../../scripts/56578/{0}/es/{0}/{0}", a.activity));
+            let groups: Vec<u32> = std::fs::read_dir(scripts).unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| std::fs::read_to_string(p).unwrap().contains("sc_patrol_terminals"))
+                .map(|p| u32::from_str_radix(&p.file_name().unwrap().to_str().unwrap()[7..15], 16).unwrap())
+                .collect();
+            assert_eq!(groups.len(), areas.len());
+            for &(area, n) in areas {
+                let mine: Vec<RowKey> = a.slice_list(area).unwrap().into_iter().map(|(k, _)| k)
+                    .filter(|k| k.kind == crate::row_encoders::KIND_OBJECT && groups.contains(&k.group)).collect();
+                assert_eq!(mine.len(), n, "{index}, slice set {area}");
+                assert!(mine.iter().all(|k| k.group == mine[0].group), "one bundle for each area");
+            }
+            // The loading screen waits for the player's record, which a patrol has in the global group, in every list. And
+            // no list names a row the area's whole list, which loads, does not.
+            let player = RowKey { group: crate::generated::GLOBAL_GROUP, kind: crate::row_encoders::KIND_PLAYER_BUNDLE, index: 5 };
+            assert_eq!(a.players_group(), player.group);
+            for id in worlds.slice_sets(&a.world) {
+                let whole: Vec<RowKey> = worlds.sensor_clients(&a.world, id).iter().map(|(g, c)| RowKey { group: *g, kind: c.kind, index: c.index }).collect();
+                let list = a.slice_list(id).unwrap();
+                assert!(list.iter().any(|(k, r)| *k == player && r.has_a), "{index}, slice set {id}: no player record");
+                assert!(list.iter().all(|(k, _)| whole.contains(k)), "{index}, slice set {id}: a row the area does not have");
+            }
+            let shared = Arc::new(Mutex::new(Shared::default()));
+            let mut b = bridge_of(&shared, false, false, a);
+            b.on_client_message(&join(7), 165, HOST, Instant::now());
+            let (_, image) = b.rows.get(&player).unwrap().a.clone().expect("the joining player is named");
+            assert_eq!(crate::row_encoders::player_bundle_key(&image), Some([7; 8]));
+        }
     }
 
     #[test]
@@ -11207,7 +11616,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_host_message_interaction_serialises_as_the_protocol_names_it() {
-        let json = serde_json::to_string(&HostMsg::Interaction { names: vec![7, 9], key: None, at: None }).unwrap();
+        let json = serde_json::to_string(&HostMsg::Interaction { names: vec![7, 9], key: None, at: None, class: None }).unwrap();
         assert_eq!(json, r#"{"type":"interaction","names":[7,9]}"#);
     }
 
@@ -11228,6 +11637,28 @@ pub(crate) mod tests {
             b.on_client_message(&interaction(id), 165, HOST, t);
             assert_eq!(interactions(&shared), want, "knob {on}, identifier {id:#x}");
         }
+    }
+
+    /// The user's class goes with it, as the player store's state file has it.
+    #[test]
+    fn an_interaction_says_the_class_of_who_used_it() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let mut b = bridge(&shared, false);
+        b.set_interactable(true);
+        let file = std::env::temp_dir().join(format!("d1-class-{}.granted", std::process::id()));
+        std::fs::write(file.with_extension("state.json"), r#"{"classes":{"0x0101010101010101":1,"0x0202020202020202":2}}"#).unwrap();
+        b.granted = Some(file.clone());
+        let mut t = Instant::now();
+        b.on_client_message(&join(1), 165, HOST, t);
+        run_for(&mut b, &mut t, 1.0, &mut Vec::new());
+        shared.lock().unwrap().sent.clear();
+        b.on_client_message(&interaction(7), 165, HOST, t);
+        let sent = shared.lock().unwrap().sent.clone();
+        std::fs::remove_file(file.with_extension("state.json")).unwrap();
+        let class = sent.iter().find_map(|m| if let HostMsg::Interaction { class, .. } = m { Some(*class) } else { None });
+        assert_eq!(class, Some(Some(1)));
+        let json = serde_json::to_string(&HostMsg::Interaction { names: vec![7], key: None, at: None, class: Some(1) }).unwrap();
+        assert_eq!(json, r#"{"type":"interaction","names":[7],"class":1}"#);
     }
 
     /// An enabled loot row goes out, and a pickup incident holding its material (here in the second
@@ -11267,9 +11698,16 @@ pub(crate) mod tests {
         b.on_client_message(&pickup(3642, MATERIAL), 165, HOST, t);
         b.on_client_message(&pickup(1851, MATERIAL), 165, HOST, t);
         assert_eq!(loot(&shared), vec![vec![MATERIAL]; 2]);
+        // The same report from the public area's connection counts no second time; one that only it brings counts.
+        let ClientMessage::Other { struct_image, .. } = pickup(3642, MATERIAL) else { unreachable!() };
+        b.on_incidents(&struct_image, true, t);
+        b.on_incidents(&struct_image, true, t);
+        assert_eq!(loot(&shared).len(), 2, "both were counted on this connection");
+        b.on_incidents(&struct_image, true, t);
+        assert_eq!(loot(&shared).len(), 3);
         b.apply_change(row(false), t);
         b.on_client_message(&pickup(3642, MATERIAL), 165, HOST, t);
-        assert_eq!(loot(&shared).len(), 2, "disabled again");
+        assert_eq!(loot(&shared).len(), 3, "disabled again");
     }
 
     /// A bridge that stops does not take a newer bridge's registration under the same id with it.

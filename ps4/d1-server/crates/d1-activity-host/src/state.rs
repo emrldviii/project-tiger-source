@@ -1393,10 +1393,11 @@ impl ActivityInstance {
     }
 
     /// The players' kills are counted here: on a step-driven activity and on patrol, whose enemies no mission counts.
-    /// A scripted run has its own accounting.
+    /// A scripted mission has its own accounting; a scripted patrol has none ([`crate::script_bridge`]'s `enemy_kills`), its
+    /// enemies are the public areas' and are reported to them.
     fn counts_kills(&self) -> bool {
-        (self.mission_steps.contains_key(&self.activity_index) || self.activity_name.contains("patrol"))
-            && !self.script_bridge.as_ref().is_some_and(|b| b.scripted())
+        self.activity_name.contains("patrol")
+            || (self.mission_steps.contains_key(&self.activity_index) && !self.script_bridge.as_ref().is_some_and(|b| b.scripted()))
     }
 
     /// One chain supplies the score, any kill XP and the loot cache's grant, where [`Self::counts_kills`].
@@ -4246,6 +4247,9 @@ impl ActivityInstance {
 /// it the scoreboard definition. With them 0 the client took activity 0's (the Tower's) mode, whose
 /// team list has no score (native run, 14 Dec). Which entry the live service named is open; 0 is
 /// the first. Unset, or the index not listed: the state is not touched.
+///
+/// A patrol is listed for the same reason: the mode also carries the activity's options and the extras the client
+/// adds to a player by them (`0x7DDC60`), and those of activity 0 are the Tower's.
 fn name_playlist(s: &mut GlobalActivityState, index: u16, knob: Option<&str>) {
     if playlist_named(index, knob) {
         s.set_playlist(index, 0);

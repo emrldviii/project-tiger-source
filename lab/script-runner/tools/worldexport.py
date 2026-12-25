@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The content export of whole worlds in one go, checked: what the script runner needs to place squads and give them
-their orders (bundlexport.py, squadcells.py and squadorders.py, in that order).
+their orders, and to know which object a player used (bundlexport.py, squadcells.py, squadorders.py, objectids.py and navpoints.py,
+in that order).
 
     worldexport.py ORACLE EBOOT OUT PKGDIR[:PKGDIR...] WORLD [WORLD ...]
 
@@ -20,12 +21,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+from d1script.natives import Interactable, Loot, Squad  # noqa: E402
 from d1script.runtime import Runtime  # noqa: E402
 
 REPO = HERE.parents[2]
 SCRIPTS = REPO / 'ps4' / 'scripts' / '56578'
 FIXTURES = REPO / 'ps4' / 'fixtures' / '56578'
-STEPS = ('bundlexport.py', 'squadcells.py', 'squadorders.py')
+STEPS = ('bundlexport.py', 'squadcells.py', 'squadorders.py', 'objectids.py', 'navpoints.py')
 
 
 def stamp(eboot, worlds):
@@ -39,14 +41,15 @@ def stamp(eboot, worlds):
 
 
 def check(out, world):
-    """(what the export lacks for `world`'s scripts, how many of their squads it can serve)."""
+    """(what the export lacks for `world`'s scripts, how many of their squads it can serve; None: they have none)."""
     rt = Runtime()
     export = Path(out) / f'{world}.json'
     rt.handle({'type': 'hello', 'proto': 1, 'build': '56578', 'activity': world, 'bundles_path': str(export), 'tick_hz': 10}, [str(SCRIPTS / world)])
     if rt.stub:
         return [f'{world}: no script starts it'], 0
     rt.start()
-    bad = [f'{world}: no row for {name} ({bundle:#010x})' for (bundle, name), n in rt.by_name.items() if n.row is None]
+    bad = [f'{world}: no row for {name} ({bundle:#010x})' for (bundle, name), n in rt.by_name.items()
+           if n.row is None and not isinstance(n, Interactable)]      # that one is a handle on an object's row, never a row
     good = 0
     for n in [n for k, n in rt.natives.items() if k[1] == 1]:
         obj = getattr(n, 'objective', None)
@@ -59,7 +62,11 @@ def check(out, world):
         if not rt.squad_cells.get(f'{n.bundle:#010x}:{n.name}'):
             lacks.append('cells')
         bad += [f'{world}: no {what} for {n.name} ({n.bundle:#010x})' for what in lacks]
-    return bad, good
+    used = {row for rows in rt.object_ids.values() for row in rows}
+    bad += [f'{world}: no identifier for {n.target.name} ({n.target.bundle:#010x})' for n in rt.by_name.values()
+            if isinstance(n, Interactable) and n.target is not None and n.target.row and (n.target.bundle, n.target.row[1]) not in used]
+    bad += [f'{world}: no identifier for {n.name} ({n.bundle:#010x})' for n in rt.natives.values() if isinstance(n, Loot) and n.material() is None]
+    return bad, good if any(isinstance(n, Squad) for n in rt.by_name.values()) else None
 
 
 def refused(out):
@@ -104,7 +111,7 @@ def main(argv):
     bad, good, failed = [], 0, []
     for w in worlds:
         b, n = check(out, w)
-        bad, good, failed = bad + b, good + n, failed + ([] if n else [w])
+        bad, good, failed = bad + b, good + (n or 0), failed + ([] if n or n is None else [w])
     if bad:
         print(f'the content export lacks {len(bad)} things:', *bad[:40], sep='\n  ')
     if failed:

@@ -16,11 +16,14 @@ REPO = Path(__file__).resolve().parents[1]
 RUNNER = REPO / 'lab' / 'script-runner'
 FIXTURES = REPO / 'ps4' / 'fixtures' / '56578'
 sys.path.insert(0, str(RUNNER))
-from d1script.natives import PlayerMonitor, Squad  # noqa: E402
-from d1script.runtime import Runtime  # noqa: E402
+from d1script.natives import Loot, Object, PlayerMonitor, PlayerTrigger, Squad  # noqa: E402
+from d1script.runtime import Runtime, fnv1  # noqa: E402
 
 WORLD, AREA = 'ambient_cosmo', 0xA2F66E1A      # the Cosmodrome; region 48's bundle: 9 groups, 12 squads
-WORLDS = {WORLD: 0x80F00000, 'ambient_hiveship': 0x81F00000}     # the Dreadnaught's tags start with 0x81
+PATROL, PATROL_AREA = 'patrol_deltas_com01', 0x639C0B08      # the Cosmodrome patrol's own host; region 56's three terminals
+HUNT_AREA = 0xC7F6C067     # its slice set 104, a private area: a Taken hunt
+VIP_AREA = 0x0F3B7BFF      # its slice set 64, a private area: two targets of VIP missions
+WORLDS = {WORLD: 0x80F00000, 'ambient_hiveship': 0x81F00000, PATROL: 0x80E00000}     # the Dreadnaught's tags start with 0x81
 ISHTAR_COMMONS = 0x8CC31436     # Venus, region 120: in neither order table
 ORACLE = '''import json, os, shutil, sys
 for line in sys.stdin:
@@ -38,6 +41,11 @@ def rows_tsv(path):
     return [dict(zip(lines[0], l)) for l in lines[1:]]
 
 
+def use_of(bundle, index):
+    """A made-up identifier for the object at row `index` of `bundle`, as its content has one."""
+    return (bundle * 31 + index) & 0xFFFFFFFF
+
+
 def make_tags(world, free):
     """Tags of `world`, new ones from `free` on, in the shapes the export tools read: every row its scripts name, at an
     index the world tables give that kind."""
@@ -46,12 +54,15 @@ def make_tags(world, free):
     names.start()
     want = {}
     for (bundle, name), row in names.by_name.items():
-        kind = 1 if isinstance(row, Squad) else 28 if isinstance(row, PlayerMonitor) else 3 if name.endswith('_objective') else 99
+        kind = 1 if isinstance(row, Squad) else 4 if isinstance(row, Object) else 28 if isinstance(row, PlayerMonitor) else 35 if isinstance(row, Loot) else 29 if isinstance(row, PlayerTrigger) else 3 if name.endswith('_objective') else 99
         want.setdefault(bundle, {}).setdefault(kind, []).append(name)
     listed = {}
     for r in rows_tsv(FIXTURES / 'worlds' / 'bundles.tsv'):
         listed.setdefault(int(r['bundle_tag'], 16), (int(r['group'], 16), {}))[1].update(
             {int(c.split(':')[1]): int(c.split(':')[0]) for c in r['clients'].split() if ':' in c})
+    whole = {}      # a bundle's rows are the same in all its tags, also in one that has no objects
+    for bundle, kinds in listed.values():
+        whole.setdefault(bundle, {}).update(kinds)
     tags = {}
 
     def tag(data):
@@ -69,7 +80,8 @@ def make_tags(world, free):
         if r['world'] != world:
             continue
         for t in {int(t, 16) for col in ('global', 'authoritative', 'private') for t in r[col].split(',') if t not in ('-', '')}:
-            bundle, kinds = listed.get(t, (t, {}))
+            bundle, here = listed.get(t, (t, {}))
+            kinds = whole.get(bundle, {})
             left = {k: list(v) for k, v in want.get(bundle, {}).items()}
             table = []
             for i in range(max(kinds, default=-1) + 1):
@@ -77,8 +89,17 @@ def make_tags(world, free):
                 table.append((k, left[k].pop(0) if left.get(k) else f'row_{i}'))
             table += [(k, n) for k, ns in left.items() for n in ns]
             refs = []
-            for k, _ in table:
-                if k == 1:
+            for i, (k, n) in enumerate(table):
+                if k == 4 and n.endswith(('._terminal', '._placement._object')) and here.get(i) == 4:       # an outline of the bundle has none
+                    d = bytearray(0x470)
+                    struct.pack_into('<IBxhxxxxxxxxI', d, 0x458, bundle, 4, i, use_of(bundle, i))
+                    refs.append(wrapper(0x8080092E, tag(d)))
+                elif k == 35:
+                    d = bytearray(0x340)
+                    struct.pack_into('<IBxh', d, 0x300, bundle, 35, i)
+                    struct.pack_into('<I', d, 0x33C, use_of(bundle, i))
+                    refs.append(wrapper(0x808026C1, tag(d)))
+                elif k == 1:
                     roster = bytearray(0x28)
                     struct.pack_into('<Q', roster, 0x20, 2)
                     host = bytearray(0x550)
@@ -136,9 +157,9 @@ class PatrolEnemies(unittest.TestCase):
 
     def test_the_export_has_every_squad_and_is_made_once(self):
         self.assertEqual(self.made.returncode, 0, self.made.stdout + self.made.stderr)
-        self.assertIn('content export: 170 squads in 2 worlds', self.made.stdout)
-        self.assertEqual((self.out / 'export.txt').read_text(encoding='utf-8').splitlines()[1:], ['170 squads'], 'nothing is missing')
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted([f'{w}.{x}' for w in WORLDS for x in ('json', 'squads.json', 'orders.json')] + ['export.txt']))
+        self.assertIn('content export: 201 squads in 3 worlds', self.made.stdout)
+        self.assertEqual((self.out / 'export.txt').read_text(encoding='utf-8').splitlines()[1:], ['201 squads'], 'nothing is missing')
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted([f'{w}.{x}' for w in WORLDS for x in ('json', 'squads.json', 'orders.json', 'ids.json', 'navs.json')] + ['export.txt']))
         self.assertIn('is up to date', export(self.dir, self.out).stdout)
 
     def test_an_export_that_reads_nothing_fails_and_is_not_kept(self):
@@ -149,15 +170,398 @@ class PatrolEnemies(unittest.TestCase):
             (empty / 'base').mkdir()
             r = export(empty, empty / 'export')
             self.assertEqual(r.returncode, 1, r.stdout)
-            self.assertIn(f'no squad can be placed in {", ".join(WORLDS)}', r.stdout)
+            self.assertIn(f'no squad can be placed in {WORLD}, ambient_hiveship', r.stdout)
             self.assertFalse((empty / 'export' / 'export.txt').exists())
+
+    def test_a_patrols_own_host_has_a_terminal_at_every_beacon_and_knows_which_was_used(self):
+        rt, out = Runtime(), []
+        rt.out = out.append
+        rt.handle({'type': 'hello', 'proto': 1, 'build': '56578', 'activity': PATROL, 'bundles_path': str(self.out / f'{PATROL}.json'), 'tick_hz': 10},
+                  [str(REPO / 'ps4' / 'scripts' / '56578' / PATROL)])
+        rt.handle({'type': 'start'}, [])
+
+        def terminals():
+            got = {(c['item']['bundle'], c['item']['typeIndex']): c['state'] for m in out for c in m.get('changes', []) if c['kind'] == 'object'}
+            out.clear()
+            return {k: s for k, s in got.items() if k[0] != 0x0EC11855}   # without the voices
+
+        everyone = {'enabled': True, 'filter': None, 'used': {'stamp': 0, 'value': False}}
+        first = terminals()
+        own = [n for k, n in rt.natives.items() if k[0] == 0x0EC11855 and k[1] == 4]
+        self.assertEqual(len(own), 10 + 9 + 2 * 20, 'who can speak, what the scans are about, and the spikes of two races')
+        self.assertFalse([n.name for n in own if n.present], 'none before a mission')
+        self.assertEqual(len(first), 15, 'the public areas of the Cosmodrome have 15 beacons')
+        self.assertEqual([(s['present'], s['interactable'], s['marker']) for s in first.values()], [(True, everyone, True)] * 15)
+        area = [k for k in first if k[0] == PATROL_AREA]
+        self.assertEqual(len(area), 3)
+        rt.handle({'type': 'interaction', 'names': [use_of(*area[1])]}, [])
+        rt.handle({'type': 'interaction', 'names': [12345]}, [])
+        for now in range(60):
+            rt.handle({'type': 'tick', 'now': now}, [])
+        nobody = {'enabled': False, 'filter': None, 'used': {'stamp': 1, 'value': False}}
+        self.assertEqual({k: (s['interactable'], s['marker']) for k, s in terminals().items()}, dict.fromkeys(first, (nobody, False)),
+                         'one mission at a time: no beacon can be used now, nor has it a marker')
+        self.assertFalse(rt.ended, 'a patrol does not end by itself')
+
+    def test_a_beacon_gives_a_mission_that_counts_and_pays(self):
+        rt, out, clock = Runtime(), [], iter(range(1, 10000))
+        rt.out = out.append
+        with mock.patch.dict(os.environ, D1S_OBJECTIVE_PROGRESS='1'):
+            rt.handle({'type': 'hello', 'proto': 1, 'build': '56578', 'activity': PATROL, 'bundles_path': str(self.out / f'{PATROL}.json'), 'tick_hz': 10},
+                      [str(REPO / 'ps4' / 'scripts' / '56578' / PATROL)])
+            rt.handle({'type': 'start'}, [])
+            self.assertEqual(rt.unresolved, [])
+            rows = {name: (bundle, r) for bundle, named in rt.rows.items() for name, r in named.items()}
+
+            def run(seconds, *said):
+                for m in said:
+                    rt.handle(m, [])
+                out.clear()
+                for _ in range(round(seconds * 10)):
+                    rt.handle({'type': 'tick', 'now': next(clock)}, [])
+                self.assertEqual([m for m in out if m['type'] == 'error'], [])
+                return [m for m in out if m['type'] in ('announce', 'patrol_mission')]
+
+            def objective(name):
+                bundle, row = rows[f'{name}._player_objective']
+                n = rt.natives[(bundle, *row)]
+                return n.stage, n.progress
+
+            def use(i, **who):
+                bundle, row = rows_of[i]
+                return {'type': 'interaction', 'names': [use_of(bundle, row[1])], **who}
+
+            def speaking():
+                return [n.name.split('announcer_')[-1] for n in rt.natives.values() if 'announcer_' in n.name and n.present]
+
+            def paid(got):
+                return [(m['reputation'], m['glimmer'], m['xp'], m['incident']) for m in got if m['type'] == 'patrol_mission']
+
+            def native(name):
+                bundle, row = rows[name]
+                return rt.natives[(bundle, *row)]
+
+            rows_of = [(PATROL_AREA, rt.rows[PATROL_AREA][f'patrol_terminal{n}._terminal']) for n in ('', '_1', '_2')]
+            def icons():
+                return [rt.natives[(b, *row)].markerNumber for b, row in rows_of]
+
+            self.assertEqual(speaking(), [])
+            run(1)
+            self.assertEqual(icons(), [10, 4, 1], 'of the mission each gives next: Taken, collect, VIP')
+            for i in range(3):      # a mission that is dropped was the beacon's turn too
+                run(6, use(i))
+                run(1, {'type': 'mission_dropped'})
+            self.assertEqual(icons(), [4, 1, 5], 'collect, VIP, scan')
+
+            # Collect: the row drops while the mission runs, and a pickup of it counts, of another's does not.
+            taken = run(6, use(0, **{'class': 1}))
+            self.assertEqual(speaking(), ['hunter'], "the mentor of the class that took it, alone")
+            self.assertEqual([m['type'] for m in taken], ['announce'])
+            self.assertIn(taken[0]['name_hash'], range(0xCDB445E0, 0xCDB445E4))
+            loot = native('patrol_loot_fallen_all_armor_b._loot[0]')
+            self.assertEqual((loot.enabled, objective('patrol_loot_fallen_all_armor_b')), (True, (2, [0, 5])))
+            one = {'type': 'loot', 'materials': [use_of(loot.bundle, loot.row[1])]}
+            other = native('patrol_loot_fallen_all_weapon._loot[0]')
+            self.assertEqual(run(1, one, {'type': 'loot', 'materials': [use_of(other.bundle, other.row[1])]}, one, one, one), [])
+            self.assertEqual(objective('patrol_loot_fallen_all_armor_b'), (2, [4, 5]))
+            self.assertEqual(paid(run(4, one)), [(40, 50, 250, 0x03E95200)], 'paid once')
+            self.assertEqual((loot.enabled, loot.epoch), (False, 1), 'what still lies about goes')
+            self.assertEqual(objective('patrol_loot_fallen_all_armor_b'), (3, [5, 5]), 'shown as complete')
+            self.assertEqual(run(3, use(1)), [], 'no beacon can be used yet')
+            self.assertEqual(objective('patrol_loot_fallen_all_armor_b')[0], 0, 'and then off the screen')
+            self.assertEqual(icons(), [1, 1, 5], 'the one that was used has its next mission')
+
+            # VIP: one target and its guards. When its area unloads it is not dead: it comes again.
+            self.assertIn(run(6, use(1, **{'class': 2}))[0]['name_hash'], range(0x00470974, 0x00470978))
+            self.assertEqual(speaking(), ['warlock'])
+            target, guards = (native(f'sq_patrol_vip_dreg._squad[{i}]') for i in (0, 1))
+            self.assertEqual((target.bundle, target.placed, target.bodies, guards.placed, guards.bodies), (VIP_AREA, True, 1, True, 0))
+            alive = lambda n: {'type': 'squad_alive', 'bundle': VIP_AREA, 'type_index': target.row[1], 'count': n}  # noqa: E731
+            run(3, {'type': 'kill', 'key': 'x', 'count': 1})
+            run(1, alive(1))
+            self.assertEqual(run(4, {'type': 'active_bundles', 'bundles': [PATROL_AREA]}), [], 'everybody left')
+            self.assertEqual((target.wave, objective('patrol_kill_vip_dreg0')[0]), (1, 2))
+            run(1, alive(1))
+            self.assertEqual(paid(run(2, {'type': 'kill', 'key': 'x', 'count': 1}, alive(0))), [(50, 50, 250, 0x994CEB7E)])
+            run(5)
+
+            # Scan: its faction speaks; the object is there until it is used, and nothing else counts.
+            self.assertIn(run(6, use(2, **{'class': 1}))[0]['name_hash'], range(0xCEDBCB38, 0xCEDBCB3C))
+            self.assertEqual(speaking(), ['ship'])
+            scanned = native('patrol_scan_ship._placement._object')
+            self.assertEqual(run(1, {'type': 'interaction', 'names': [12345]}), [], 'a chest')
+            self.assertTrue(scanned.present)
+            self.assertEqual(paid(run(2, {'type': 'interaction', 'names': [use_of(scanned.bundle, scanned.row[1])]})), [(50, 50, 250, 0xFF9922D9)])
+            run(5)
+            self.assertFalse(scanned.present)
+
+            # Kill: any enemy counts.
+            self.assertEqual(icons(), [1, 5, 2])
+            self.assertIn(run(6, use(2, **{'class': 0}))[0]['name_hash'], range(0xB3042D14, 0xB3042D18))
+            self.assertEqual(speaking(), ['titan'])
+            self.assertEqual(run(1, *[{'type': 'kill', 'key': 'x', 'count': 1}] * 19), [])
+            self.assertEqual(objective('patrol_kill_enemy_1'), (2, [19, 20]))
+            self.assertEqual(paid(run(4, {'type': 'kill', 'key': 'x', 'count': 3})), [(40, 50, 250, 0xB91E0757)])
+            run(5)
+
+            # A survey counts while somebody stands at its place. Another beacon does nothing meanwhile. Dropped, the mission is over
+            # and unpaid.
+            self.assertIn(run(6, use(2))[0]['name_hash'], range(0x69EDA96C, 0x69EDA970))
+            self.assertEqual(speaking(), ['hunter'], 'a class the host does not know')
+            inside = {'type': 'player_monitor', 'bundle': native('patrol_sighting_delta_s.pm_bubble').bundle,
+                      'type_index': native('patrol_sighting_delta_s.pm_bubble').row[1]}
+            self.assertEqual(objective('patrol_sighting_delta_s'), (2, [0, 100]))
+            run(3, dict(inside, count=1))
+            run(3, dict(inside, count=0))
+            stage, (done, _) = objective('patrol_sighting_delta_s')
+            self.assertEqual(stage, 2)
+            self.assertTrue(25 <= done <= 32, done)
+            run(6, use(0))
+            self.assertFalse(native('sq_patrol_vip_vandal0._squad[0]').placed)
+            self.assertEqual(run(1, {'type': 'mission_dropped'}), [])
+            self.assertEqual(objective('patrol_sighting_delta_s')[0], 0)
+            # Dropped, a VIP mission takes its target away.
+            run(6, use(0))
+            self.assertTrue(native('sq_patrol_vip_vandal0._squad[0]').placed)
+            run(1, {'type': 'mission_dropped'})
+            self.assertFalse(native('sq_patrol_vip_vandal0._squad[0]').placed)
+
+    def test_a_race_charges_by_its_spikes_drains_and_offers_overcharge(self):
+        rt, clock, name, area = Runtime(), iter(range(1, 100000)), 'com_patrol_race_delta_n', 0x8335501A      # region 48
+        out = []
+        rt.out = out.append
+        with mock.patch.dict(os.environ, D1S_OBJECTIVE_PROGRESS='1'):
+            rt.handle({'type': 'hello', 'proto': 1, 'build': '56578', 'activity': PATROL, 'bundles_path': str(self.out / f'{PATROL}.json'), 'tick_hz': 10},
+                      [str(REPO / 'ps4' / 'scripts' / '56578' / PATROL)])
+            rt.handle({'type': 'start'}, [])
+            mine = {n.name[len(name) + 1:]: n for n in rt.natives.values() if n.name.startswith(name + '.')}
+            objective = mine['_player_objective']
+            spikes = [mine[f'_patrol_race_trigger[{i}]._player_trigger'] for i in range(17)]
+            gold = [mine[f'_patrol_race_trigger_gold[{i}]._player_trigger'] for i in range(3)]
+
+            def seen(of='_patrol_race_trigger['):
+                return sum(n.present for k, n in mine.items() if k.startswith(of) and k.endswith('._checkpoint'))
+
+            def run(seconds, through=None):
+                if through:
+                    rt.handle({'type': 'trigger', 'bundle': through.bundle, 'type_index': through.row[1]}, [])
+                out.clear()
+                for _ in range(round(seconds * 10)):
+                    rt.handle({'type': 'tick', 'now': next(clock)}, [])
+                self.assertEqual([m for m in out if m['type'] == 'error'], [])
+                return [m for m in out if m['type'] in ('announce', 'patrol_mission')]
+
+            def ride(every, until, limit=300):
+                """Goes through the next spike that is there every so many seconds; how long until `until()`."""
+                gone, i = 0, 0
+                while not until():
+                    self.assertLess(gone, limit)
+                    ready = [s for s in spikes[i % 17:] + spikes[:i % 17] if s.enabled]
+                    i = spikes.index(ready[0]) + 1
+                    run(every, ready[0])
+                    gone += every
+                return gone
+
+            def take():
+                beacon = rt.natives[(area, *rt.rows[area]['patrol_terminal._terminal'])]
+                while beacon.markerNumber != 8:         # its other missions come first the second time
+                    beacon.used = True
+                    run(6)
+                    run(1)
+                    rt.handle({'type': 'mission_dropped'}, [])
+                    run(1)
+                beacon.used = True
+                return run(5)
+
+            run(1, spikes[0])       # before any race
+            self.assertEqual(seen(), 0)
+            self.assertIn(take()[0]['name_hash'], range(0x70B0E788, 0x70B0E78F))
+            self.assertEqual((seen(), seen('_patrol_race_trigger_gold['), objective.stage, objective.progress), (17, 0, 2, [0, 100]))
+            run(1, spikes[3])
+            self.assertEqual((seen(), objective.progress[0]), (16, 9), 'that one is gone, and gave its charge')
+            run(5)
+            self.assertLess(objective.progress[0], 6, 'it drains')
+            run(20)
+            self.assertEqual((seen(), objective.progress[0], objective.stage), (17, 0, 2), 'all back; at 0 the race itself goes on')
+            # Fast enough, the ones still there and the gold ones offer more, on the screen.
+            ride(2, lambda: objective.directive == 11)
+            self.assertEqual((seen('_patrol_race_trigger_gold['), objective.stage), (3, 2))
+            self.assertTrue(10 < seen() < 17, seen())
+            run(1, gold[1])
+            self.assertEqual((seen(), seen('_patrol_race_trigger_gold['), objective.directive), (17, 0, 1))
+            ride(2, lambda: objective.directive == 3)
+            said = run(60)          # nobody rides on: over at 0, and the second Overcharge was the last one done
+            self.assertEqual([m.get('name_hash') for m in said[:2]], [0x25F89B13, 0x454A2B2C])
+            self.assertEqual([(m['reputation'], m['glimmer'], m['xp'], m['incident']) for m in said[2:]], [(60, 250, 350, 0x955A8821)])
+            self.assertEqual((objective.stage, objective.directive, seen()), (0, 7, 0))
+            # One of the race's own takes it as well, and with nobody the race alone is paid.
+            take()
+            ride(2, lambda: objective.directive == 11)
+            ride(2, lambda: objective.directive == 1, limit=2)
+            run(1, spikes[0])
+            rt.handle({'type': 'mission_dropped'}, [])
+            run(1)
+            take()
+            ride(2, lambda: objective.directive == 11)
+            self.assertEqual([m['reputation'] for m in run(40) if m['type'] == 'patrol_mission'], [40])
+            # A slow one is done at 100%, with no offer.
+            take()
+            self.assertEqual((objective.directive, objective.progress), (0, [0, 100]))
+            self.assertGreater(ride(5, lambda: objective.stage == 3), 90)
+            self.assertEqual(seen('_patrol_race_trigger_gold['), 0)
+
+    def test_a_taken_hunt_clears_its_groups_and_brings_the_boss_when_it_was_quick(self):
+        rt, clock, name, out = Runtime(), iter(range(1, 100000)), 'com_patrol_taken_hunt_riksis', []
+        rt.out = out.append
+        with mock.patch.dict(os.environ, D1S_OBJECTIVE_PROGRESS='1'):
+            rt.handle({'type': 'hello', 'proto': 1, 'build': '56578', 'activity': PATROL, 'bundles_path': str(self.out / f'{PATROL}.json'), 'tick_hz': 10},
+                      [str(REPO / 'ps4' / 'scripts' / '56578' / PATROL)])
+            rt.handle({'type': 'start'}, [])
+            mine = {n.name: n for n in rt.natives.values() if n.bundle == HUNT_AREA}
+            objective = next(n for n in rt.natives.values() if n.name == f'{name}._player_objective')
+            beacon = rt.natives[(PATROL_AREA, *rt.rows[PATROL_AREA]['patrol_terminal._terminal'])]
+
+            def run(seconds, *said):
+                for m in said:
+                    rt.handle(m, [])
+                out.clear()
+                for _ in range(round(seconds * 10)):
+                    rt.handle({'type': 'tick', 'now': next(clock)}, [])
+                self.assertEqual([m for m in out if m['type'] == 'error'], [])
+                return [m for m in out if m['type'] in ('announce', 'patrol_mission')]
+
+            def take():
+                while beacon.markerNumber != 10:
+                    beacon.used = True
+                    run(6)
+                    run(1, {'type': 'mission_dropped'})
+                beacon.used = True
+                return run(6)
+
+            def alive(n, count):
+                return {'type': 'squad_alive', 'bundle': HUNT_AREA, 'type_index': n.row[1], 'count': count}
+
+            def here(group):
+                return sorted(k for k, n in mine.items() if isinstance(n, Object) and n.present and k.startswith(group))
+
+            def clear(group, count, each=2):
+                these = [n for k, n in sorted(mine.items()) if isinstance(n, Squad) and k.startswith(group) and n.placed]
+                self.assertEqual((len(these), len(here(group))), (count, 3))
+                run(1, *[alive(n, n.bodies) for n in these])
+                said = []
+                for n in these:
+                    said = run(each, {'type': 'kill', 'key': 'x', 'count': 1}, alive(n, 0))
+                self.assertEqual(here(group), [], 'a blight goes with its squads')
+                return said
+
+            one, two, boss = 'taken_hunt_hangar._blight_group[0]', 'taken_hunt_hangar._blight_group[1]', 'taken_hunt_hangar_ultra_group'
+            kind, place = rt.rows[HUNT_AREA][f'{one}._navpoint']
+            rt.nav_places = {(HUNT_AREA, place): [10, -20, 30.5]}
+            self.assertIn(take()[0]['name_hash'], range(0xFAAAFD64, 0xFAAAFD68))
+            self.assertEqual(objective.nav, [{'ref': {'bundle': HUNT_AREA, 'typeId': kind, 'typeIndex': place}, 'x': 10, 'y': -20, 'z': 30.5}])
+            self.assertEqual((objective.stage, objective.directive), (2, 0))
+            self.assertTrue(mine['taken_hunt_hangar._taken_area_fx'].present)
+            self.assertEqual((here(two), here(boss)), ([], []))
+            # Everybody leaves in the middle of it: nobody killed them, so they come again.
+            first = [n for k, n in mine.items() if isinstance(n, Squad) and k.startswith(one)]
+            run(5, *[alive(n, 2) for n in first])
+            run(5, *[alive(n, 0) for n in first])
+            self.assertEqual([n.wave for n in first], [1] * 6)
+            clear(one, 6)
+            self.assertEqual(clear(two, 6), [], 'the boss comes without a line')
+            self.assertEqual(objective.directive, 1)
+            self.assertEqual(mine[f'{boss}._blight[0]._sq_taken[0]'].bodies, 1)
+            self.assertEqual([(m['reputation'], m['glimmer'], m['xp'], m['incident']) for m in clear(boss, 3)], [(75, 450, 500, 0xDE1E0531)])
+            run(6)
+            self.assertEqual((objective.stage, mine['taken_hunt_hangar._taken_area_fx'].present), (0, False))
+            # A slow one is paid without the boss.
+            take()
+            clear(one, 6, 14)
+            self.assertEqual([m['reputation'] for m in clear(two, 6, 14)], [50])
+            self.assertEqual(here(boss), [])
+            # Dropped, nothing of it stays.
+            run(6)
+            take()
+            self.assertTrue(here(one))
+            run(1, {'type': 'mission_dropped'})
+            self.assertEqual(here('taken_hunt'), [])
+            self.assertFalse([k for k, n in mine.items() if isinstance(n, Squad) and k.startswith(one) and n.placed])
+
+    def test_the_hidden_mission_starts_by_itself_and_has_three_steps(self):
+        rt, clock, out = Runtime(), iter(range(1, 100000)), []
+        rt.out = out.append
+        with mock.patch.dict(os.environ, D1S_OBJECTIVE_PROGRESS='1'):
+            rt.handle({'type': 'hello', 'proto': 1, 'build': '56578', 'activity': PATROL, 'bundles_path': str(self.out / f'{PATROL}.json'), 'tick_hz': 10},
+                      [str(REPO / 'ps4' / 'scripts' / '56578' / PATROL)])
+            rt.handle({'type': 'start'}, [])
+            steps = {n.name.split('_objective_')[1]: n for n in rt.natives.values() if n.name.startswith('com_patrol_unknown._player_objective_')}
+            self.assertEqual(sorted(steps), ['emote', 'kill', 'orbs'])
+            beacon = rt.natives[(PATROL_AREA, *rt.rows[PATROL_AREA]['patrol_terminal._terminal'])]
+
+            def run(seconds, *said):
+                for m in said:
+                    rt.handle(m, [])
+                out.clear()
+                for _ in range(round(seconds * 10)):
+                    rt.handle({'type': 'tick', 'now': next(clock)}, [])
+                self.assertEqual([m for m in out if m['type'] == 'error'], [])
+                return [m for m in out if m['type'] in ('announce', 'patrol_mission')]
+
+            def now():
+                return [k for k, n in steps.items() if n.stage == 2]
+
+            def kill_mission():
+                """Drops the beacon's others until it gives one to kill enemies, and does that."""
+                while True:
+                    kills = beacon.markerNumber == 2
+                    beacon.used = True
+                    run(6)
+                    if kills:
+                        return run(12, {'type': 'kill', 'key': 'x', 'count': 20})
+                    run(30, {'type': 'mission_dropped'})
+                    self.assertEqual(now(), [], 'a dropped one brings nothing')
+
+            def deed(step):
+                return {'type': 'kill', 'key': 'x', 'count': 1} if step == 'kill' else {'type': 'deed', 'what': {'orbs': 'orb'}.get(step, step), 'count': 1}
+
+            missions = 0
+            while not now():
+                kill_mission()
+                missions += 1
+                self.assertLessEqual(missions, 6)
+                said = run(13)
+            self.assertIn(said[0]['name_hash'], (0xAB739068, 0xAB739069))
+            beacon.used = True
+            run(5)
+            done, lines = [], []
+            while now():
+                self.assertEqual(len(now()), 1, 'one at a time')
+                step = steps[now()[0]]
+                done.append(now()[0])
+                if len(done) == 1:
+                    run(60)
+                    self.assertTrue(3 <= step.directive <= 4, 'readable by itself, slowly')
+                for i in range(step.progress[1]):
+                    self.assertEqual(step.progress[0], i, 'only its own deeds count')
+                    if i == 1:
+                        run(1, *[deed(o) for o in steps if steps[o] is not step])
+                        self.assertEqual(step.progress[0], i)
+                    got = run(0.3, deed(done[-1]))
+                lines += got
+            self.assertEqual(len(set(done)), 3)
+            self.assertIn(lines[0]['name_hash'], (0x19C10B7C, 0x19C10B7D))
+            self.assertIn(lines[1]['name_hash'], (0xD4F5C804, 0xD4F5C805))
+            self.assertEqual([(m['reputation'], m['glimmer'], m['xp'], m['incident']) for m in lines[2:]], [(100, 500, 750, 0x38E1FD1C)])
+            self.assertEqual((step.stage, step.directive), (3, 11))
+            self.assertIn(run(6)[0]['name_hash'], range(0x01D5BA2C, 0x01D5BA2F))
+            self.assertEqual([n.stage for n in steps.values()], [0] * 3)
 
     def test_an_area_places_its_own_enemies_with_orders_and_again_once_they_are_dead(self):
         env = dict(os.environ, D1_BUNDLES_DIR=str(self.out), D1_SCRIPTS_DIR=str(REPO / 'ps4' / 'scripts' / '56578' / WORLD),
                    D1_SCRIPTS_KNOWN_ORDERS='1', D1_SCRIPTS_NEAREST_ORDERS='1')
         p = subprocess.Popen([sys.executable, str(RUNNER / 'sidecar.py')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
         self.addCleanup(lambda: (p.stdin.close(), p.stdout.close(), p.wait()))
-        now = [0]
+        now, objects = [0], []
 
         def send(**m):
             p.stdin.write(json.dumps(m) + '\n')
@@ -174,11 +578,12 @@ class PatrolEnemies(unittest.TestCase):
 
         def run(seconds):
             squads = []
-            for _ in range(seconds * 10):
+            for _ in range(int(seconds * 10)):
                 now[0] += 1
                 send(type='tick', now=now[0])
                 for m in until('tick_done'):
                     self.assertNotEqual(m['type'], 'error', m)
+                    objects.extend(c for c in m.get('changes', []) if c['kind'] == 'object')
                     squads += [c for c in m.get('changes', []) if c['kind'] == 'squad' and c['state'].get('placedAt') is not None]
             return squads
 
@@ -189,6 +594,8 @@ class PatrolEnemies(unittest.TestCase):
         ready = until('ready')[-1]
         self.assertEqual((ready['script_tags'], ready['unresolved']), ([f'{AREA:#010x}'], []))
         self.assertEqual(run(19), [], 'the groups wait for a player or 20 s')
+        last = {c['item']['typeIndex']: c['state'] for c in objects}
+        self.assertEqual([(s['present'], 'interactable' in s) for s in last.values()], [(True, False)] * 3, 'the posts of the three patrol beacons stand')
         first = run(3)
         self.assertEqual({c['item']['bundle'] for c in first}, {AREA}, "another area's enemies are another instance's")
         self.assertEqual(len({c['item']['typeIndex'] for c in first}), 12)

@@ -89,6 +89,7 @@ fn script_config() -> Arc<ScriptConfig> {
         world_loot: Vec::new(),
         device_rules: Vec::new(),
         assist: None,
+        patrols: None,
     })
 }
 

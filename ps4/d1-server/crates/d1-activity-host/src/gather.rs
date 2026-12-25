@@ -18,7 +18,7 @@ const TUTORIAL_CACHE: u32 = 1131;
 /// Paid material and no Glimmer in the captures (Venus, Moon, Mars, Cosmodrome).
 const NODES: [u32; 4] = [433, 1432, 2280, 3418];
 
-const GLIMMER: u32 = 3_159_615_086;
+pub const GLIMMER: u32 = 3_159_615_086;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opened {

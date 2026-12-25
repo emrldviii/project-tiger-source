@@ -14,6 +14,8 @@ A run starts only in a region that has a public list. Written regions with one: 
 | Placing a group on a player or after 20 seconds; a group with no monitor row only after the wait | ours |
 | Placing a group again once every squad has been reported dead for 120 seconds (a group with a monitor row: and no player is in its volume) | ours |
 | 20 and 120 seconds (no row names a count or a time; the `_respawn_timer` rows carry no value) | open value (ours) |
+| The patrol beacons (`patrol_beacons[..]`), there from the start | row; the original created them so in recorded missions of these areas |
+| A beacon's terminal, what a player uses at the post | not here: the patrol's own world has it (`patrol_*`) |
 | Firing areas, squad groups, dropships and their paths, respawn timer rows | not written |
 
 The return needs the client's own squad reports (`held_down`): the activity host passes each member's udt 6 squad and
@@ -21,15 +23,15 @@ monitor counts to the instance's ambient run.
 
 ## Written
 
-| Slice set | Bundle | Groups and their squads | Squads |
-| --- | --- | --- | --- |
-| 32 | `0xe7880c24` | simple_bridge_front 1, simple_north_back_squad 1, simple_north_hobs_and_gobs 1, simple_north_snipers 1, simple_south_goblins 1, simple_south_minotaurs 1, vexcloud_bridge_ambient 1, vexcloud_bridge_guardians 1, vexcloud_hydra_bridge 1 | 9 |
-| 40 | `0x38ec3ea6` | dig_site_ambush_encounter01 2, dig_site_ambush_encounter02 2, dig_site_simple_encounter01 1 | 5 |
-| 72 | `0xb63afda3` | simple_btm_ramp 1, simple_entrance 1, simple_pocket 1, simple_tank_inf 1, simple_thieves 2, simple_thieves_hold 2 | 8 |
-| 80 | `0xb9d50318` | dropship_fallen_center_hill 1, dropship_fallen_cliff_ruins 1, simple_fallen_overhang_hill 1, simple_fallen_overhang_island 1, simple_vex_pillars_cave 1, vex_dropship_cliff_support 1, vex_dropship_gate_steps 1, vex_dropship_middle_support 1 | 8 |
-| 120 | `0x8cc31436` | fallen_simple_encounter01 1, fallen_simple_encounter02 2, fallen_simple_encounter03 1, vex_simple_encounter01 1, vex_simple_encounter02 1, vex_simple_encounter03 1 | 7 |
-| 160 | `0x22859cf8` | dropship_entrance 1, dropship_outpost 1, simple_entrance 1, simple_headlands 2, simple_outpost 1, simple_street01 1, simple_street02 1 | 8 |
-| 224 | `0x726e51de` | simple_encounter_1 1, simple_encounter_2 1, simple_encounter_3 1, simple_encounter_4 1, simple_encounter_5 1, simple_encounter_6 1 | 6 |
+| Slice set | Bundle | Groups and their squads | Squads | Beacons |
+| --- | --- | --- | --- | --- |
+| 32 | `0xe7880c24` | simple_bridge_front 1, simple_north_back_squad 1, simple_north_hobs_and_gobs 1, simple_north_snipers 1, simple_south_goblins 1, simple_south_minotaurs 1, vexcloud_bridge_ambient 1, vexcloud_bridge_guardians 1, vexcloud_hydra_bridge 1 | 9 | 3 |
+| 40 | `0x38ec3ea6` | dig_site_ambush_encounter01 2, dig_site_ambush_encounter02 2, dig_site_simple_encounter01 1 | 5 | 0 |
+| 72 | `0xb63afda3` | simple_btm_ramp 1, simple_entrance 1, simple_pocket 1, simple_tank_inf 1, simple_thieves 2, simple_thieves_hold 2 | 8 | 2 |
+| 80 | `0xb9d50318` | dropship_fallen_center_hill 1, dropship_fallen_cliff_ruins 1, simple_fallen_overhang_hill 1, simple_fallen_overhang_island 1, simple_vex_pillars_cave 1, vex_dropship_cliff_support 1, vex_dropship_gate_steps 1, vex_dropship_middle_support 1 | 8 | 3 |
+| 120 | `0x8cc31436` | fallen_simple_encounter01 1, fallen_simple_encounter02 2, fallen_simple_encounter03 1, vex_simple_encounter01 1, vex_simple_encounter02 1, vex_simple_encounter03 1 | 7 | 2 |
+| 160 | `0x22859cf8` | dropship_entrance 1, dropship_outpost 1, simple_entrance 1, simple_headlands 2, simple_outpost 1, simple_street01 1, simple_street02 1 | 8 | 3 |
+| 224 | `0x726e51de` | simple_encounter_1 1, simple_encounter_2 1, simple_encounter_3 1, simple_encounter_4 1, simple_encounter_5 1, simple_encounter_6 1 | 6 | 2 |
 
 ## Left out
 

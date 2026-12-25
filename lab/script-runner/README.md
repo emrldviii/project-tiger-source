@@ -51,6 +51,26 @@ A squad its script gives an objective but no task gets the task `known-orders.ts
 bundles the host names active before the start, so each public instance places its own area's enemies. `linux/d1-linux.sh`
 sets this up with `D1_PATROL_ENEMIES=1` ([what was seen](../../notes/ps4-56578-patrol-enemies-2026-12-24.md)).
 
+**Patrols** (`ps4/scripts/56578/patrol_*`): a patrol's own host gives the missions of the beacons. `D1_AH_PUBLIC_AMBIENT=1` has them too,
+always on this runner (`python3`, which the host starts itself), also where the other activities run on `tools/script-host`. They need
+this folder's own export, in `D1_AH_PUBLIC_PATROL_CONTENT`, else `D1_BUNDLES_DIR`; a patrol without one plays as before. To make it:
+
+    python3 -I tools/worldexport.py <d1-oracle> <eboot.elf> <folder outside the repository> <base packages>:<update packages> \
+        patrol_deltas_com01 patrol_accel_com01 patrol_shat_com01 patrol_plains_com01
+
+For them the runner has
+`enemy_kills()` (from the host's `kill`), `emotes()`, `things_gathered()` and `orbs_made()` (from its `deed`), `missions_dropped()` (`mission_dropped`: a member dropped one), `announce_incident(hash)` (`announce`), `pay_patrol_mission(reputation, glimmer, xp, incident)`
+(`patrol_mission`: the host pays every member and says `bounty_complete` with the incident of that kind), `user_class()` (the `class`
+of the last `interaction`: 0 Titan, 1 Hunter, 2 Warlock, -1 not known), `show_complete()` of an
+objective (`banner`: it stays on the screen as complete until it is cleared), `set_patrol(kind)` of one (`patrol`: the kind of patrol mission, for its picture), `set_directive(n)` of one (`directive`: which of the
+texts in its content it shows), `forget()` of a player trigger (who went through before counts no more), `disable_all_players()` of an interactable, and
+`set_icon(kind, number, faction)` of an object with a use prompt (`icon`: the kind of its marker, 0 to 31; `markerNumber`,
+`markerFaction`), and
+`show_marker(shown)` of one (`marker`: whether it is on the screen; it goes with what the interactable is told next). A `loot`
+row (what enemies of a kind drop for a task) has `enable()`, `disable()` and `get_count()`, the pickups since it was enabled (the
+host's `loot`; `D1_AH_SCRIPTS_LOOT_ROWS=1`, on in a patrol), and a squad's `place(n)` asks for n bodies over its cells instead of the stand-in's three.
+A patrol's squad in neither order table takes its objective's first task, as a public area's does.
+
 Waits have no time caps and nothing carries a script on: a squad the client never reports holds its phase, and the
 log says which one. Lab-only settings (on-demand placement, live reload) are off unless set in a `lab.json` beside
 `sidecar.mjs`.
@@ -65,9 +85,11 @@ reported as missing.
 
 | Tool | Writes, beside the export |
 |---|---|
-| `worldexport.py` | the export for whole worlds (`bundlexport.py`, `squadcells.py`, `squadorders.py`), from the base game's and the update's packages together, and a check that the project's scripts find their squads in it |
+| `worldexport.py` | the export for whole worlds (`bundlexport.py`, `squadcells.py`, `squadorders.py`, `objectids.py`, `navpoints.py`), from the base game's and the update's packages together, and a check that the project's scripts find their squads in it |
 | `bundlexport.py` | `<world>.json`: the rows by bundle (an exporter without tiger) |
 | `squadcells.py` | `<world>.squads.json`: each squad row's cell count |
+| `objectids.py` | `<world>.ids.json`: the identifier the client names a used object or a picked up loot row's piece by, and the row |
+| `navpoints.py` | `<world>.navs.json`: where the world's nav points stand, which goes out with an objective's waypoint: the client itself knows it only while the nav point's area is loaded |
 | `squadorders.py` | `<world>.orders.json`: every AI objective's tasks |
 | `squadmap.py` | `<world>.squadmap.json/.txt`: which squad takes which task, with the evidence (task names, firing areas, spawns) |
 | `pathmap.py` | `<world>.paths.json`: every control path's points and marker times |

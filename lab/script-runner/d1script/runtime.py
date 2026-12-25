@@ -50,11 +50,16 @@ class Runtime:
         self.by_name = {}                 # (bundle, name) -> Row
         self.players, self.spawned = {}, False
         self.squad_reports, self.lifetime = 0, None
+        self.kills = 0                   # the fireteam's on patrol (`kill`)
+        self.user_class = -1             # of whoever last used something (`interaction`)
+        self.deeds = {}                  # what else they did there, how often (`deed`)
+        self.dropped = 0                 # missions its members dropped on patrol (`mission_dropped`)
         self.unresolved, self.missing_seen, self.notes = [], set(), []
         self.end_at, self.ended, self.completed = None, False, False
         self.root = None
         self.phases, self.phase_now = [], None
         self.active, self.tables = None, None   # the host's active bundles; the order tables, read at first use
+        self.activity, self.loot_ids, self.nav_places = '', {}, {}
 
     # ---- loading ----
     def load(self, scripts_dirs, activity, bundles_path):
@@ -90,6 +95,16 @@ class Runtime:
         # squad cell counts from content (tools/squadcells.py: WORLD.squads.json beside the export)
         sp = Path(bundles_path).with_suffix('.squads.json') if bundles_path else None
         self.squad_cells = json.loads(sp.read_text(encoding='utf-8')) if sp and sp.is_file() else {}
+        # which object rows a used identifier names, and which identifier a loot row has (tools/objectids.py: WORLD.ids.json
+        # beside the export)
+        sp = Path(bundles_path).with_suffix('.ids.json') if bundles_path else None
+        ids = json.loads(sp.read_text(encoding='utf-8')) if sp and sp.is_file() else {}
+        self.object_ids = {int(h, 16): [tuple(r) for r in rows if len(r) == 2] for h, rows in ids.items()}
+        self.loot_ids = {tuple(r[:2]): int(h, 16) for h, rows in ids.items() for r in rows if len(r) == 3}
+        # where its nav points stand (tools/navpoints.py: WORLD.navs.json beside the export)
+        sp = Path(bundles_path).with_suffix('.navs.json') if bundles_path else None
+        navs = json.loads(sp.read_text(encoding='utf-8')) if sp and sp.is_file() else {}
+        self.nav_places = {(int(b), int(ix)): at for b, rows in navs.items() for ix, at in rows.items()}
         #  (update all enemies at once so they don't sit in their invincible spawn rooms): every AI
         # objective's tasks from content (tools/squadorders.py: WORLD.orders.json beside the export), for the squads the
         # script gives no orders (natives.Squad default orders, D1S_DEFAULT_ORDERS=1)
@@ -182,6 +197,8 @@ class Runtime:
             return [self.member(inst, L.Decl(d.line, d.type, f'{d.name}[{i}]')) for i in range(n)]
         if d.type == 'encounter_handle':
             h = self.bh(d.name)
+            if h not in self.bundle_insts:      # a bundle no name was found for goes by its file: bundle_8bd80dbe.es
+                h = next((self.bundle_of(m) for m in self.bundle_mods if Path(m.path).stem == d.name), h)
             b = self.bundle_insts.get(h)
             if b is None:
                 self.unresolved.append({'name': d.name, 'type': d.type, 'why': 'no script for that encounter bundle'})
@@ -200,10 +217,10 @@ class Runtime:
             ntype = N.RefOnly
         if ntype is None:
             ntype = {1: N.Squad, 2: N.Actor, 4: N.Object, 5: N.Sequence, 6: N.Cinematic, 28: N.PlayerMonitor,
-                     29: N.PlayerTrigger, 32: N.PlayerObjective, 37: N.Passenger, 56: N.ControlPath}.get(row[0], N.RefOnly)
+                     29: N.PlayerTrigger, 32: N.PlayerObjective, 35: N.Loot, 37: N.Passenger, 56: N.ControlPath}.get(row[0], N.RefOnly)
             self.notes.append(f'type {d.type!r} taken as {ntype.__name__} from row type {row[0]} ({full})')
         nat = ntype(self, inst.bundle, full, row)
-        if row is None and ntype not in (N.RefOnly,):
+        if row is None and ntype not in (N.RefOnly, N.Interactable):     # an interactable is its object's: no row of its own
             self.unresolved.append({'name': full, 'type': d.type, 'bundle': f'{inst.bundle:#010x}'})
         if row is not None:
             self.natives[(inst.bundle, row[0], row[1])] = nat
@@ -219,7 +236,7 @@ class Runtime:
         row indices, as tools/script-host/src/default_task.mjs reads them: known-orders.tsv (D1_SCRIPTS_KNOWN_ORDERS=1,
         recorded from the original), then nearest-orders.tsv (D1_SCRIPTS_NEAREST_ORDERS=1, ours). Both leave out two ambient
         bundles, 0x8CC31436, whose rows differ between worlds (on Venus, the Ishtar Commons), and 0x8A6309EE (Mars region
-        128): with the second table on, a squad of a public area in neither takes its objective's first task (never in a mission). OURS, a stand-in: the recorded orders of the ambient squads
+        128): with the second table on, a squad of a public area or a patrol in neither takes its objective's first task (never in a mission). OURS, a stand-in: the recorded orders of the ambient squads
         are the first task 178 times in 289, and the nearest one no more often. None: no table has it, or the world's
         content (WORLD.orders.json) does not give the task's influencer."""
         if self.tables is None:
@@ -238,7 +255,7 @@ class Runtime:
             task = table.get((bundle, squad, objective))
             if task is not None:
                 return (task, tasks[task]['influencer'], name) if 0 <= task < len(tasks) else None
-        if self.tables[1][1] and not self.phases and bundle not in self.tabled and tasks:
+        if self.tables[1][1] and (not self.phases or self.activity.startswith('patrol_')) and bundle not in self.tabled and tasks:
             return 0, tasks[0]['influencer'], "the objective's first: its area is in no table"
         return None
 
@@ -266,8 +283,23 @@ class Runtime:
             name, region = args[0], (args[1] if len(args) > 1 else None)
             self.phases.append((name, region))
         for inst in [self.root] + list(self.bundle_insts.values()):
+            self.bind_imports(inst)
+        for inst in [self.root] + list(self.bundle_insts.values()):
             self.start_threads(inst)
         self.spawn_gen(self.phase_driver(0), 'phases')
+
+    def bind_imports(self, inst):
+        """`def user_import()`: what a script binds before it starts (an interactable to its object), its members' first."""
+        for v in inst.fields.values():
+            for m in v if isinstance(v, list) else [v]:
+                if isinstance(m, Instance) and m.prefix:
+                    self.bind_imports(m)
+        f = inst.module.funcs.get('user_import')
+        if f is not None and f.kind != 'script':
+            try:
+                self.run_sync(self.interp.run_func(inst, f, []))
+            except ScriptError as e:
+                self.error(f'{inst!r}.user_import: {e}')
 
     def start_threads(self, inst):
         for f in inst.module.funcs.values():
@@ -525,6 +557,38 @@ class Runtime:
     def g_print(self, *a):
         self.log('script: ' + ' '.join(fmt(x) for x in a))
 
+    # A patrol's missions (ps4/scripts/56578/patrol_*).
+    def g_enemy_kills(self):
+        return self.kills
+
+    def g_emotes(self):
+        return self.deeds.get('emote', 0)
+
+    def g_things_gathered(self):
+        """Chests and material nodes opened."""
+        return self.deeds.get('gather', 0)
+
+    def g_orbs_made(self):
+        return self.deeds.get('orb', 0)
+
+    def g_missions_dropped(self):
+        return self.dropped
+
+    def g_announce_incident(self, name_hash):
+        """The host says an incident of the game's own, by its name's hash."""
+        self.emit({'type': 'announce', 'name_hash': int(name_hash) & 0xFFFFFFFF})
+
+    def g_user_class(self):
+        """The class of whoever last used something: 0 Titan, 1 Hunter, 2 Warlock, -1 when the host does not know."""
+        return self.user_class
+
+    def g_pay_patrol_mission(self, reputation, glimmer, xp=0, incident=None):
+        """`incident`: the name's hash of the one said beside `bounty_complete` (completion.rs PATROL_DONE_CHAINS)."""
+        m = {'type': 'patrol_mission', 'reputation': int(reputation), 'glimmer': int(glimmer), 'xp': int(xp)}
+        if incident is not None:
+            m['incident'] = int(incident) & 0xFFFFFFFF
+        self.emit(m)
+
     def g_set_activity_complete(self, *_):
         if not self.completed:
             self.completed = True
@@ -627,15 +691,32 @@ class Runtime:
             # name's FNV-1, or (LAB STAND-IN, D1S_INTERACTION_ANY=1 in lab.json beside sidecar.mjs) on any
             # interaction while it is armed.
             names = {int(h) & 0xFFFFFFFF for h in (msg.get('names') or [])}
+            self.user_class = int(msg.get('class', -1))
             anyok = os.environ.get('D1S_INTERACTION_ANY', '0') == '1'   # off by default: VOG shares this runner
             self.log(f'interaction: {[hex(h) for h in names]}')
             armed = [n for n in self.natives.values() if isinstance(n, N.Object) and getattr(n, 'armed', False) and not n.used]
-            hit = [n for n in armed if fnv1(n.name) in names or fnv1(n.name.split('.')[-1]) in names]
-            # 05:30: no name match, but exactly one armed interactable placement: the interaction can only be that one.
+            named = {row for h in names for row in getattr(self, 'object_ids', {}).get(h, [])}
+            hit = [n for n in armed if fnv1(n.name) in names or fnv1(n.name.split('.')[-1]) in names
+                   or n.row and (n.bundle, n.row[1]) in named]
+            # 05:30: no name match, but exactly one armed interactable placement: the interaction can only be that one. Unless
+            # the export knows its identifier: then it was something else (a chest, while a patrol's scan runs).
             sole = [n for n in armed if getattr(n, 'interactable', None)]
-            for n in hit or (sole if len(sole) == 1 else []) or (armed if anyok else []):
+            known = {row for rows in getattr(self, 'object_ids', {}).values() for row in rows}
+            for n in hit or (sole if len(sole) == 1 and not (sole[0].row and (sole[0].bundle, sole[0].row[1]) in known) else []) or (armed if anyok else []):
                 n.used = True
                 self.log(f'{n.name}: used (interaction)')
+        elif t == 'kill':
+            # A patrol only: enemies a member of the fireteam killed, in whichever public area.
+            self.kills += int(msg.get('count', 1))
+        elif t == 'deed':
+            # A patrol only, like `kill`.
+            self.deeds[msg.get('what')] = self.deeds.get(msg.get('what'), 0) + int(msg.get('count', 1))
+        elif t == 'loot':
+            for n in self.natives.values():
+                if isinstance(n, N.Loot):
+                    n.gathered({int(m) & 0xFFFFFFFF for m in msg.get('materials') or []})
+        elif t == 'mission_dropped':
+            self.dropped += 1
         elif t == 'active_bundles':
             # When the player leaves an area the game unloads its bundle and the
             # squads still in it go with it: a

@@ -3,11 +3,14 @@
 #
 # es\ambient_mars\ambient_mars\bundle_e41428a3.es
 #
-# Mars, slice set 192: ambient bundle 0xe41428a3, 11 groups, 14 squads. Generated
-# (tools/script-host/tools/story-gen/ambient.mjs). Row: the names, groups and squad counts.
-# Inferred from the row names: a group's squads take its objective and its monitor opens it. Ours:
-# place on a player or after 20 s, and again once the whole group has been dead 120 s (a group
-# with a monitor row: and no player is in its volume). Open: both numbers. Not Bungie's script.
+# Mars, slice set 192: ambient bundle 0xe41428a3, 11 groups, 14 squads, 3 patrol beacons.
+# Generated (tools/script-host/tools/story-gen/ambient.mjs). Row: the names, groups and squad
+# counts. Inferred from the row names: a group's squads take its objective and its monitor opens
+# it. Ours: place on a player or after 20 s, and again once the whole group has been dead 120 s (a
+# group with a monitor row: and no player is in its volume). Open: both numbers. Not Bungie's
+# script. The beacons are there from the start, as the original's were in recorded missions of
+# these areas (act_mars_m01_valley). They are the posts alone: what a player uses at one is the
+# patrol's own (patrol_*).
 
 @activity_bundle(0xe41428a3)
 ambient_mars_group_1 bus_simple_encounter
@@ -21,6 +24,13 @@ ambient_mars_group_2 pipe_room_simple_encounter_wave1
 ambient_mars_group_1 pipe_room_simple_encounter_wave2
 ambient_mars_group_1 plaza_simple_encounter
 ambient_mars_group_1 plaza_simple_encounter2
+static_array<object, 3> patrol_beacons
+
+@startup()
+script sc_patrol_beacons():
+    patrol_beacons[0].create()
+    patrol_beacons[1].create()
+    patrol_beacons[2].create()
 
 @startup()
 script sc_ambient():

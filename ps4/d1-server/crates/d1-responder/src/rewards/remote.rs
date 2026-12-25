@@ -121,6 +121,8 @@ pub struct GrantCommand {
     /// ── stream R ── `rep=NAME:N` (repeatable): progression progress to add for the character the
     /// grant names, after its rewards (a Crucible match's faction, its Trials card's tickets).
     pub reputation: Vec<(String, u32)>,
+    /// `xp=N`: XP for the character and its equipped items, as a kill's is paid (a patrol mission's).
+    pub xp: u32,
     /// F49: `item=HASH` (or `item=tutorial-special`): grant this one item instead of the activity's
     /// rewards. The live host answered the client's `tutorial_weapon_special` (A Guardian Rises'
     /// loot cache) with the class's special weapon pushed into the inventory.
@@ -169,7 +171,7 @@ pub fn parse(fields: &[&str]) -> Result<GrantCommand> {
         "abandoned" => GrantOutcome::Abandoned,
         o => bail!("outcome {o:?} is not completed, incomplete or abandoned"),
     };
-    let mut c = GrantCommand { target, activity_hash, outcome, page: None, engrams: false, seed: None, source: None, reputation: Vec::new(), item: None };
+    let mut c = GrantCommand { target, activity_hash, outcome, page: None, engrams: false, seed: None, source: None, reputation: Vec::new(), xp: 0, item: None };
     for t in rest {
         match t.split_once('=') {
             Some(("page", v)) if !v.is_empty() => c.page = Some(v.to_string()),
@@ -183,6 +185,9 @@ pub fn parse(fields: &[&str]) -> Result<GrantCommand> {
                 }
                 let n = u32::try_from(num64(n)?).map_err(|_| anyhow!("{t:?}: the amount is not 32-bit"))?;
                 c.reputation.push((name.to_string(), n));
+            }
+            Some(("xp", v)) => {
+                c.xp = u32::try_from(num64(v)?).ok().filter(|n| *n <= 10_000).ok_or_else(|| anyhow!("{t:?}: XP above 10000"))?
             }
             Some(("item" | "items" | "stacks", _)) if c.item.is_some() => bail!("{t:?}: a grant names item=, items= or stacks= once"),
             Some(("stacks", v)) => {
@@ -204,7 +209,7 @@ pub fn parse(fields: &[&str]) -> Result<GrantCommand> {
                     .collect::<Result<Vec<_>>>()?;
                 c.item = Some(NamedItem::List(hashes));
             }
-            _ => bail!("{t:?}: not page=, engrams=, seed=, source=, rep=, item=, items= or stacks="),
+            _ => bail!("{t:?}: not page=, engrams=, seed=, source=, rep=, xp=, item=, items= or stacks="),
         }
     }
     Ok(c)
@@ -233,6 +238,9 @@ pub fn format(c: &GrantCommand) -> String {
     }
     for (name, n) in &c.reputation {
         line += &format!(" rep={name}:{n}");
+    }
+    if c.xp > 0 {
+        line += &format!(" xp={}", c.xp);
     }
     match &c.item {
         Some(NamedItem::List(_) | NamedItem::Stacks(_)) => {}
@@ -842,6 +850,15 @@ mod tests {
         assert_eq!(g.currencies, [(currencies::GLIMMER, 43), (2_882_093_969, 2)]);
         assert!(g.rules.contains(&"item.skipped"), "item 1 does not exist");
         assert_eq!(s.currency(869), before + 43);
+        // A finished patrol mission's line (`patrol_line` there): reputation beside the stacks.
+        let line = format!("grant {:#018x} 0x00000000 completed rep=faction_fotc_vanguard:40 stacks=3159615086:50 xp=250 source=patrol", s.identity().character);
+        let c = parse(&line.split_whitespace().skip(1).collect::<Vec<_>>()).unwrap();
+        let had = s.chr().progress.get("faction_fotc_vanguard").copied().unwrap_or(0);
+        execute(&mut s, &c, &index, 0, true).unwrap();
+        assert_eq!((s.currency(869), s.chr().progress["faction_fotc_vanguard"]), (before + 93, had + 40));
+        assert_eq!(c.xp, 250, "the store pays it (`grant_for_player`)");
+        assert_eq!(parse(&format(&c).split_whitespace().skip(1).collect::<Vec<_>>()).unwrap(), c);
+        assert!(parse(&["0x1", "0", "completed", "xp=10001"]).is_err());
     }
 
     #[test]
@@ -950,7 +967,7 @@ mod tests {
         let (activity, item) = currency_activity().expect("the manifest table has activities that grant currencies");
         let index = ResponderIndex::from_slots(&s.record.account.slots);
         assert_eq!(index.glimmer, Some(869), "slot 308's content");
-        let cmd = GrantCommand { target: GrantTarget::Key(me), activity_hash: activity, outcome: GrantOutcome::Completed, page: None, engrams: false, seed: Some(1), source: Some("test".into()), reputation: Vec::new(), item: None };
+        let cmd = GrantCommand { target: GrantTarget::Key(me), activity_hash: activity, outcome: GrantOutcome::Completed, page: None, engrams: false, seed: Some(1), source: Some("test".into()), reputation: Vec::new(), xp: 0, item: None };
         let held = |s: &Store| -> u32 {
             if item == currencies::GLIMMER {
                 return s.currency(869);
@@ -1188,7 +1205,7 @@ mod tests {
         let parts = currencies::WEAPON_PARTS;
         let row = json!([[format!("c{me:x}"), parts, 7]]);
         s.set_character_attribute(ATTR_STACKS, row.clone());
-        let cmd = GrantCommand { target: GrantTarget::Key(me), activity_hash: activity, outcome: GrantOutcome::Incomplete, page: None, engrams: false, seed: Some(1), source: None, reputation: Vec::new(), item: None };
+        let cmd = GrantCommand { target: GrantTarget::Key(me), activity_hash: activity, outcome: GrantOutcome::Incomplete, page: None, engrams: false, seed: Some(1), source: None, reputation: Vec::new(), xp: 0, item: None };
         execute(&mut s, &cmd, &index, 0, true).unwrap();
         assert_eq!(s.character_attribute(ATTR_STACKS), Some(&row), "no profile yet: still kept");
         s.chr_mut().profile_object = Some(fixture("vendor-profile.obj"));
@@ -1302,6 +1319,7 @@ mod tests {
             seed: Some(3),
             source: Some("encounter:the-abyss".into()),
             reputation: Vec::new(),
+            xp: 0,
             item: Some(NamedItem::List(vec![gear, plain, unknown])),
         };
         let none = execute_with(&mut s, &cmd(GrantOutcome::Incomplete), &index, 0, false, Some(&fixture("vendor-item-template.obj"))).unwrap();
@@ -1343,6 +1361,7 @@ mod tests {
             seed: None,
             source: Some(if encounter.is_empty() { "chest".into() } else { format!("encounter:{encounter}") }),
             reputation: Vec::new(),
+            xp: 0,
             item: Some(NamedItem::List(items.to_vec())),
         }
     }
@@ -1459,7 +1478,7 @@ mod tests {
         let mut s = lab_store();
         let index = ResponderIndex::from_slots(&s.record.account.slots);
         let activity = tables().activities.keys().next().copied().unwrap();
-        let mut cmd = GrantCommand { target: GrantTarget::Key(0x1234), activity_hash: activity, outcome: GrantOutcome::Incomplete, page: None, engrams: false, seed: Some(1), source: None, reputation: Vec::new(), item: None };
+        let mut cmd = GrantCommand { target: GrantTarget::Key(0x1234), activity_hash: activity, outcome: GrantOutcome::Incomplete, page: None, engrams: false, seed: Some(1), source: None, reputation: Vec::new(), xp: 0, item: None };
         assert!(execute(&mut s, &cmd, &index, 0, true).is_err(), "D1_MP=1: not this player's");
         let g = execute(&mut s, &cmd, &index, 0, false).unwrap();
         assert!(g.retargeted && g.currencies.is_empty() && g.rules.is_empty(), "single player: applied, and nothing for an incomplete run");
@@ -1479,7 +1498,7 @@ mod tests {
         let mut s = lab_store();
         let me = s.identity().character;
         let index = ResponderIndex::from_slots(&s.record.account.slots);
-        let cmd = GrantCommand { target: GrantTarget::Key(me), activity_hash: activity.hash, outcome: GrantOutcome::Completed, page: None, engrams: false, seed: Some(7), source: None, reputation: Vec::new(), item: None };
+        let cmd = GrantCommand { target: GrantTarget::Key(me), activity_hash: activity.hash, outcome: GrantOutcome::Completed, page: None, engrams: false, seed: Some(7), source: None, reputation: Vec::new(), xp: 0, item: None };
         let limit = activity.rewards.iter().find_map(|(h, _)| t.weekly_bonus.get(h).copied()).unwrap();
         // Each grant here is a fresh adapter, as each control line is; the bonus still runs down.
         let mut lefts = Vec::new();
@@ -1509,6 +1528,7 @@ mod tests {
             seed: Some(11),
             source: Some("mission:a-guardian-rises".into()),
             reputation: Vec::new(),
+            xp: 0,
             item: None,
         };
 

@@ -17,6 +17,18 @@ from d1script.runtime import SCRIPT_EXT, Runtime  # noqa: E402
 
 
 class ScriptRunnerTests(unittest.TestCase):
+    def test_a_table_of_nav_points_gives_their_places(self):
+        sys.path.insert(0, str(RUNNER / 'tools'))
+        from navpoints import places
+        import struct
+        points = [(0x1111, 44, 7, (1.5, -2.25, 3.0)), (0x1111, 44, 9, (10.5, -20.25, 30.75))]
+        d = bytearray(0x220) + struct.pack('<QQQQQ', 0, 2, 0x20, 2, 0x60)
+        d = d.ljust(0x260, b'\0') + b''.join(struct.pack('<QIHhiI', 0, bundle, kind, index, 21, 0) for bundle, kind, index, _ in points)
+        d = d.ljust(0x2B0, b'\0') + b''.join(struct.pack('<II8x4f4f', 0xAB, index, 0, 0, 0, 1, *at, 1) for _, _, index, at in points)
+        self.assertEqual(places(bytes(d)), {(0x1111, 7): [1.5, -2.25, 3.0], (0x1111, 9): [10.5, -20.25, 30.75]})
+        self.assertEqual(places(bytes(d[:-1])), {}, 'cut short')
+        self.assertEqual(places(b''), {})
+
     def test_every_script_in_the_repository_parses(self):
         files = [p for p in sorted((REPO / 'ps4' / 'scripts' / '56578').rglob('*')) if p.suffix in SCRIPT_EXT and p.is_file()]
         self.assertGreater(len(files), 1000, 'the project scripts')

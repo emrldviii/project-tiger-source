@@ -509,9 +509,11 @@ pub fn main(opts: &Options) -> i32 {
         eprintln!("check-scripts: no scripted activity is in the worlds {:?}", opts.worlds);
         return 2;
     }
-    let command = config.sidecar.clone();
     let assist_env = config.assist.as_ref().map(d1_activity_host::script_bridge::AssistKnob::sidecar_env).unwrap_or_default();
-    let launch = move |a: &ScriptedActivity| TailLink::spawn(&command, &launch_env(a, &assist_env));
+    let launch = |a: &ScriptedActivity| {
+        let (command, own) = config.sidecar_for(a);
+        TailLink::spawn(command, &[launch_env(a, &assist_env), own].concat())
+    };
     let dir_for = std::env::var("D1_SCRIPTS_DIR_FOR").ok();
     let main_dir = std::env::var("D1_SCRIPTS_DIR").ok();
     let start_phase = start_phase_table();

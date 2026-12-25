@@ -219,6 +219,10 @@ pub trait ActivityRewards {
     fn enemy_drop(&mut self, _character: &CharacterRef, _serial: u32, _id: u64) -> Result<(), String> {
         Ok(())
     }
+    /// The character's fireteam finished a patrol mission. The default does nothing.
+    fn patrol_mission(&mut self, _character: &CharacterRef, _reputation: u32, _glimmer: u32, _xp: u32) -> Result<(), String> {
+        Ok(())
+    }
     /// `(item, count)` stacks from a chest or a node the character opened. The default does nothing.
     fn gathered(&mut self, _character: &CharacterRef, _stacks: &[(u32, u32)]) -> Result<(), String> {
         Ok(())

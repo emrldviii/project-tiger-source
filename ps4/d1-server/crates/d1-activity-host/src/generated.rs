@@ -671,7 +671,7 @@ pub fn player_bundle_enabled() -> bool {
 
 /// The group of the game's global sensor bundle (`0x80ffb01c` in `bundles.tsv`). It is the lifetime
 /// group of the story missions, and the patrol worlds' start sets have their private players in it.
-const GLOBAL_GROUP: u32 = 0x4786_C0E0;
+pub const GLOBAL_GROUP: u32 = 0x4786_C0E0;
 
 /// The index of the record a generated world's player bundle goes on: `group`'s kind-12 record with
 /// the lowest sub (the Tower's hand list and A Guardian Rises' both value the lowest). When `group`

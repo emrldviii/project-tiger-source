@@ -13,7 +13,7 @@ import re
 from .interp import Native, Wait, fnv1
 
 KIND_OF_TYPE = {1: 'squad', 2: 'actor', 4: 'object', 5: 'sequence', 6: 'cinematic', 16: 'lifetime',
-                29: 'playerTrigger', 32: 'playerObjective', 33: 'objectFilter', 37: 'passenger'}
+                29: 'playerTrigger', 32: 'playerObjective', 33: 'objectFilter', 35: 'loot', 37: 'passenger'}
 LIFETIME = {'pregame': 0, 'countdown': 1, 'active': 2, 'cinematic': 3, 'cinematic_hold': 3, 'results': 5, 'ended': 6}
 LIFETIME_WIRE = {0: 1, 1: 2, 2: 3, 3: 4, 5: 6, 6: 8}
 
@@ -70,6 +70,7 @@ class Squad(Row):
         super().__init__(*a)
         self.wave, self.placed_at, self.count, self.reported, self.zero_since, self.placed = 0, None, 0, False, None, False
         self.place_tick = 0
+        self.bodies = 0     # what the script asked for, 0: the stand-in's
 
     def _send(self):
         st = {'wave': self.wave, 'placedAt': self.placed_at}
@@ -94,7 +95,7 @@ class Squad(Row):
         # a placement with no cell counts spawns no one (row_encoders.rs F46). The squad's CELLS come from content (tools/squadcells.py);
         # bodies per cell are not in content, so a STAND-IN: D1_SCRIPTHOST_BODIES (default 3) shared over the cells, at
         # least 1 each ([1, 1] for 2 cells, [3] for 1).
-        n = int(os.environ.get('D1_SCRIPTHOST_BODIES', '3'))
+        n = self.bodies or int(os.environ.get('D1_SCRIPTHOST_BODIES', '3'))
         if knob('D1S_LAB_NO_SPAWN') == '1':
             n = 0          # LAB ONLY (lab.json): placed with no one, to walk a strike's phases without enemies
         if self.placed_at is not None and n > 0:
@@ -123,7 +124,9 @@ class Squad(Row):
                 st['bodies'] = n
         self.emit(st)
 
-    def m_place(self, *_):
+    def m_place(self, bodies=0, *_):
+        # Ours: a script may say how many bodies its squad has (over its cells, at least one each); content does not (see _send).
+        self.bodies = int(bodies)
         if self.placed:
             self.wave += 1
         self.placed, self.placed_at, self.reported, self.zero_since, self.count = True, self.rt.now, False, None, 0
@@ -522,10 +525,12 @@ class CommandScript(Native):
 class PlayerObjective(Row):
     def __init__(self, *a):
         super().__init__(*a)
-        self.stage, self.nav, self.progress = 0, [], None
+        self.stage, self.nav, self.progress, self.banner = 0, [], None, False
 
     def _send(self):
         st = {'state': self.stage, 'navPoints': self.nav}
+        if self.banner:
+            st['banner'] = True
         # the objective's progress counter (current of total). Sent only with D1S_OBJECTIVE_PROGRESS=1 (this
         # sidecar.mjs beside this package; the host needs #1151).
         if self.progress is not None and knob('D1S_OBJECTIVE_PROGRESS', '0') == '1':
@@ -533,7 +538,20 @@ class PlayerObjective(Row):
             #  (still no counter on screen; the sidecar log cuts row lines at 400 chars, so whether the
             # counter went out could not be read): one short line per counter sent
             self.rt.log(f'{self.name}: objective counter {self.progress[0]}/{self.progress[1]} sent (state {st.get("state")})')
+        if getattr(self, 'patrol', None) is not None:
+            st['patrol'] = self.patrol
+        if getattr(self, 'directive', None) is not None:
+            st['directive'] = self.directive
         self.emit(st)
+
+    def m_set_patrol(self, kind=0, *_):
+        """The kind of patrol mission it is, for its picture (a number of the game's; row_encoders.rs TAG_MARKER_COMMAND). It goes
+        out with what the objective is told next."""
+        self.patrol = int(kind)
+
+    def m_set_directive(self, number=0, *_):
+        """Which of its texts it shows, by their order in its content (0 the first). It goes out with what the objective is told next."""
+        self.directive = int(number)
 
     def m_progress_activate(self, start=0, total=0, *_):
         self.progress = [int(start), int(total)]
@@ -548,8 +566,8 @@ class PlayerObjective(Row):
     def m_progress_is_complete(self):
         return self.progress is not None and self.progress[1] > 0 and self.progress[0] >= self.progress[1]
 
-    def _set(self, s):
-        self.stage = s
+    def _set(self, s, banner=False):
+        self.stage, self.banner = s, banner
         self._send()
 
     def m_set_incoming(self):
@@ -561,6 +579,10 @@ class PlayerObjective(Row):
     def m_set_complete(self):
         self._set(3)
 
+    def m_show_complete(self):
+        """Complete, and shown as such until it is cleared; `set_complete` takes it off the screen."""
+        self._set(3, True)
+
     def m_set_failed(self):
         self._set(4)
 
@@ -570,7 +592,9 @@ class PlayerObjective(Row):
 
     def m_nav_point_activate(self, np=None, *_):
         r = np.ref() if hasattr(np, 'ref') else None
-        self.nav = [{'ref': r}] if r else []
+        # Its place goes with it: the client has it from the reference only while the nav point's area is loaded.
+        at = self.rt.nav_places.get((r['bundle'], r['typeIndex'])) if r else None
+        self.nav = [{'ref': r, **dict(zip('xyz', at or ()))}] if r else []
         self._send()
 
     def m_nav_point_clear(self, *_):
@@ -582,6 +606,42 @@ class PlayerObjective(Row):
 
     def m_is_complete(self):
         return self.stage == 3
+
+
+class Loot(Row):
+    """What enemies of a kind drop for one task: while it is enabled the client itself lets some of those its player kills drop
+    one (which enemies, how often: the row's content), and says so when he takes one up, by the row's identifier
+    (tools/objectids.py). Needs D1_AH_SCRIPTS_LOOT_ROWS=1 on the host."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.enabled, self.epoch, self.count = False, 0, 0
+
+    def material(self):
+        return self.rt.loot_ids.get((self.bundle, self.row[1])) if self.row else None
+
+    def _send(self):
+        m = self.material()
+        self.rt.change(self, 'loot', {'enabled': self.enabled, 'epoch': self.epoch}, None if m is None else {'material': m})
+
+    def m_enable(self, *_):
+        self.enabled, self.count = True, 0
+        if self.material() is None:
+            self.rt.log(f'{self.name}: no identifier in the content export: a pickup of it cannot be told')
+        self._send()
+
+    def m_disable(self, *_):
+        # with a higher epoch the client takes away the ones that still lie about (56578 0x406320)
+        self.enabled, self.epoch = False, self.epoch + 1
+        self._send()
+
+    def m_get_count(self):
+        return self.count
+
+    def gathered(self, materials):
+        if self.enabled and self.material() in materials:
+            self.count += 1
+            self.rt.log(f'{self.name}: picked up, {self.count}')
 
 
 class PlayerTrigger(Row):
@@ -603,6 +663,10 @@ class PlayerTrigger(Row):
 
     m_arm = m_reset
     m_enable = m_reset
+
+    def m_forget(self):
+        """Whoever went through before counts no more, not even for the next `reset()`."""
+        self.fired = self.early = False
 
     def m_disable(self):
         self.enabled = False
@@ -684,7 +748,28 @@ class Object(Row):
             st['interactable'] = self.interactable
         if self.revision:
             st['device'] = {'position': self.position, 'revision': self.revision}
+        if getattr(self, 'icon', None) is not None:
+            st['icon'] = self.icon
+        if getattr(self, 'marker', None) is not None:
+            st['marker'] = self.marker
+        for k in ('markerFaction', 'markerNumber'):
+            if getattr(self, k, None) is not None:
+                st[k] = getattr(self, k)
         self.emit(st)
+
+    def m_set_icon(self, kind=0, number=None, faction=None, *_):
+        """The kind of the marker over it, a number of the game's (0 to 31): its icon. With it the marker's own number, and the
+        faction (its name's hash) whose emblem kind 18 has. The host sends them with an interactable placement only."""
+        self.icon = int(kind)
+        self.markerNumber = None if number is None else int(number)
+        self.markerFaction = None if faction is None else int(faction) & 0xFFFFFFFF
+        if self.present:
+            self._send()
+
+    def m_show_marker(self, shown=True, *_):
+        """Whether the marker over it is on the screen, for everybody. With an interactable placement only. It goes out with what
+        the script tells the interactable next."""
+        self.marker = bool(shown)
 
     def m_create(self, *_):
         if self.present or getattr(self, 'destroyed', False):
@@ -850,7 +935,7 @@ class Interactable(Row):
     """`interactable _use` bound to its object (_use.import_only_bind(_object)): the use goes to that object."""
     def __init__(self, *a):
         super().__init__(*a)
-        self.target = None
+        self.target, self.stamp = None, -1
 
     def m_import_only_bind(self, x=None, *_):
         if isinstance(x, Object):
@@ -863,6 +948,25 @@ class Interactable(Row):
         o = self._obj()
         if o is not None:
             o.m_set_interactable_for(filt)
+
+    def m_enable_all_players(self, *_):
+        # Usable by everyone: the host's row for `enabled` with no filter (mode 2). `stamp` counts the armings.
+        o = self._obj()
+        if o is not None:
+            self.stamp += 1
+            o.interactable = {'enabled': True, 'filter': None, 'used': {'stamp': self.stamp, 'value': False}}
+            o.armed, o.used = True, False
+            o.present = True
+            o._send()
+
+    def m_disable_all_players(self, *_):
+        # Usable by nobody: the placement stays, switched off (mode 1 with no filter), under the next stamp, as recorded.
+        o = self._obj()
+        if o is not None:
+            self.stamp += 1
+            o.interactable = {'enabled': False, 'filter': None, 'used': {'stamp': self.stamp, 'value': False}}
+            o.armed = False
+            o._send()
 
     def m_set_disabled_player_filter(self, filt=None, *_):
         # The host's exclude form (row_encoders.rs "object"): enabled true with a filter = mode 2, disabled for the
@@ -885,5 +989,5 @@ TYPES = {
     'device': Object, 'player_monitor': PlayerMonitor, 'nav_point': NavPoint, 'location': NavPoint,
     'object_filter': ObjectFilter, 'action_point': RefOnly, 'firing_area': RefOnly, 'squad_group': RefOnly,
     'trigger_group': RefOnly, 'activity_flag': ActivityFlag, 'encounter': RefOnly, 'scoreboard': RefOnly,
-    'passenger': Passenger, 'control_path': ControlPath,
+    'passenger': Passenger, 'control_path': ControlPath, 'loot': Loot,
 }

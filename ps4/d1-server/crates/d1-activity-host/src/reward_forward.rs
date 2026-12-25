@@ -511,6 +511,10 @@ impl crate::rewards::ActivityRewards for GrantForwarder {
         }
         self.send(drop_line(&target_of(character), serial, id)?)
     }
+    fn patrol_mission(&mut self, character: &crate::rewards::CharacterRef, reputation: u32, glimmer: u32, xp: u32) -> Result<(), String> {
+        self.send(patrol_line(&target_of(character), reputation, glimmer, xp)?)
+    }
+
     fn gathered(&mut self, character: &crate::rewards::CharacterRef, stacks: &[(u32, u32)]) -> Result<(), String> {
         if stacks.is_empty() {
             return Ok(());
@@ -525,6 +529,16 @@ pub fn stacks_line(target: &GrantTarget, stacks: &[(u32, u32)]) -> Result<String
     Ok(format!("grant {} 0x00000000 completed stacks={list} source=gathered", target_word(target)?))
 }
 
+/// The control line for a finished patrol mission: `grant CHARACTER 0x00000000 completed rep=faction_fotc_vanguard:N
+/// stacks=GLIMMER:N xp=N source=patrol`.
+pub fn patrol_line(target: &GrantTarget, reputation: u32, glimmer: u32, xp: u32) -> Result<String, String> {
+    Ok(format!(
+        "grant {} 0x00000000 completed rep=faction_fotc_vanguard:{reputation} stacks={}:{glimmer} xp={xp} source=patrol",
+        target_word(target)?,
+        crate::gather::GLIMMER
+    ))
+}
+
 /// F49: the loot cache's grant, `grant CHARACTER 0x00000000 completed source=chest
 /// item=tutorial-special` (`rewards::remote` in the responder picks the class's weapon).
 pub fn special_weapon_line(target: &GrantTarget) -> Result<String, String> {
@@ -534,6 +548,14 @@ pub fn special_weapon_line(target: &GrantTarget) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patrol_mission_is_one_grant_line() {
+        assert_eq!(
+            patrol_line(&GrantTarget::Key(0xD100_0000_0000_0101), 40, 50, 250).unwrap(),
+            "grant 0xd100000000000101 0x00000000 completed rep=faction_fotc_vanguard:40 stacks=3159615086:50 xp=250 source=patrol"
+        );
+    }
 
     #[test]
     fn open_failure_retries_before_writing_one_complete_record() {

@@ -14,6 +14,8 @@ A run starts only in a region that has a public list. Written regions with one: 
 | Placing a group on a player or after 20 seconds; a group with no monitor row only after the wait | ours |
 | Placing a group again once every squad has been reported dead for 120 seconds (a group with a monitor row: and no player is in its volume) | ours |
 | 20 and 120 seconds (no row names a count or a time; the `_respawn_timer` rows carry no value) | open value (ours) |
+| The patrol beacons (`patrol_beacons[..]`), there from the start | row; the original created them so in recorded missions of these areas |
+| A beacon's terminal, what a player uses at the post | not here: the patrol's own world has it (`patrol_*`) |
 | Firing areas, squad groups, dropships and their paths, respawn timer rows | not written |
 
 The return needs the client's own squad reports (`held_down`): the activity host passes each member's udt 6 squad and
@@ -21,17 +23,17 @@ monitor counts to the instance's ambient run.
 
 ## Written
 
-| Slice set | Bundle | Groups and their squads | Squads |
-| --- | --- | --- | --- |
-| 0 | `0x34e80eed` | amb_ambush_underpad 1, amb_smpl_fallen_domec01 2, amb_smpl_fallen_helipad01 2, amb_smpl_fallen_valley01 1, amb_smpl_hive_basement02 1, amb_smpl_hive_domec01 1, amb_smpl_hive_frontdoor01 1, amb_smpl_hive_helipad01 1 | 10 |
-| 16 | `0x51f665ba` | amb_smpl_ch4 1, amb_smpl_pit01 1, amb_smpl_pit02 1, amb_smpl_refinery01 1, amb_smpl_rocketyard01 1, amb_smpl_rocketyard02 1, amb_smpl_ship01 2 | 8 |
-| 48 | `0xa2f66e1a` | amb_smpl_cave_domea01 1, amb_smpl_cave_drysea01 1, amb_smpl_cave_entrance_domea01 1, amb_smpl_cluster_mid01 2, amb_smpl_cluster_mound01 1, amb_smpl_cluster_north01 1, amb_smpl_domea01 2, amb_smpl_lonemid_deltas01 2, amb_smpl_lonetail_drysea01 1 | 12 |
-| 56 | `0xd7f68da0` | amb_ambush_cablehive01 1, amb_ambush_comms01 1, amb_dropship_crashedship_1 1, amb_dropship_hangar_1 1, amb_dropship_shack_1 1, amb_ptrl_smpl_road01 1, amb_ptrl_smpl_south01 1, amb_smpl_cliffshack01 1, amb_smpl_comms01 1, amb_smpl_crashedship01 1, amb_smpl_overpass01 1, amb_smpl_shack01 1, amb_smpl_transit01 2 | 14 |
-| 88 | `0x96268dc5` | amb_smpl_bigcave01 1, amb_smpl_caveopening01 1, amb_smpl_domecshed01 1, amb_smpl_fallen_deltan01 1, amb_smpl_hiveshore01 1, amb_smpl_mainship01 2, amb_smpl_pikes01 1, amb_smpl_raspisland01 2, amb_smpl_rockplateau01 1, amb_smpl_shipnose01 1, amb_smpl_southshore 1 | 13 |
-| 96 | `0xeb6a66ed` | amb_dropship_crossroads 1, amb_dropship_patrol_tank_yard 1, amb_simple_far_building 1, amb_simple_far_building_hill 1, amb_simple_near_building 1, amb_simple_patrol_shanks_back_area 1, amb_simple_sniper_roof 1, amb_simple_tank_side 1 | 8 |
-| 120 | `0x6071a5f0` | amb_hive_small_cave01 1 | 1 |
-| 152 | `0xbdf3e29c` | amb_fallen_snowyhall01 2, smpl_fallen_blast_transition_wave01 2, smpl_fallen_blast_transition_wave02 1, smpl_hive_crashed_pod01 2, smpl_hive_shipping01 2 | 9 |
-| 160 | `0xf447f610` | amb_smpl_fallen_center01 2, amb_smpl_fallen_command01 2, amb_smpl_fallen_command02 2, amb_smpl_fallen_front02 2, amb_smpl_hive_center01 2, amb_smpl_hive_front01 2, amb_smpl_hive_platform01 1, amb_smpl_hive_turntable01 2 | 15 |
+| Slice set | Bundle | Groups and their squads | Squads | Beacons |
+| --- | --- | --- | --- | --- |
+| 0 | `0x34e80eed` | amb_ambush_underpad 1, amb_smpl_fallen_domec01 2, amb_smpl_fallen_helipad01 2, amb_smpl_fallen_valley01 1, amb_smpl_hive_basement02 1, amb_smpl_hive_domec01 1, amb_smpl_hive_frontdoor01 1, amb_smpl_hive_helipad01 1 | 10 | 2 |
+| 16 | `0x51f665ba` | amb_smpl_ch4 1, amb_smpl_pit01 1, amb_smpl_pit02 1, amb_smpl_refinery01 1, amb_smpl_rocketyard01 1, amb_smpl_rocketyard02 1, amb_smpl_ship01 2 | 8 | 0 |
+| 48 | `0xa2f66e1a` | amb_smpl_cave_domea01 1, amb_smpl_cave_drysea01 1, amb_smpl_cave_entrance_domea01 1, amb_smpl_cluster_mid01 2, amb_smpl_cluster_mound01 1, amb_smpl_cluster_north01 1, amb_smpl_domea01 2, amb_smpl_lonemid_deltas01 2, amb_smpl_lonetail_drysea01 1 | 12 | 3 |
+| 56 | `0xd7f68da0` | amb_ambush_cablehive01 1, amb_ambush_comms01 1, amb_dropship_crashedship_1 1, amb_dropship_hangar_1 1, amb_dropship_shack_1 1, amb_ptrl_smpl_road01 1, amb_ptrl_smpl_south01 1, amb_smpl_cliffshack01 1, amb_smpl_comms01 1, amb_smpl_crashedship01 1, amb_smpl_overpass01 1, amb_smpl_shack01 1, amb_smpl_transit01 2 | 14 | 3 |
+| 88 | `0x96268dc5` | amb_smpl_bigcave01 1, amb_smpl_caveopening01 1, amb_smpl_domecshed01 1, amb_smpl_fallen_deltan01 1, amb_smpl_hiveshore01 1, amb_smpl_mainship01 2, amb_smpl_pikes01 1, amb_smpl_raspisland01 2, amb_smpl_rockplateau01 1, amb_smpl_shipnose01 1, amb_smpl_southshore 1 | 13 | 2 |
+| 96 | `0xeb6a66ed` | amb_dropship_crossroads 1, amb_dropship_patrol_tank_yard 1, amb_simple_far_building 1, amb_simple_far_building_hill 1, amb_simple_near_building 1, amb_simple_patrol_shanks_back_area 1, amb_simple_sniper_roof 1, amb_simple_tank_side 1 | 8 | 2 |
+| 120 | `0x6071a5f0` | amb_hive_small_cave01 1 | 1 | 0 |
+| 152 | `0xbdf3e29c` | amb_fallen_snowyhall01 2, smpl_fallen_blast_transition_wave01 2, smpl_fallen_blast_transition_wave02 1, smpl_hive_crashed_pod01 2, smpl_hive_shipping01 2 | 9 | 0 |
+| 160 | `0xf447f610` | amb_smpl_fallen_center01 2, amb_smpl_fallen_command01 2, amb_smpl_fallen_command02 2, amb_smpl_fallen_front02 2, amb_smpl_hive_center01 2, amb_smpl_hive_front01 2, amb_smpl_hive_platform01 1, amb_smpl_hive_turntable01 2 | 15 | 3 |
 
 ## Left out
 
