@@ -13,6 +13,7 @@ import { findBullshcript, loadBullshcript } from "../src/bullshcript.mjs";
 import { IncidentTable } from "../src/incidents.mjs";
 import { ScriptSet, synthesiseLifetimeBinders } from "../src/scripts.mjs";
 import { ActivitySession, bundlesPathFor, readBundlesFile } from "../src/session.mjs";
+import { CREWS, DRILLS, FIRST, MEET } from "../tools/story-gen/events.mjs";
 import { AMBIENT_WORLDS, APART, RETURN, WAIT, beaconsOf, groupsOf } from "../tools/story-gen/ambient.mjs";
 
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../ps4/scripts/56578");
@@ -140,3 +141,44 @@ it("a Skiff flies in, lets its squad out, flies off and is taken away, and comes
     step(6);
   }
 });
+
+for (const [world, bundlesOf] of Object.entries(DRILLS)) {
+  it(`${world}: its extraction crews come after the first wait, and beaten in time they are worth gold`, { skip: skipFor(world) }, async () => {
+    const bs = await loadBullshcript();
+    const bundles = readBundlesFile(bundlesPathFor(world));
+    const { scripts } = synthesiseLifetimeBinders(ScriptSet.fromDir(bs.api, resolve(SCRIPTS, world)), bundles);
+    for (const hex of Object.keys(bundlesOf)) {
+      const bundle = parseInt(hex, 16);
+      const { messages, session } = await run(world, bs, bundles, scripts, bundle);
+      assert.deepEqual(messages.find((m) => m.type === "ready").unresolved, [], hex);
+      const objective = [];
+      const answers = [];
+      let now = 0;
+      const later = (seconds, m) => answers.push([now + seconds * session.tickHz, { bundle, ...m }]);
+      const look = (out) => {
+        assert.deepEqual(out.filter((m) => m.type === "error"), [], hex);
+        for (const { item, kind, state } of out.filter((m) => m.type === "rows").flatMap((m) => m.changes)) {
+          const at = { type_index: item.typeIndex };
+          if (kind === "playerObjective") objective.push({ now: now / session.tickHz, ...state });
+          if (kind === "playerTrigger" && state.enabled) later(20, { type: "trigger", ...at });
+          if (kind === "actor" && state.commandScript && state.placed) {
+            const { cookie, atoms } = state.commandScript;
+            later(3, { type: "actor_state", ...at, generation: state.incarnation ?? 1, cookie, pc: atoms.length, failed: false, heartbeat: 1 });
+          }
+          if (kind === "actor" && state.drop) later(2, { type: "actor_drop_ack", ...at, drop_id: state.drop.id, in_progress: false });
+          if (kind === "squad" && state.spawnMode === 3) for (const [s, count] of [[3, 3], [40, 0]]) later(s, { type: "squad_alive", ...at, count });
+        }
+      };
+      while (now < (FIRST + MEET + 400) * session.tickHz && !(objective.length && objective.at(-1).state === 0)) {
+        now++;
+        for (const [, m] of answers.filter(([at]) => at === now)) look(session.handle(m));
+        look(session.handle({ now, type: "tick" }));
+      }
+      assert.ok(objective[0].state === 1 && Math.abs(objective[0].now - FIRST) < 1, `${hex}: announced at ${objective[0].now} s`);
+      const clocks = objective.filter((o) => o.countdown?.running).map((o) => o.countdown.duration);
+      assert.deepEqual([...new Set(clocks)], [MEET, CREWS[0]], hex);
+      const done = objective.filter((o) => o.state === 3);
+      assert.deepEqual(done.map((o) => o.tier), [3], hex);
+    }
+  });
+}

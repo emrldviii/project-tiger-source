@@ -54,7 +54,7 @@ def make_tags(world, free):
     names.start()
     want = {}
     for (bundle, name), row in names.by_name.items():
-        kind = 1 if isinstance(row, Squad) else 4 if isinstance(row, Object) else 28 if isinstance(row, PlayerMonitor) else 35 if isinstance(row, Loot) else 29 if isinstance(row, PlayerTrigger) else 3 if name.endswith('_objective') else 99
+        kind = 1 if isinstance(row, Squad) else 4 if isinstance(row, Object) else 28 if isinstance(row, PlayerMonitor) else 35 if isinstance(row, Loot) else 29 if isinstance(row, PlayerTrigger) else 3 if name.endswith('_objective') or '.obj_' in name else 99
         want.setdefault(bundle, {}).setdefault(kind, []).append(name)
     listed = {}
     for r in rows_tsv(FIXTURES / 'worlds' / 'bundles.tsv'):
@@ -171,8 +171,8 @@ class PatrolEnemies(unittest.TestCase):
 
     def test_the_export_has_every_squad_and_is_made_once(self):
         self.assertEqual(self.made.returncode, 0, self.made.stdout + self.made.stderr)
-        self.assertIn('content export: 201 squads in 3 worlds', self.made.stdout)
-        self.assertEqual((self.out / 'export.txt').read_text(encoding='utf-8').splitlines()[1:], ['201 squads'], 'nothing is missing')
+        self.assertIn('content export: 219 squads in 3 worlds', self.made.stdout)
+        self.assertEqual((self.out / 'export.txt').read_text(encoding='utf-8').splitlines()[1:], ['219 squads'], 'nothing is missing')
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted([f'{w}.{x}' for w in WORLDS for x in ('json', 'squads.json', 'orders.json', 'ids.json', 'navs.json')] + ['export.txt']))
         self.assertIn('is up to date', export(self.dir, self.out).stdout)
 

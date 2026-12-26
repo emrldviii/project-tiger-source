@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: Copyright 2026 Destiny 1 Preservation Project
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# es\ambient_moon\ambient_moon_event_crews_site.esu
+#
+# One drill site of the extraction crews (rows <event>.pf_point[n].*): its crew, its drill, the
+# beacon over it, the cover around it and the volume that tells who came. Generated
+# (tools/script-host/tools/story-gen/events.mjs). Row: the names. The order of things is ours. Not
+# Bungie's script.
+
+squad sq_event_dropship_troops
+objective obj_event_dropship_pt
+object o_event_dropship_beacon_pt
+object o_event_fiction_device_temp
+static_array<object, 7> o_dropship_cov
+trigger_volume cv_event_dropship_pt
+player_trigger pt_event_dropship bind(cv_event_dropship_pt)
+control_point_set cps_dropship_point_enter
+control_point_set cps_dropship_point_exit
+
+def arm():
+    sq_event_dropship_troops.set_objective(obj_event_dropship_pt)
+
+def mark():
+    o_event_dropship_beacon_pt.create()
+    pt_event_dropship.reset()
+
+def set_up():
+    o_event_fiction_device_temp.create()
+    for cover in o_dropship_cov:
+        cover.create()
+
+def met():
+    return pt_event_dropship.is_triggered()
+
+def beaten():
+    return sq_event_dropship_troops.held_down(1)
+
+def over():
+    o_event_dropship_beacon_pt.delete_object()
+    o_event_fiction_device_temp.delete_object()
+    pt_event_dropship.disable()
+
+# The next event may use the place again: whoever is left goes, and the cover.
+def clear():
+    sq_event_dropship_troops.clear()
+    for cover in o_dropship_cov:
+        cover.delete_object()

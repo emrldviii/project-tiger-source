@@ -53,15 +53,15 @@ the written groups (dropships), and:
 | 0 | taken_invasion_party[2] | 5 | no objective of its own |
 | 48 | pf_event_countdown_dropship_only[0] | 11 | no objective of its own |
 | 48 | pf_event_countdown_dropship_only[1] | 11 | no objective of its own |
-| 48 | pf_event_dropship_multipoint_fallen[0] | 4 | no objective of its own |
-| 48 | pf_event_dropship_multipoint_fallen[1] | 4 | no objective of its own |
+| 48 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
+| 48 | pf_event_dropship_multipoint_fallen[1] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 48 | pf_event_patrol[0] | 1 | no objective of its own |
-| 56 | pf_event_dropship_multipoint_fallen[0] | 4 | no objective of its own |
-| 56 | pf_event_dropship_multipoint_fallen[1] | 4 | no objective of its own |
+| 56 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
+| 56 | pf_event_dropship_multipoint_fallen[1] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 56 | pf_event_dropship_multipoint_fallen[2] | 3 | no objective of its own |
 | 88 | pf_event_countdown_dropship[0] | 11 | no objective of its own |
-| 88 | pf_event_dropship_multipoint_fallen[0] | 4 | no objective of its own |
-| 88 | pf_event_dropship_multipoint_fallen[1] | 4 | no objective of its own |
+| 88 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
+| 88 | pf_event_dropship_multipoint_fallen[1] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 88 | pf_event_patrol[0] | 1 | no objective of its own |
 | 88 | pf_event_patrol[1] | 1 | no objective of its own |
 | 88 | pf_event_pike_gang[0] | 1 | no objective of its own |

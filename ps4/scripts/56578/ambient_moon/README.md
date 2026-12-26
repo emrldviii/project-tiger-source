@@ -41,9 +41,9 @@ the written groups (dropships), and:
 | 8 | pf_event_countdown_dropship[0] | 11 | no objective of its own |
 | 8 | pf_event_countdown_dropship[1] | 10 | no objective of its own |
 | 8 | pf_event_countdown_dropship[2] | 11 | no objective of its own |
-| 8 | pf_event_dropship_multipoint_fallen[0] | 4 | no objective of its own |
+| 8 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 16 | pf_event_countdown_2factions[0] | 10 | no objective of its own |
-| 16 | pf_event_dropship_multipoint_fallen[0] | 5 | no objective of its own |
+| 16 | pf_event_dropship_multipoint_fallen[0] | 5 | a public event: written, in the bundle's own script (events.mjs) |
 | 16 | pf_event_patrol[0] | 1 | no objective of its own |
 | 16 | pf_event_patrol[1] | 1 | no objective of its own |
 | 48 | pf_event_countdown_dropship[0] | 11 | no objective of its own |

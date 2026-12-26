@@ -223,6 +223,10 @@ pub trait ActivityRewards {
     fn patrol_mission(&mut self, _character: &CharacterRef, _reputation: u32, _glimmer: u32, _xp: u32) -> Result<(), String> {
         Ok(())
     }
+    /// A public event the character took part in ended at `tier`; `material`: its planet's. The default does nothing.
+    fn public_event(&mut self, _character: &CharacterRef, _tier: EventTier, _material: Option<u32>) -> Result<(), String> {
+        Ok(())
+    }
     /// `(item, count)` stacks from a chest or a node the character opened. The default does nothing.
     fn gathered(&mut self, _character: &CharacterRef, _stacks: &[(u32, u32)]) -> Result<(), String> {
         Ok(())

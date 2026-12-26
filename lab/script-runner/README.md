@@ -51,6 +51,11 @@ A squad its script gives an objective but no task gets the task `known-orders.ts
 bundles the host names active before the start, so each public instance places its own area's enemies. `linux/d1-linux.sh`
 sets this up with `D1_PATROL_ENEMIES=1` ([what was seen](../../notes/ps4-56578-patrol-enemies-2026-12-24.md)).
 
+Their public events are in the event bundles' scripts (`tools/script-host/tools/story-gen/events.mjs`): an objective has a countdown
+(`timer_activate(seconds)`, `timer_start()`, `timer_pause()`, `timer_clear()`, `timer_get_current()`, `timer_is_complete()`) and
+`set_public_event_tier(tier)`, `drop_squad(squad, n)` asks for n bodies as `place(n)` does, and a sequence's `stop()` goes to the
+game. LAB: `D1_SCRIPTHOST_EVENT_WAIT=60` has them come 60 s after the area starts and after one another.
+
 **Patrols** (`ps4/scripts/56578/patrol_*`): a patrol's own host gives the missions of the beacons. `D1_AH_PUBLIC_AMBIENT=1` has them too,
 always on this runner (`python3`, which the host starts itself), also where the other activities run on `tools/script-host`. They need
 this folder's own export, in `D1_AH_PUBLIC_PATROL_CONTENT`, else `D1_BUNDLES_DIR`; a patrol without one plays as before. To make it:

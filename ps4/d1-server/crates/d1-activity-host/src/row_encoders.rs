@@ -302,6 +302,12 @@ pub const OBJECTIVE_PATROL: usize = 0x2C4;
 const OBJECTIVE_PLACE: usize = 0x50;
 /// And which of its definition's directives (title, text, look of the counter: 20 bytes each) it shows, 0 the first (56578 `0x40ae6d`).
 pub const OBJECTIVE_DIRECTIVE: usize = 0x0C;
+/// An objective's countdown (56578 `0x40b660`): the timer struct `0x80800AB3` (see [`TAG_COUNTDOWN_COMMAND`]) here, and a bool
+/// after it that shows it. The HUD counts what is left, `base + offset - (offset + (now - start) x rate)`.
+const OBJECTIVE_TIMER: usize = 0x10;
+const OBJECTIVE_TIMER_SHOWN: usize = 0x2C;
+/// The byte an objective's mode is in, and the mode "done".
+const OBJECTIVE_DONE: u8 = 4;
 /// What the client reports of a carried object, a component of the object's B: a bool (somebody has it), the holder's
 /// key after it.
 pub const TAG_CARRY_STATE: u32 = 0x8080_0478;
@@ -624,6 +630,35 @@ fn put_timer_payload(image: &mut [u8], at: usize, t: ObjectTimer) {
     put_u32(image, at + 0x14, t.max - offset);
     put_u32(image, at + 0x18, t.start);
     image[at + 0x1C..at + 0x20].copy_from_slice(&t.rate.to_le_bytes());
+}
+
+/// `countdown {at, duration, remaining, running}` (seconds, `at` a tick of the run's clock) into an objective's image.
+fn put_objective_countdown(image: &mut [u8], c: &Value, now: u32) {
+    let ticks = |k: &str| (c.get(k).and_then(Value::as_f64).unwrap_or(0.0) * f64::from(crate::script_bridge::TICK_HZ)).round().max(0.0) as u32;
+    let (max, left) = (ticks("duration"), ticks("remaining"));
+    let running = c.get("running").and_then(Value::as_bool).unwrap_or(false);
+    let start = c.get("at").and_then(Value::as_u64).map_or(now, |t| t as u32);
+    let max = max.max(left);
+    put_timer_payload(image, OBJECTIVE_TIMER - 4, ObjectTimer { active: image[OBJECTIVE_TIMER - 4] != 0, running, max, offset: max - left, start, rate: 1.0 });
+    image[OBJECTIVE_TIMER_SHOWN] = 1;
+}
+
+/// The times in a public area's own row are ticks of the clock of the area's run; each member's connection has a clock of its
+/// own, `by` ticks ahead of it. What began before the member came began at its tick 0, a countdown with the time gone by.
+pub fn shift_clock(kind: u8, image: &mut [u8], by: i64) {
+    let word = |image: &[u8], at| u32_at(image, at).map_or(0, |v| i64::from(v as i32));
+    if kind == KIND_SEQUENCE && image.len() > 4 && image[4] != 0xFF {
+        let at = (word(image, 0) + by).clamp(0, 0x7FFF_FFFF);
+        put_u32(image, 0, at as u32);
+    }
+    if kind == KIND_PLAYER_OBJECTIVE && image.len() > OBJECTIVE_TIMER_SHOWN && image[OBJECTIVE_TIMER] != 0 {
+        let (offset, base, start) = (OBJECTIVE_TIMER + 0xC, OBJECTIVE_TIMER + 0x10, OBJECTIVE_TIMER + 0x14);
+        let at = word(image, start) + by;
+        let gone = (-at).max(0).min(word(image, base));
+        put_u32(image, start, at.max(0) as u32);
+        put_u32(image, offset, (word(image, offset) + gone) as u32);
+        put_u32(image, base, (word(image, base) - gone) as u32);
+    }
 }
 
 /// Write an object's countdown (#1343, [`TAG_COUNTDOWN_COMMAND`]) into its image as its only command:
@@ -1199,6 +1234,8 @@ pub struct RowEncoders {
     /// `D1_AH_SCRIPTS_CARRIERS=1` in a public area's run: its ships and clouds bring their squads (what a member carries, and
     /// that a squad is carried), without the rest of the generations.
     carriers: bool,
+    /// A public area's run: its objectives are public events' ([`RowEncoders::set_public_area`]).
+    public_area: bool,
     /// `D1_AH_SCRIPTS_HOP_ONS=1`: hop-on rows and the filters they read go out, timer rows too, and the client's report of a
     /// hop-on goes to the scripts.
     hop_ons: bool,
@@ -1294,6 +1331,7 @@ impl RowEncoders {
             countdown_wanted: object_countdown_knob(),
             squad_generation: knob("D1_AH_SCRIPTS_SQUAD_GENERATION"),
             carriers: false,
+            public_area: false,
             hop_ons: knob("D1_AH_SCRIPTS_HOP_ONS"),
             hard_wipe: false,
             rows_wanted: (knob("D1_AH_SCRIPTS_SQUAD_GENERATION"), knob("D1_AH_SCRIPTS_HOP_ONS")),
@@ -1343,6 +1381,11 @@ impl RowEncoders {
     /// This is a public area's run ([`carriers_knob`]).
     pub fn set_carriers(&mut self, on: bool) {
         self.carriers = on;
+    }
+
+    /// This is a public area's run: an objective of its scripts is a public event's, with its countdown and what it paid.
+    pub fn set_public_area(&mut self, on: bool) {
+        self.public_area = on;
     }
 
     /// What a member carries goes out, and the client's word on it goes to the scripts.
@@ -1749,7 +1792,9 @@ impl RowEncoders {
                 if let Some(e) = expect(KIND_PLAYER_OBJECTIVE) {
                     return e;
                 }
-                self.note_fields(kind, state, &["state", "navPoints", "progress", "banner", "patrol", "directive"]);
+                let event = self.public_area;
+                let known = ["state", "navPoints", "progress", "banner", "patrol", "directive", "countdown", "tier"];
+                self.note_fields(kind, state, if event { &known } else { &known[..6] });
                 // PlayerObjectiveStage: None 0, Incoming 1, Active 2, Complete 3, Failed 4.
                 // 56578 mode 1 shows the NEW MISSION banner with the title, 3 the title alone
                 // (native divide16). Incoming → 1 and Active → 3 is our reading of those; the
@@ -1760,10 +1805,15 @@ impl RowEncoders {
                 // Mode 4 is the HUD's "complete" (56578 `0x991cb9`, `0x991e85`: it queues the notice of it, for a patrol's
                 // objective as well; the display keeps that state 5 s, `0xa714e8`). A script asks for it with `banner`.
                 let stage = state.get("state").and_then(Value::as_u64).unwrap_or(0);
+                // A public event's (the kind byte of its content is 1): 1 is "event incoming", which the HUD also
+                // shows those who take no part (56578 `0x40b70a`), and it stays on the screen as done until the scripts clear it.
+                // A failed one is cleared: which mode the HUD has for it is not known.
                 let mode = match stage {
+                    1 if event => 1,
+                    3 if event => OBJECTIVE_DONE,
                     1 => self.objective_incoming_mode,
                     2 => 3,
-                    3 if state.get("banner").and_then(Value::as_bool).unwrap_or(false) => 4,
+                    3 if state.get("banner").and_then(Value::as_bool).unwrap_or(false) => OBJECTIVE_DONE,
                     _ => return with_a(TAG_PLAYER_OBJECTIVE, d1_oracle::sensor_objective::cleared()),
                 };
                 let nav = state
@@ -1809,8 +1859,9 @@ impl RowEncoders {
                 // `progress: {current, total}`: the objective's counter ("Mesh Layers Deactivated 1/3"). Build 56578:
                 // the HUD entry (0x40b29b) takes its current value from state +0x30 and its total from +0x34 (i32).
                 if let Some(pr) = state.get("progress").filter(|p| !p.is_null()) {
-                    let current = pr.get("current").and_then(Value::as_i64).unwrap_or(0) as i32;
-                    let total = pr.get("total").and_then(Value::as_i64).unwrap_or(0) as i32;
+                    // BullShcript has them as `min` and `max`: read in a public area's run, a mission's stays as it was.
+                    let of = |k: &str, bs: &str| pr.get(k).or_else(|| pr.get(bs).filter(|_| event)).and_then(Value::as_i64).unwrap_or(0) as i32;
+                    let (current, total) = (of("current", "min"), of("total", "max"));
                     if image.len() >= 0x40 {
                         image[0x30..0x34].copy_from_slice(&current.to_le_bytes());
                         image[0x34..0x38].copy_from_slice(&total.to_le_bytes());
@@ -1826,6 +1877,15 @@ impl RowEncoders {
                 }
                 if let Some(directive) = state.get("directive").and_then(Value::as_u64).and_then(|d| u32::try_from(d).ok()) {
                     put_u32(&mut image, OBJECTIVE_DIRECTIVE, directive);
+                }
+                if event {
+                    // The same number the HUD has as the kind of patrol mission: with the notice of an event's end, its tier.
+                    if let Some(tier) = state.get("tier").and_then(Value::as_u64) {
+                        put_u32(&mut image, OBJECTIVE_PATROL, tier.min(3) as u32);
+                    }
+                    if let Some(c) = state.get("countdown").filter(|c| !c.is_null()) {
+                        put_objective_countdown(&mut image, c, ctx.stamp_tick);
+                    }
                 }
                 with_a(TAG_PLAYER_OBJECTIVE, image)
             }
@@ -4037,6 +4097,50 @@ mod tests {
 
     /// A patrol beacon's icon: the marker command after the two of the placement. A patrol's objective done: mode 4, with what
     /// it had; a mission's, without `banner`, is taken off as before.
+    #[test]
+    fn a_public_areas_objective_has_a_countdown_and_what_the_event_paid() {
+        let k = RowKey { group: 7, kind: KIND_PLAYER_OBJECTIVE, index: 0 };
+        let map = |_: &Value| None;
+        let said = |area: bool, state: Value| {
+            let mut e = RowEncoders::new();
+            e.set_public_area(area);
+            image(&e.encode(k, "playerObjective", &state, None, CTX, &map)).to_vec()
+        };
+        let clock = |left: f64, running: bool| json!({"state": 2, "countdown": {"at": 40, "duration": 60.0, "remaining": left, "running": running}});
+        let runs = said(true, clock(45.0, true));
+        assert_eq!((runs[0], runs[0x10], runs[0x2C]), (3, 1, 1));
+        assert_eq!([0x14, 0x18, 0x1C, 0x20, 0x24].map(|at| u32le(&runs, at)), [0, 600, 150, 450, 40]);
+        assert_eq!(f32::from_le_bytes(runs[0x28..0x2C].try_into().unwrap()), 1.0);
+        // It stands: the HUD shows the base, what is left.
+        let stands = said(true, clock(45.0, false));
+        assert_eq!((stands[0x10], u32le(&stands, 0x20), stands[0x2C]), (0, 450, 1));
+        assert_eq!(said(true, json!({"state": 1}))[0], 1, "event incoming");
+        let gold = said(true, json!({"state": 3, "tier": 3}));
+        assert_eq!((gold[0], u32le(&gold, OBJECTIVE_PATROL)), (4, 3));
+        assert_eq!(said(true, json!({"state": 4})), d1_oracle::sensor_objective::cleared());
+        // A mission's objective is what it was.
+        assert_eq!(said(false, clock(45.0, true)), said(false, json!({"state": 2})));
+        assert_eq!(said(false, json!({"state": 3, "tier": 3})), d1_oracle::sensor_objective::cleared());
+
+        // On another clock: 25 ticks behind, then so far behind that it began before it (90 of its 450 gone).
+        let on = |by: i64| {
+            let mut i = runs.clone();
+            shift_clock(KIND_PLAYER_OBJECTIVE, &mut i, by);
+            [0x1C, 0x20, 0x24].map(|at| u32le(&i, at))
+        };
+        assert_eq!([on(-25), on(-130), on(-9000), on(5)], [[150, 450, 15], [240, 360, 0], [600, 0, 0], [150, 450, 45]]);
+        let mut i = stands.clone();
+        shift_clock(KIND_PLAYER_OBJECTIVE, &mut i, -9000);
+        assert_eq!(i, stands, "a standing one has no time in it");
+        let mut line = sequence_default();
+        shift_clock(KIND_SEQUENCE, &mut line, -5);
+        assert_eq!(line, sequence_default(), "never played");
+        line[4] = 1;
+        put_u32(&mut line, 0, 300);
+        shift_clock(KIND_SEQUENCE, &mut line, -250);
+        assert_eq!(u32le(&line, 0), 50);
+    }
+
     #[test]
     fn a_placements_marker_has_its_kind_and_an_objective_can_be_shown_complete() {
         let mut e = RowEncoders::new();

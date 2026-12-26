@@ -8139,7 +8139,7 @@ fn run_grant(m: &Mutex<Store>, g: &crate::rewards::remote::GrantCommand) -> anyh
         Some(source) if g.outcome == remote::GrantOutcome::Completed && !summary.retargeted && crate::investment::bounties::counts_on() => count_crucible(m, source),
         _ => String::new(),
     };
-    let paid = match g.xp {
+    let paid = match summary.xp {
         0 => String::new(),
         xp => match pay_xp(m, xp, "XP") {
             Ok(w) => format!("; {w}"),

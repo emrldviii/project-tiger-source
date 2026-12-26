@@ -55,7 +55,7 @@ the written groups (dropships), and:
 | 32 | bridge_encounter_wave_1 | 7 | no objective of its own |
 | 32 | bridge_encounter_wave_2 | 5 | no objective of its own |
 | 32 | bridge_rear_spawner | 1 | no objective of its own |
-| 72 | pf_event_dropship_multipoint_fallen[0] | 4 | no objective of its own |
+| 72 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 72 | pf_event_pike_gang[0] | 1 | no objective of its own |
 | 72 | pf_event_tank_drop[0] | 6 | no objective of its own |
 | 72 | mini_taken_invasion_core | 1 | no objective of its own |

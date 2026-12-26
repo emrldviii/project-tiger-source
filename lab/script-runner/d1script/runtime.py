@@ -281,6 +281,10 @@ class Runtime:
         for m in self.bundle_mods:
             h = self.bundle_of(m)
             self.bundle_insts[h] = self.instantiate(m, '', h, '')
+        # LAB: public events this many seconds after the area starts and after one another (events.mjs has the real waits)
+        wait = os.environ.get('D1_SCRIPTHOST_EVENT_WAIT', '').strip()
+        for inst in self.bundle_insts.values() if self.ambient and wait.isdigit() else []:
+            inst.fields.update({k: int(wait) for k in ('first_event', 'next_event') if k in inst.fields})
         self.root = self.instantiate(self.root_mod, '', rb, '')
         self.root_bundle = rb
         self.phases = []
@@ -297,6 +301,10 @@ class Runtime:
     @property
     def patrol(self):
         return self.activity.startswith('patrol_')
+
+    @property
+    def ambient(self):
+        return self.activity.startswith('ambient_')
 
     def bind_imports(self, inst):
         """`def user_import()`: what a script binds before it starts (an interactable to its object), its members' first."""

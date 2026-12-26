@@ -515,6 +515,10 @@ impl crate::rewards::ActivityRewards for GrantForwarder {
         self.send(patrol_line(&target_of(character), reputation, glimmer, xp)?)
     }
 
+    fn public_event(&mut self, character: &crate::rewards::CharacterRef, tier: crate::open_world::EventTier, material: Option<u32>) -> Result<(), String> {
+        self.send(event_line(&target_of(character), tier, material)?)
+    }
+
     fn gathered(&mut self, character: &crate::rewards::CharacterRef, stacks: &[(u32, u32)]) -> Result<(), String> {
         if stacks.is_empty() {
             return Ok(());
@@ -527,6 +531,19 @@ impl crate::rewards::ActivityRewards for GrantForwarder {
 pub fn stacks_line(target: &GrantTarget, stacks: &[(u32, u32)]) -> Result<String, String> {
     let list = stacks.iter().map(|(item, n)| format!("{item}:{n}")).collect::<Vec<_>>().join(",");
     Ok(format!("grant {} 0x00000000 completed stacks={list} source=gathered", target_word(target)?))
+}
+
+/// The control line for a public event: `grant CHARACTER 0x00000000 completed source=public-event event=TIER:MATERIAL`. What a
+/// tier pays is the store's to say (`rewards::public_event` in the responder: the day's first gold one pays more).
+pub fn event_line(target: &GrantTarget, tier: crate::open_world::EventTier, material: Option<u32>) -> Result<String, String> {
+    use crate::open_world::EventTier;
+    let tier = match tier {
+        EventTier::Bronze => "bronze",
+        EventTier::Silver => "silver",
+        EventTier::Gold => "gold",
+    };
+    let material = material.map_or(String::new(), |m| format!(":{m}"));
+    Ok(format!("grant {} 0x00000000 completed source=public-event event={tier}{material}", target_word(target)?))
 }
 
 /// The control line for a finished patrol mission: `grant CHARACTER 0x00000000 completed rep=faction_fotc_vanguard:N
@@ -548,6 +565,15 @@ pub fn special_weapon_line(target: &GrantTarget) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_public_events_line_is_the_one_the_responder_reads() {
+        use crate::open_world::EventTier::{Bronze, Gold};
+        let who = GrantTarget::Key(0xD100_0000_0000_0101);
+        // The same line is parsed in the responder's `rewards::remote` tests.
+        assert_eq!(event_line(&who, Gold, Some(2_882_093_969)).unwrap(), "grant 0xd100000000000101 0x00000000 completed source=public-event event=gold:2882093969");
+        assert_eq!(event_line(&who, Bronze, None).unwrap(), "grant 0xd100000000000101 0x00000000 completed source=public-event event=bronze");
+    }
 
     #[test]
     fn a_patrol_mission_is_one_grant_line() {

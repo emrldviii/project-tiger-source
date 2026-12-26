@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fnv1 } from "../strike-gen/h.mjs";
 import { HDR, OUT, World, comment } from "../strike-gen/lib.mjs";
+import { eventFiles, isWritten } from "./events.mjs";
 
 export const WAIT = 20; // open value (ours): seconds to wait for a player before placing anyway
 export const RETURN = 120; // open value (ours): seconds a whole group stays dead before it may be placed again
@@ -256,7 +257,7 @@ function unlisted(world, bundles) {
 function readme(world, place, bundles) {
   const count = (b) => b.groups.reduce((n, g) => n + g.squads, 0);
   const row = (b) => `| ${b.regions.join(", ")} | \`0x${b.hex}\` | ${b.groups.map((g) => `${g.name} ${g.squads}`).join(", ")} | ${count(b)} | ${b.beacons} |`;
-  const out = bundles.flatMap((b) => b.excluded.map((x) => `| ${b.regions.join(", ")} | ${x.name} | ${x.squads} | ${x.why} |`));
+  const out = bundles.flatMap((b) => b.excluded.map((x) => `| ${b.regions.join(", ")} | ${x.name} | ${x.squads} | ${isWritten(world, b.hex, x.name) ? "a public event: written, in the bundle's own script (events.mjs)" : x.why} |`));
   const loose = bundles.reduce((n, b) => n + b.loose, 0);
   const others = bundles.reduce((n, b) => n + b.groups.reduce((m, g) => m + g.others, 0), 0);
   const all = bundles.flatMap((b) => b.groups);
@@ -332,6 +333,8 @@ export function ambient() {
     bundles.sort((a, b) => a.regions[0] - b.regions[0]);
     for (const [name, text] of classes) put(path.join(root, `${name}.esu`), text);
     put(path.join(root, `${world}.es`), rootText(world, place));
+    const regionsOf = (hex) => bundles.find((b) => b.hex === hex).regions;
+    for (const [file, text] of eventFiles(world, place, regionsOf)) put(path.join(root, file), text);
     put(path.join(base, "README.md"), readme(world, place, bundles));
     const groups = bundles.flatMap((b) => b.groups);
     stats[world] = {

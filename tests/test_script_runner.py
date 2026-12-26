@@ -8,13 +8,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 RUNNER = REPO / 'lab' / 'script-runner'
 sys.path.insert(0, str(RUNNER))
 from d1script import lang as L  # noqa: E402
 from d1script.interp import Env, fnv1  # noqa: E402
-from d1script.natives import Actor, Squad  # noqa: E402
+from d1script.natives import Actor, PlayerObjective, Squad  # noqa: E402
 from d1script.runtime import SCRIPT_EXT, Runtime  # noqa: E402
 
 
@@ -130,6 +131,107 @@ script sc_area():
             # the game takes the ship away as it warps out, before the last order is over
             out = after(2.5, {**here, 'cookie': script['cookie'], 'pc': 3, 'failed': True})
             self.assertIn((2, {'placed': False, 'incarnation': trip}), out)
+
+    def event(self, crews, player=True, wait='5'):
+        """ambient_cosmo's own extraction crews on made-up rows: what the event's objective was told, and the lines that were said,
+        when a player beats `crews` of them. The game answers the ship's orders and drops at once."""
+        world, bundle, prefab = 'ambient_made_up', 0x1234, 'pf_event_dropship_multipoint_fallen'
+        preset = ['announce', 'engage', 'update_wave_generic', 'ending_time_generic', 'complete_gold', 'complete_silver', 'complete_bronze',
+                  'complete_failure', 'music1']
+        site = [('sq_event_dropship_troops', 1), ('obj_event_dropship_pt', 3), ('o_event_dropship_beacon_pt', 4), ('o_event_fiction_device_temp', 4),
+                ('cv_event_dropship_pt', 58), ('pt_event_dropship', 29), ('cps_dropship_point_enter', 56), ('cps_dropship_point_exit', 56),
+                *((f'o_dropship_cov[{i}]', 4) for i in range(7))]
+        names = [('pf_preset.po_event_dropship_multipoint', 32), *((f'pf_preset.seq_glimmer_{n}', 5) for n in preset), ('sq_event_dropship_pilot__pilot', 2),
+                 ('o_ketch_intro', 4), ('seq_intro', 5), *((f'pf_skiffs[{i}].seq_dropship_skiff', 5) for i in range(7)),
+                 *((f'pf_point[{p}].{n}', t) for p in range(3) for n, t in site)]
+        rows = [{'name': f'{prefab}[0].{n}', 'typeId': t, 'typeIndex': i} for i, (n, t) in enumerate(names)]
+        named = {i: n.split('.', 1)[-1] for i, (n, _) in enumerate(names)}
+        said, now, due, beaten = [], 0, [], 0
+        rt = Runtime(said.append, lambda line: None)
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, D1_SCRIPTHOST_EVENT_WAIT=wait):
+            t = Path(t)
+            es = t / world / 'es' / world
+            (es / world).mkdir(parents=True)
+            own = REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo'
+            for f in own.glob('*_event_crews_*.esu'):
+                (es / f.name).write_bytes(f.read_bytes())
+            text = (own / 'ambient_cosmo' / 'bundle_ed3c5b0a.es').read_text(encoding='utf-8')
+            (es / world / 'area.es').write_text(text.replace('0xed3c5b0a', f'{bundle:#x}').replace('crews_3, 2>', 'crews_3, 1>'), encoding='utf-8')
+            (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
+            (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
+            for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
+                      {'type': 'active_bundles', 'bundles': [bundle]}, {'type': 'start'}):
+                rt.handle(m, [t / world])
+        objective, lines, gone = [], [], []
+        while now < 4000 and (not objective or objective[-1]['state'] != 0):
+            now += 1
+            for m in [m for at, m in due if at == now]:
+                rt.handle({'bundle': bundle, **m}, [])
+            rt.handle({'type': 'tick', 'now': now}, [])
+            for c in [c for m in said if m['type'] == 'rows' for c in m['changes']]:
+                kind, index, state = c['kind'], c['item']['typeIndex'], c['state']
+                if kind == 'playerObjective':
+                    objective.append({'now': now, **state})
+                elif kind == 'sequence' and state.get('playing') and 'glimmer' in named[index]:
+                    lines.append(named[index].replace('seq_glimmer_', ''))
+                elif kind == 'object' and not state['present']:
+                    gone.append((named[index], state['incarnation']))
+                elif kind == 'playerTrigger' and state['enabled'] and player:
+                    due.append((now + 200, {'type': 'trigger', 'type_index': index}))
+                elif kind == 'actor' and state['placed']:
+                    if 'commandScript' in state:
+                        script = state['commandScript']
+                        due.append((now + 30, {'type': 'actor_state', 'type_index': index, 'generation': state['incarnation'], 'cookie': script['cookie'],
+                                               'pc': len(script['atoms']), 'failed': False}))
+                    if 'drop' in state:
+                        due.append((now + 20, {'type': 'actor_drop_ack', 'type_index': index, 'drop_id': state['drop']['id'], 'in_progress': False}))
+                elif kind == 'squad' and state.get('spawnMode') == 3:
+                    self.assertEqual(state['bodies'], 7)
+                    beaten += 1
+                    alive = [(now + 25, 3)] + [(now + 400, 0)] * (beaten <= crews)
+                    due += [(at, {'type': 'squad_alive', 'type_index': index, 'count': n}) for at, n in alive]
+            self.assertEqual([m for m in said if m['type'] == 'error' or 'missing' in m], [])
+            said.clear()
+        return objective, lines, gone
+
+    def test_the_extraction_crews_are_beaten_one_after_the_other_against_a_clock(self):
+        objective, lines, gone = self.event(3)
+        self.assertEqual([o['state'] for o in objective if o['state'] != 2][-2:], [3, 0], 'done, then off the screen')
+        self.assertEqual((objective[0]['now'], objective[0]['state']), (50, 1), 'announced after the wait')
+        done = objective[-2]
+        self.assertEqual((done['tier'], done['progress']), (3, {'current': 3, 'total': 3}))
+        clocks = [o['countdown']['duration'] for o in objective if o.get('countdown', {}).get('running')]
+        self.assertEqual(clocks, [60.0, 90.0, 60.0, 60.0], 'a minute to get there, then each crew its own')
+        self.assertEqual(lines, ['announce', 'engage', 'music1', 'update_wave_generic', 'update_wave_generic', 'complete_gold'])
+        self.assertEqual([g for g in gone if g[0].endswith('device_temp')], [('o_event_fiction_device_temp', 2)] * 3, 'a drill goes with its crew')
+
+    def test_an_extraction_crew_left_standing_ends_the_event_with_what_was_done(self):
+        for crews, tier, line in ((2, 2, 'complete_silver'), (1, 1, 'complete_bronze'), (0, 0, 'complete_failure')):
+            objective, lines, _ = self.event(crews)
+            self.assertEqual((objective[-2]['state'], objective[-2]['tier']), (3 if tier else 4, tier))
+            self.assertEqual(lines[-2:], ['ending_time_generic', line])
+
+    def test_an_event_nobody_comes_to_ends_without_a_result(self):
+        objective, lines, _ = self.event(0, player=False)
+        self.assertEqual(({o['state'] for o in objective}, lines), ({0, 1, 2}, ['announce']))
+        self.assertFalse([o for o in objective if 'tier' in o])
+
+    def test_an_objectives_countdown_stands_until_it_is_started_and_can_be_paused(self):
+        rt = Runtime(lambda m: None, lambda line: None)
+        po = PlayerObjective(rt, 7, 'po', (32, 0))
+        self.assertEqual((po.m_timer_get_current(), po.m_timer_is_complete()), (0, False), 'none yet')
+        at = lambda now: (setattr(rt, 'now', now), po.m_timer_get_current())[1]
+        po.m_timer_activate(10)
+        self.assertEqual(at(50), 10)
+        po.m_timer_start()
+        self.assertEqual((at(80), po.m_timer_is_complete()), (7, False))
+        po.m_timer_pause()
+        self.assertEqual(at(900), 7)
+        self.assertEqual(rt.changes[-1]['state']['countdown'], {'at': 80, 'duration': 10.0, 'remaining': 7.0, 'running': False})
+        po.m_timer_start()
+        self.assertEqual((at(1000), po.m_timer_is_complete()), (0, True))
+        po.m_timer_clear()
+        self.assertNotIn('countdown', rt.changes[-1]['state'])
 
     def test_two_squads_let_out_at_once_are_one_drop(self):
         rt = Runtime(lambda m: None, lambda line: None)

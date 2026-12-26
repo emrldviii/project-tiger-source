@@ -86,6 +86,8 @@ use serde_json::Value;
 
 use crate::incident_catalog::{known, IncidentCatalog};
 use crate::messages::ClientMessage;
+use crate::open_world::EventTier;
+use crate::public_events::EventResult;
 use crate::rewards::{ActivityOutcome, ActivityRewards, CharacterRef, LoggedRewards};
 use crate::completion::{ActivityHashes, CompletionBody};
 use crate::row_encoders::{
@@ -2849,6 +2851,12 @@ struct AmbientRun {
     /// The region's bundle set: the sidecar's `active_bundles`.
     bundles: Vec<u32>,
     region: String,
+    /// The public event of its scripts (the area's one player objective): the stage its objective is at, how it ended, and the
+    /// messages about it, in the order their bodies were asked for and then each with the player it is for.
+    event_stage: u64,
+    event_over: Option<Option<EventResult>>,
+    event_asked: VecDeque<[u8; 8]>,
+    event_out: VecDeque<([u8; 8], Vec<u8>)>,
 }
 
 /// The [`public_row_links`] key a public instance's ambient rows go under: the instance's host
@@ -3107,6 +3115,7 @@ impl ScriptBridge {
         if ambient {
             encoders.set_interactable(false);
             encoders.set_carriers(crate::row_encoders::carriers_knob());
+            encoders.set_public_area(true);
         }
         let on = |knob: bool| knob && !ambient;
         Self {
@@ -3238,7 +3247,16 @@ impl ScriptBridge {
         if let Some(old) = self.ambient.take() {
             public_row_links().forget_if(old.route, old.owner);
         }
-        self.ambient = Some(AmbientRun { route, owner, bundles: bundles.to_vec(), region: region.to_string() });
+        self.ambient = Some(AmbientRun {
+            route,
+            owner,
+            bundles: bundles.to_vec(),
+            region: region.to_string(),
+            event_stage: 0,
+            event_over: None,
+            event_asked: VecDeque::new(),
+            event_out: VecDeque::new(),
+        });
         self.begin_run(activity, AMBIENT_INDEX, now);
         if let Some(run) = self.run.as_mut() {
             // No client answers this list, and nothing is rewarded: the scripts start after the cushion.
@@ -3249,6 +3267,81 @@ impl ScriptBridge {
             "⭐ public instance {public_host:#018x}: ambient scripts of {world} ({region}) start: {} bundles, rows routed under {route:#018x} (D1_AH_PUBLIC_AMBIENT)",
             bundles.len()
         );
+    }
+
+    /// The tick of the ambient run's clock at `now`: the times in its rows count on it.
+    pub fn ambient_tick(&mut self, now: Instant) -> u32 {
+        self.rows.tick(now)
+    }
+
+    /// The scripts changed their event's objective: `0` nothing, `1` incoming, `2` on, `3` done, `4` failed.
+    fn note_event(&mut self, state: &serde_json::Value) {
+        let Some(a) = self.ambient.as_mut() else { return };
+        let stage = state.get("state").and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let was = std::mem::replace(&mut a.event_stage, stage);
+        if stage == was || !matches!(was, 1 | 2) || matches!(stage, 1 | 2) {
+            return;
+        }
+        let tier = match state.get("tier").and_then(serde_json::Value::as_u64) {
+            Some(1) => Some(EventTier::Bronze),
+            Some(2) => Some(EventTier::Silver),
+            Some(3) => Some(EventTier::Gold),
+            _ => None,
+        };
+        let result = match stage {
+            3 => tier.map(EventResult::Completed),
+            4 => Some(EventResult::Failed),
+            _ => None,
+        };
+        tracing::info!("⭐ public event ({}): over, {}", a.region, result.map_or("nobody came".to_string(), |r| format!("{r:?}")));
+        a.event_over = Some(result);
+    }
+
+    /// The running event ended since the last call: how, or `None` in it when nobody came.
+    pub fn take_event_over(&mut self) -> Option<Option<EventResult>> {
+        self.ambient.as_mut()?.event_over.take()
+    }
+
+    /// The running event's fight is on (its objective is shown as active).
+    pub fn event_is_on(&self) -> bool {
+        self.ambient.as_ref().is_some_and(|a| a.event_stage == 2)
+    }
+
+    /// A member's game says he went through player trigger `row`: for the area's scripts, if it is one of theirs.
+    pub fn on_event_trigger(&mut self, row: (u32, u8, u16)) -> bool {
+        let ours = self.ambient.as_ref().is_some_and(|a| row.1 == crate::row_encoders::KIND_PLAYER_TRIGGER && a.bundles.contains(&row.0));
+        let Some(bundle) = self.run.as_ref().filter(|_| ours).map(|r| r.activity.bundle_of(row.0)) else { return false };
+        self.send(HostMsg::Trigger { bundle, type_index: row.2 as i16, key: None });
+        true
+    }
+
+    /// Tell `player` of the event with `incidents`, one message with one body about him, as the live host did.
+    pub fn say_event(&mut self, player: [u8; 8], incidents: &'static [u32]) {
+        let Some(a) = self.ambient.as_mut().filter(|_| !incidents.is_empty()) else { return };
+        a.event_asked.push_back(player);
+        let word = self.incident_counter.unwrap_or((self.host_id & 0xFFFF) as u32);
+        self.incident_counter = Some(word.wrapping_add(1));
+        self.bodies_pending.push_back(incidents);
+        let image = crate::completion::event_body(word, self.host_id, u64::from_le_bytes(player));
+        let codec = self.codec.get_or_insert_with(|| (self.config.codec)());
+        codec.submit(CodecJob::Object { tag: crate::completion::EVENT_BODY_TAG, image });
+    }
+
+    /// The event ended at `tier` for `member`: his message and his pay.
+    pub fn event_done(&mut self, member: &CharacterRef, tier: EventTier, material: Option<u32>) {
+        if let Some(player) = player_key_bytes(member) {
+            self.say_event(player, crate::public_events::completion_incidents(EventResult::Completed(tier)));
+        }
+        if let Ok(mut rewards) = self.config.rewards.lock() {
+            if let Err(e) = rewards.public_event(member, tier, material) {
+                tracing::warn!("public event for {member:?}: {e}");
+            }
+        }
+    }
+
+    /// A message about the event that is ready, and the player it is for.
+    pub fn take_event_message(&mut self) -> Option<([u8; 8], Vec<u8>)> {
+        self.ambient.as_mut()?.event_out.pop_front()
     }
 
     /// Whether the ambient run is still worth polling: it was started, its scripts were not found
@@ -6622,6 +6715,9 @@ impl ScriptBridge {
             }
             self.phase_enemies.insert(key);
         }
+        if key.kind == crate::row_encoders::KIND_PLAYER_OBJECTIVE {
+            self.note_event(&c.state);
+        }
         match self.encoders.encode(key, &c.kind, &c.state, base.as_ref(), ctx, &map) {
             Encoded::Row(mut row) => {
                 // F52: a rule's prop carries the live host's device command (at rest until armed).
@@ -6840,6 +6936,9 @@ impl ScriptBridge {
                     for chain in self.bodies_pending.drain(..) {
                         tracing::warn!("incident chain {chain:?} not sent: {e}");
                     }
+                    if let Some(a) = self.ambient.as_mut() {
+                        a.event_asked.clear();
+                    }
                     self.codec = None;
                     break;
                 }
@@ -6911,8 +7010,12 @@ impl ScriptBridge {
 
     fn body_done(&mut self, r: Result<(u32, Vec<u8>), String>) {
         let Some(chain) = self.bodies_pending.pop_front() else { return };
+        let player = self.ambient.as_mut().and_then(|a| a.event_asked.pop_front());
         match r.and_then(|(bits, payload)| crate::completion::envelope(chain, &payload, bits)) {
-            Ok(image) => self.incidents_out.push_back(image),
+            Ok(image) => match (player, self.ambient.as_mut()) {
+                (Some(player), Some(a)) => a.event_out.push_back((player, image)),
+                _ => self.incidents_out.push_back(image),
+            },
             Err(e) => tracing::warn!("** NAMED GATE ** incident chain {chain:?} not sent: its body did not encode: {e}"),
         }
     }
@@ -7328,6 +7431,26 @@ pub(crate) mod ambient_test_support {
     pub struct Log {
         pub sent: Vec<HostMsg>,
         pub launches: u32,
+        /// Who was paid for a public event: (identity, tier, material).
+        pub events_paid: Vec<(Vec<u8>, EventTier, Option<u32>)>,
+    }
+
+    struct Paid(Arc<Mutex<Log>>);
+
+    impl ActivityRewards for Paid {
+        fn grant_activity_rewards(&mut self, _: &CharacterRef, _: u32, _: &ActivityOutcome) -> Result<(), String> {
+            Ok(())
+        }
+        fn public_event(&mut self, c: &CharacterRef, tier: EventTier, material: Option<u32>) -> Result<(), String> {
+            self.0.lock().unwrap().events_paid.push((c.identity.clone(), tier, material));
+            Ok(())
+        }
+    }
+
+    /// The scripts change one row.
+    pub fn say(b: &mut ScriptBridge, type_id: u8, type_index: i16, kind: &str, state: Value, now: Instant) {
+        let item = ItemRef { bundle: AMBIENT_BUNDLE, type_id, type_index };
+        b.apply(SidecarMsg::Rows { changes: vec![ItemChange { item, kind: kind.into(), state, initial: false, wire: None }] }, now);
     }
 
     struct Fake {
@@ -7383,7 +7506,7 @@ pub(crate) mod ambient_test_support {
             send_unlisted: false,
             delta_init: false,
             scoreboard_columns: Vec::new(),
-            rewards: Arc::new(Mutex::new(LoggedRewards)),
+            rewards: Arc::new(Mutex::new(Paid(log.clone()))),
             codec: Arc::new(|| {
                 CodecWorker::inline(Box::new(|job| match job {
                     CodecJob::Frame(plan) => {

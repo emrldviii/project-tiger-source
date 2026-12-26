@@ -1015,6 +1015,11 @@ impl SensorStamp {
         (now.saturating_duration_since(t0).as_millis() / 100) as u32
     }
 
+    /// [`Self::tick`] without starting the clock: 0 until the first call of that.
+    fn at(&self, now: Instant) -> u32 {
+        self.t0.map_or(0, |t0| (now.saturating_duration_since(t0).as_millis() / 100) as u32)
+    }
+
     /// Whether a failed stamp is still backing sends off.
     pub fn backing_off(&self, now: Instant) -> bool {
         self.retry_after.is_some_and(|t| now < t)
@@ -1676,6 +1681,7 @@ impl ActivityInstance {
             self.track_target_search(struct_image, now);
             self.track_public_session(struct_image);
             // ── stream G hook ── a public instance learns its region from this report.
+            self.follow_clock(now);
             let world = self.activity_name.clone();
             match self.public.as_mut().and_then(|p| p.on_slice_report(&world, struct_image, self.ah_id, Some(self.bubble_count as usize).filter(|&n| n > 0), now)) {
                 Some(Ok((key, frame))) => {
@@ -1736,6 +1742,11 @@ impl ActivityInstance {
                 }
                 if self.gather_rewards {
                     self.pay_gathered(struct_image, &types);
+                }
+                if let Some(p) = self.public.as_ref().filter(|p| p.is_public_instance() && p.runs_ambient()) {
+                    let own = p.player_key().is_some_and(|k| kill_credit(struct_image) == Some(k));
+                    let killed = own && self.script_config.as_ref().is_some_and(|c| crate::script_bridge::pve_counts(&c.incidents, struct_image, n).kills > 0);
+                    p.event_report(types.contains(&3403).then(|| trigger_report(struct_image)).flatten(), killed);
                 }
                 self.step_reports(struct_image, n);
             }
@@ -2051,6 +2062,7 @@ impl ActivityInstance {
         }
         // A repeat of a public instance's own list carries the mission's rows and the player
         // row's flags as they stand, so the client's copy is not reset between full lists.
+        self.follow_clock(now);
         let rows_kept = self.sensor_sent && phase.is_none() && {
             let rebuilt = self.public.as_mut().filter(|p| p.is_public_instance()).and_then(|p| p.repeat_frame(&payload));
             rebuilt.map(|f| payload = f).is_some()
@@ -2189,10 +2201,18 @@ impl ActivityInstance {
         }
     }
 
+    /// The public host is told where this connection's clock is: at 0 until its first frame is out.
+    fn follow_clock(&mut self, now: Instant) {
+        if let (Some(p), Some(s)) = (self.public.as_mut(), self.sensor_stamp.as_ref()) {
+            p.follow_clock(s.at(now), now);
+        }
+    }
+
     /// `D1_AH_SCRIPTS_INTERACTABLE`: the rows the mission bridge routed to this public instance
     /// (and its player row's flags) as one udt 5 delta, `init = 0`, after its full list went out.
     /// Stamped like every frame (stamp mode, `D1_AH_SENSOR_STAMP`); without it nothing is sent.
     fn public_rows_due(&mut self, now: Instant) -> Option<AhPush> {
+        self.follow_clock(now);
         let runs_the_world = self.group.as_ref().is_some_and(|g| g.is_physics_host());
         let public = self.public.as_mut().filter(|p| p.is_public_instance())?;
         if let Some(grant) = runs_the_world.then(|| public.take_over()).flatten() {
@@ -3289,6 +3309,12 @@ impl ActivityInstance {
             }
             if !self.pending_envelopes.is_empty() {
                 let image = self.pending_envelopes.remove(0);
+                return Some(AhPush::new(self.ah_id, AhMessage::Opaque { user_defined_type: 18, bytes: image }));
+            }
+        }
+        // The area's public event (D1_AH_PUBLIC_AMBIENT): what this player is told of it.
+        if let (InstanceState::Live, Some(p)) = (&self.state, self.public.as_ref()) {
+            if let Some(image) = p.take_event_message() {
                 return Some(AhPush::new(self.ah_id, AhMessage::Opaque { user_defined_type: 18, bytes: image }));
             }
         }
