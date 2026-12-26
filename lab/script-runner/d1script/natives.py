@@ -281,8 +281,14 @@ class Squad(Row):
     def m_set_task(self, task=None, influencer=None, *_):
         # the client moves a squad to its firing areas only with the objective AND a top-level task index with
         # that task's influencer (tools/script-host/src/default_task.mjs). An int here is the task index; its influencer is
-        # the task record's +0x0C (objective definition, class-0x8080050B list). A hash string (the restored scripts'
-        # set_task("0x...")) is not mapped to an index yet and is ignored.
+        # the task record's +0x0C (objective definition, class-0x8080050B list). A name (or its hash, "0x...") is looked up
+        # among the objective's tasks on an ambient world; a mission's (the restored scripts' set_task("0x...")) is not
+        # mapped to an index yet and is ignored.
+        if isinstance(task, str) and self.rt.ambient:
+            name = int(task, 16) if task.startswith('0x') else fnv1(task)
+            tasks = next((o.get('tasks') or [] for o in self.rt.orders.get(str(self.bundle)) or []
+                          if self.objective and o['typeIndex'] == self.objective['typeIndex']), [])
+            task, influencer = next(((k, t['influencer']) for k, t in enumerate(tasks) if t.get('name') == name), (None, None))
         if isinstance(task, (int, float)) and not isinstance(task, bool):
             self.task = int(task)
             self.task_influencer = int(influencer) if isinstance(influencer, (int, float)) else -1

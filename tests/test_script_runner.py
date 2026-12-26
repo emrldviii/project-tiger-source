@@ -133,8 +133,8 @@ script sc_area():
             self.assertIn((2, {'placed': False, 'incarnation': trip}), out)
 
     def event(self, crews, player=True, wait='5'):
-        """ambient_cosmo's own extraction crews on made-up rows: what the event's objective was told, and the lines that were said,
-        when a player beats `crews` of them. The game answers the ship's orders and drops at once."""
+        """ambient_cosmo's own extraction crews on made-up rows: what the event's objective was told, the lines that were said and the
+        objects that went, when a player beats `crews` of them. The game answers the ship's orders and drops at once."""
         world, bundle, prefab = 'ambient_made_up', 0x1234, 'pf_event_dropship_multipoint_fallen'
         preset = ['announce', 'engage', 'update_wave_generic', 'ending_time_generic', 'complete_gold', 'complete_silver', 'complete_bronze',
                   'complete_failure', 'music1']
@@ -159,10 +159,13 @@ script sc_area():
             (es / world / 'area.es').write_text(text.replace('0xed3c5b0a', f'{bundle:#x}').replace('crews_3, 2>', 'crews_3, 1>'), encoding='utf-8')
             (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
             (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
+            tasks = [{'name': fnv1(n), 'influencer': i} for i, n in ((1, 'exit'), (2, 'task'))]
+            (t / f'{world}.orders.json').write_text(json.dumps(
+                {str(bundle): [{'name': r['name'], 'typeIndex': r['typeIndex'], 'tasks': tasks} for r in rows if r['typeId'] == 3]}), encoding='utf-8')
             for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
                       {'type': 'active_bundles', 'bundles': [bundle]}, {'type': 'start'}):
                 rt.handle(m, [t / world])
-        objective, lines, gone = [], [], []
+        objective, lines, gone, self.orders = [], [], [], []
         while now < 4000 and (not objective or objective[-1]['state'] != 0):
             now += 1
             for m in [m for at, m in due if at == now]:
@@ -185,8 +188,10 @@ script sc_area():
                                                'pc': len(script['atoms']), 'failed': False}))
                     if 'drop' in state:
                         due.append((now + 20, {'type': 'actor_drop_ack', 'type_index': index, 'drop_id': state['drop']['id'], 'in_progress': False}))
-                elif kind == 'squad' and state.get('spawnMode') == 3:
-                    self.assertEqual(state['bodies'], 7)
+                if kind == 'squad' and state.get('bodies') and (state['task'], state['taskInfluencer']) != (self.orders or [None])[-1]:
+                    self.orders.append((state['task'], state['taskInfluencer']))
+                if kind == 'squad' and state.get('spawnMode') == 3:
+                    self.assertEqual((state['bodies'], state['task']), (7, 1), 'a crew comes with the order to stay at its drill')
                     beaten += 1
                     alive = [(now + 25, 3)] + [(now + 400, 0)] * (beaten <= crews)
                     due += [(at, {'type': 'squad_alive', 'type_index': index, 'count': n}) for at, n in alive]
@@ -204,12 +209,16 @@ script sc_area():
         self.assertEqual(clocks, [60.0, 90.0, 60.0, 60.0], 'a minute to get there, then each crew its own')
         self.assertEqual(lines, ['announce', 'engage', 'music1', 'update_wave_generic', 'update_wave_generic', 'complete_gold'])
         self.assertEqual([g for g in gone if g[0].endswith('device_temp')], [('o_event_fiction_device_temp', 2)] * 3, 'a drill goes with its crew')
+        site = ['o_event_dropship_beacon_pt', 'o_event_fiction_device_temp', *(f'o_dropship_cov[{i}]' for i in range(7))]
+        self.assertEqual([n for n, _ in gone if n in site], site * 3, 'and so does the cover around it')
+        self.assertEqual(self.orders, [(1, 2)], 'no crew was sent away')
 
     def test_an_extraction_crew_left_standing_ends_the_event_with_what_was_done(self):
         for crews, tier, line in ((2, 2, 'complete_silver'), (1, 1, 'complete_bronze'), (0, 0, 'complete_failure')):
             objective, lines, _ = self.event(crews)
             self.assertEqual((objective[-2]['state'], objective[-2]['tier']), (3 if tier else 4, tier))
             self.assertEqual(lines[-2:], ['ending_time_generic', line])
+            self.assertEqual(self.orders, [(1, 2), (0, 1)], 'the crew that was left goes away')
 
     def test_an_event_nobody_comes_to_ends_without_a_result(self):
         objective, lines, _ = self.event(0, player=False)

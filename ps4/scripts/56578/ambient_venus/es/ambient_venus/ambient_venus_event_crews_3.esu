@@ -128,6 +128,7 @@ def land():
     comes()
     sleep(2)
     sleep_until_timeout(not flying(), 40)
+    pf_point[site].hold()
     sq_event_dropship_pilot__pilot.drop_squad(pf_point[site].sq_event_dropship_troops, 7)
     pf_point[site].set_up()
     sleep(2)

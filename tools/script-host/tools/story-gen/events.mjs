@@ -92,6 +92,10 @@ control_point_set cps_dropship_point_exit
 def arm():
     sq_event_dropship_troops.set_objective(obj_event_dropship_pt)
 
+# The objective has two orders, by name (content): "task" holds the crew at its drill, "exit" sends it away.
+def hold():
+    sq_event_dropship_troops.set_task("task")
+
 def mark():
     o_event_dropship_beacon_pt.create()
     pt_event_dropship.reset()
@@ -107,16 +111,19 @@ def met():
 def beaten():
     return sq_event_dropship_troops.held_down(1)
 
+# A crew that was not beaten leaves; the drill and the cover around it go at once.
 def over():
+    if not beaten():
+        sq_event_dropship_troops.set_task("exit")
     o_event_dropship_beacon_pt.delete_object()
     o_event_fiction_device_temp.delete_object()
-    pt_event_dropship.disable()
-
-# The next event may use the place again: whoever is left goes, and the cover.
-def clear():
-    sq_event_dropship_troops.clear()
     for cover in o_dropship_cov:
         cover.delete_object()
+    pt_event_dropship.disable()
+
+# The next event may use the place again: whoever is still there goes.
+def clear():
+    sq_event_dropship_troops.clear()
 `;
 }
 
@@ -195,6 +202,7 @@ def land():
     comes()
     sleep(2)
     sleep_until_timeout(not flying(), 40)
+    pf_point[site].hold()
     sq_event_dropship_pilot__pilot.drop_squad(pf_point[site].sq_event_dropship_troops, ${BODIES})
     pf_point[site].set_up()
     sleep(2)
