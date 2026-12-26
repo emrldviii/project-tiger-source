@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! What a chest or a material node in the open world pays (`D1_AH_GATHER_REWARDS`, #1321).
 //!
-//! The client places and opens them by itself and reports each one opened as an incident chain (udt 18):
+//! The client opens them by itself and reports each one opened as an incident chain (udt 18):
 //! `gather_material` and one incident that says what was opened. The live host answered with stacks pushed into the
 //! inventory 0.2 to 0.5 s later (live captures of the older build, 122 reports; incidents by name hash).
 
@@ -30,10 +30,15 @@ pub fn knob() -> bool {
     std::env::var("D1_AH_GATHER_REWARDS").is_ok_and(|v| v.trim() == "1")
 }
 
+/// Whether the chain says that something was opened, and not the tutorial's cache.
+pub fn gathers(types: &[u32]) -> bool {
+    types.contains(&GATHER_MATERIAL) && !types.contains(&TUTORIAL_CACHE)
+}
+
 /// What the chain says was opened; `Err` with the incidents for a `gather_material` whose second incident is not known.
 pub fn opened(types: &[u32]) -> Option<Result<Opened, &[u32]>> {
     let has = |set: &[u32]| types.iter().any(|t| set.contains(t));
-    if !has(&[GATHER_MATERIAL]) || has(&[TUTORIAL_CACHE]) {
+    if !gathers(types) {
         return None;
     }
     Some(match (has(&CHESTS), has(&NODES)) {

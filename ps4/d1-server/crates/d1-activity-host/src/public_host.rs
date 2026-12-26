@@ -50,7 +50,8 @@ use crate::open_world::{
 use crate::public_events::{schedule_for, BubbleScriptBridge, EventNotice, EventResult, PublicEventRunner};
 use crate::public_registry::{InstanceKey, JoinKind, PublicRegistry};
 use crate::rows::{reshape, Row, RowKey};
-use crate::script_bridge::{public_row_links, PublicInbox, PublicInboxRef, ScriptBridge};
+use crate::script_bridge::{loot_route_key, public_row_links, PublicInbox, PublicInboxRef, ScriptBridge};
+use crate::world_loot::WorldLoot;
 
 /// `join_request +0x38`: the session type (3 starts an instance, 2 joins one).
 pub const JOIN_SESSION_TYPE: usize = 0x38;
@@ -523,6 +524,9 @@ struct AmbientRuns {
     orphans: BTreeMap<(u64, u32, i16), Instant>,
 }
 
+/// Who routes the instances' chests and material nodes ([`crate::script_bridge::PublicRowLinks`]).
+const LOOT_OWNER: usize = usize::MAX;
+
 /// How long a squad no remaining member reports keeps its last count before the run is told 0 (our own
 /// value): another member may take the enemies over and report them.
 const AMBIENT_SQUAD_GRACE: Duration = Duration::from_secs(20);
@@ -615,6 +619,8 @@ pub struct PublicRows {
     ambient: bool,
     /// The inbox of the instance's ambient run (see [`ambient_route_key`]), and whether it is registered.
     ambient_inbox: PublicInboxRef,
+    /// The inbox of the instance's chests and material nodes ([`loot_route_key`]), registered with the ambient run's.
+    loot_inbox: PublicInboxRef,
     ambient_registered: bool,
     /// Keys the mission bridge has routed here: the mission's rows win over the ambient run's.
     mission_keys: BTreeSet<RowKey>,
@@ -663,6 +669,7 @@ impl PublicRows {
                 .filter(|k| self.shape.contains_key(k));
         }
         public_row_links().register(crate::script_bridge::ambient_route_key(host_id), &self.ambient_inbox);
+        public_row_links().register(loot_route_key(host_id), &self.loot_inbox);
         self.ambient_registered = true;
     }
 
@@ -702,7 +709,8 @@ impl PublicRows {
         };
         // The instance's own ambient run's rows (never its flags: those are the mission's).
         let ambient_rows = if self.ambient_registered {
-            std::mem::take(&mut self.ambient_inbox.lock().unwrap_or_else(|e| e.into_inner()).rows)
+            let take = |i: &PublicInboxRef| std::mem::take(&mut i.lock().unwrap_or_else(|e| e.into_inner()).rows);
+            [take(&self.ambient_inbox), take(&self.loot_inbox)].concat()
         } else {
             Vec::new()
         };
@@ -867,6 +875,9 @@ pub struct PublicHost {
     ambient: Option<AmbientFactory>,
     /// The ambient runs, by instance host id, shared by every connection to the instance.
     ambient_runs: Arc<Mutex<AmbientRuns>>,
+    /// Where chests and material nodes can stand ([`Self::with_world_loot`]), and those of each running instance.
+    loot_sites: Arc<crate::world_loot::Sites>,
+    loot: Arc<Mutex<HashMap<u64, WorldLoot>>>,
     /// The joined client's identity (the registry's key), and its 8-byte key (the open world's).
     identity: crate::rewards::CharacterRef,
     /// This connection's number in [`AmbientRuns::claims`].
@@ -955,6 +966,8 @@ impl PublicHost {
             services: None,
             ambient: None,
             ambient_runs: Arc::new(Mutex::new(AmbientRuns::default())),
+            loot_sites: Arc::default(),
+            loot: Arc::default(),
             worlds: Arc::new(Mutex::new(HashMap::new())),
             host_id: 0,
             public_checksums: Arc::new(HashMap::new()),
@@ -1236,6 +1249,35 @@ impl PublicHost {
         self
     }
 
+    /// The chests and material nodes of the public areas, beside their ambient scripts (`D1_AH_PUBLIC_AMBIENT`).
+    pub fn with_world_loot(mut self, sites: crate::world_loot::Sites) -> Self {
+        self.loot_sites = Arc::new(sites);
+        self
+    }
+
+    /// The joined player's game reports to have opened something at `at`: one of the instance's own, or `None`.
+    pub fn opened_loot(&self, at: [f32; 3], player: [u8; 8], now: Instant) -> Option<crate::world_loot::Report> {
+        self.loot.lock().ok()?.get_mut(&self.host_id)?.opened(at, player, now)
+    }
+
+    /// Put out what is due of the instance's chests and material nodes, for every member.
+    fn tick_loot(&self, now: Instant) {
+        let Ok(mut all) = self.loot.lock() else { return };
+        let Some(loot) = all.get_mut(&self.host_id) else { return };
+        let random = std::collections::hash_map::RandomState::new();
+        let mut drawn = 0u32;
+        let rows = loot.tick(now, |n| {
+            drawn += 1;
+            (std::hash::BuildHasher::hash_one(&random, drawn) % n.max(1) as u64) as usize
+        });
+        for (key, row) in &rows {
+            public_row_links().route_row(loot_route_key(self.host_id), LOOT_OWNER, *key, row);
+        }
+        if !rows.is_empty() {
+            tracing::info!("public instance {:#018x}: {} of its {} chests and material nodes change", self.host_id, rows.len(), loot.len());
+        }
+    }
+
     /// `D1_AH_PUBLIC_AMBIENT` is on ([`Self::with_ambient_scripts`]).
     pub fn runs_ambient(&self) -> bool {
         self.ambient.is_some()
@@ -1316,6 +1358,13 @@ impl PublicHost {
                 bundles.push(c.name_hash);
             }
         }
+        if let (Some(sites), Ok(mut loot)) = (self.loot_sites.get(world), self.loot.lock()) {
+            loot.entry(host_id).or_insert_with(|| {
+                let new = WorldLoot::new(sites, |k| list.iter().any(|c| key_of(c) == *k));
+                tracing::info!("⭐ public instance {host_id:#018x} ({destination:?} region {region}): {} chests and material nodes", new.len());
+                new
+            });
+        }
         let Ok(mut runs) = self.ambient_runs.lock() else { return };
         if runs.runs.contains_key(&host_id) || runs.none.contains(&host_id) {
             return;
@@ -1328,6 +1377,9 @@ impl PublicHost {
     /// `D1_AH_PUBLIC_AMBIENT`: the last player left `host_id`: its ambient run goes (the bridge drops,
     /// its sidecar with it and its routed rows are forgotten) and starts again at the next first join.
     fn stop_ambient(&self, host_id: u64) {
+        if self.loot.lock().is_ok_and(|mut l| l.remove(&host_id).is_some()) {
+            public_row_links().forget_if(loot_route_key(host_id), LOOT_OWNER);
+        }
         let Ok(mut runs) = self.ambient_runs.lock() else { return };
         runs.none.remove(&host_id);
         runs.counts.retain(|k, _| k.0 != host_id);
@@ -1424,6 +1476,7 @@ impl PublicHost {
                 crate::public_registry::sync_with_responder(&mut r);
             }
         }
+        self.tick_loot(now);
         // D1_AH_PUBLIC_AMBIENT: the ambient run's clock; its own frames are not the instance's.
         if self.ambient.is_some() {
             let run = self.ambient_runs.lock().ok().and_then(|r| r.runs.get(&host).cloned());
@@ -1951,6 +2004,22 @@ pub fn players_group_leads(list: &PublicRegionList) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// The connection of a public instance with one node, which stands at `at` every time.
+    pub(crate) fn public_instance_with_a_node(at: [f32; 3], now: Instant) -> PublicHost {
+        let mut host = tests::made_up_public_host();
+        host.host_id = 0xD1A0_0000_0000_0C91;
+        let site = crate::world_loot::Site { kind: crate::gather::Opened::Node, places: vec![at] };
+        let sites = BTreeMap::from([(RowKey { group: 17, kind: 4, index: 0 }, site)]);
+        host.loot.lock().unwrap().insert(host.host_id, WorldLoot::new(&sites, |_| true));
+        host.tick(now);
+        host
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::open_world::{bundle_role, BundleRole};
@@ -2279,6 +2348,10 @@ mod tests {
 
     /// Region 56 of Earth with the player records and two squad rows of the ambient bundle, an open
     /// world over a recording bridge, and (when `ambient`) the ambient run's factory.
+    pub(super) fn made_up_public_host() -> PublicHost {
+        ambient_template(false).0
+    }
+
     fn ambient_template(ambient: bool) -> (PublicHost, Frames, Arc<Mutex<crate::public_events::RecordingBridge>>, Arc<Mutex<crate::script_bridge::ambient_test_support::Log>>) {
         ambient_template_with(ambient, true)
     }
@@ -2358,6 +2431,39 @@ mod tests {
         assert_eq!(sidecar.lock().unwrap().launches, 1, "one run per instance");
         let squad = first.iter().find(|c| c.name_hash == t::AMBIENT_BUNDLE && c.name_sub == t::AMBIENT_SQUAD_INDEX).expect("listed");
         assert!(squad.a_value.is_some(), "its first full list carries the current value");
+    }
+
+    #[test]
+    fn the_chests_of_an_instance_are_the_same_for_every_member_and_go_with_it() {
+        use crate::script_bridge::ambient_test_support as t;
+        use crate::world_loot::{Report, Site};
+        let (template, log, _, _) = ambient_template(true);
+        // The listed row stands in for a chest's; the other one the list does not name.
+        let key = |kind, index| RowKey { group: t::AMBIENT_BUNDLE, kind, index };
+        let site = |x: f32| Site { kind: crate::gather::Opened::Chest, places: vec![[x, 0.0, 0.0], [x + 100.0, 0.0, 0.0]] };
+        let sites = [("ambient_cosmo".to_string(), BTreeMap::from([(key(1, 9), site(0.0)), (key(4, 700), site(50.0))]))].into();
+        let template = template.with_world_loot(sites);
+        let host = 0xD1A0_0000_0000_0B91;
+        let (mut a, mut b) = (template.clone(), template.clone());
+        enter(&mut a, &log, 0xD1A0_0000_0000_0B92, 1, host, 0);
+        let now = Instant::now();
+        a.tick(now);
+        let of = |rows: Vec<SensorClientRef>| rows.into_iter().filter(|c| (c.name_hash, c.name_sub) == (t::AMBIENT_BUNDLE, 9)).map(|c| c.a_value.unwrap().1).collect::<Vec<_>>();
+        let first = of(a.take_routed_delta());
+        assert_eq!(first.len(), 1, "the listed one alone");
+        assert_eq!((first[0][0], first[0][8]), (1, 1), "it stands");
+        let (_, list) = enter(&mut b, &log, 0xD1A0_0000_0000_0B93, 2, host, 1);
+        assert_eq!(of(list), first, "a later member is told the same place");
+        let at = [100.0 * f32::from(first[0][4]), 0.0, 0.0];
+        assert_eq!(b.opened_loot(at, [2; 8], now), Some(Report::First(crate::gather::Opened::Chest)));
+        assert_eq!(a.opened_loot(at, [2; 8], now), Some(Report::Again(crate::gather::Opened::Chest)), "one chest, whoever's connection says it");
+        let later = now + crate::world_loot::STAYS;
+        b.tick(later);
+        assert_eq!(of(a.take_routed_delta()).iter().map(|i| i[8]).collect::<Vec<_>>(), [0], "gone for the other member too");
+        a.on_leave(later);
+        assert!(a.loot.lock().unwrap().contains_key(&host), "somebody is still there");
+        b.on_leave(later);
+        assert!(!a.loot.lock().unwrap().contains_key(&host), "an empty instance forgets them");
     }
 
     #[test]

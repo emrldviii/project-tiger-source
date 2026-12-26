@@ -56,7 +56,11 @@ always on this runner (`python3`, which the host starts itself), also where the 
 this folder's own export, in `D1_AH_PUBLIC_PATROL_CONTENT`, else `D1_BUNDLES_DIR`; a patrol without one plays as before. To make it:
 
     python3 -I tools/worldexport.py <d1-oracle> <eboot.elf> <folder outside the repository> <base packages>:<update packages> \
+        ambient_cosmo ambient_moon ambient_venus ambient_mars ambient_hiveship \
         patrol_deltas_com01 patrol_accel_com01 patrol_shat_com01 patrol_plains_com01
+
+The `ambient_*` worlds are there for their chests and material nodes: the host puts them out itself, with no script, and an area
+without `<world>.places.json` has none.
 
 For them the runner has
 `enemy_kills()` (from the host's `kill`), `emotes()`, `things_gathered()` and `orbs_made()` (from its `deed`), `missions_dropped()` (`mission_dropped`: a member dropped one), `announce_incident(hash)` (`announce`), `pay_patrol_mission(reputation, glimmer, xp, incident)`
@@ -86,11 +90,12 @@ reported as missing.
 
 | Tool | Writes, beside the export |
 |---|---|
-| `worldexport.py` | the export for whole worlds (`bundlexport.py`, `squadcells.py`, `squadorders.py`, `objectids.py`, `navpoints.py`), from the base game's and the update's packages together, and a check that the project's scripts find their squads in it |
+| `worldexport.py` | the export for whole worlds (`bundlexport.py`, `squadcells.py`, `squadorders.py`, `objectids.py`, `navpoints.py`, `lootplaces.py`), from the base game's and the update's packages together, and a check that the project's scripts find their squads in it |
 | `bundlexport.py` | `<world>.json`: the rows by bundle (an exporter without tiger) |
 | `squadcells.py` | `<world>.squads.json`: each squad row's cell count |
 | `objectids.py` | `<world>.ids.json`: the identifier the client names a used object or a picked up loot row's piece by, and the row |
 | `navpoints.py` | `<world>.navs.json`: where the world's nav points stand, which goes out with an objective's waypoint: the client itself knows it only while the nav point's area is loaded |
+| `lootplaces.py` | `<world>.places.json`: where each chest and material node of the public areas can stand. The activity host itself reads it (`world_loot.rs`), from the same folder as the patrols' files |
 | `squadorders.py` | `<world>.orders.json`: every AI objective's tasks |
 | `squadmap.py` | `<world>.squadmap.json/.txt`: which squad takes which task, with the evidence (task names, firing areas, spawns) |
 | `pathmap.py` | `<world>.paths.json`: every control path's points and marker times |

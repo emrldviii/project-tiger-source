@@ -1491,10 +1491,15 @@ impl ActivityInstance {
         }
     }
 
-    /// `D1_AH_GATHER_REWARDS`: a chest or a material node the joined player opened, paid once for each place and join.
-    // shortcut: a place pays once per join: coming back pays it again, staying until it is back pays nothing. Its own
-    // respawn time, once known, replaces both.
-    fn pay_gathered(&mut self, image: &[u8], types: &[u32]) {
+    /// `D1_AH_GATHER_REWARDS`: a chest or a material node the joined player opened. One the host put there itself
+    /// (`crate::world_loot`) pays each player once, every time it is back; any other once for each place and join.
+    fn pay_gathered(&mut self, image: &[u8], types: &[u32], now: Instant) {
+        if let Some(says) = self.opened_world_loot(image, types, now) {
+            return match says {
+                crate::world_loot::Report::First(o) => self.pay_opened(o, image),
+                crate::world_loot::Report::Again(o) => tracing::info!("gathered: {o:?}: this player opened it before; nothing is paid"),
+            };
+        }
         let opened = match crate::gather::opened(types) {
             None => return,
             Some(Err(types)) => return tracing::warn!("gathered: incidents {types:?} name nothing we know; nothing is paid"),
@@ -1515,6 +1520,28 @@ impl ActivityInstance {
         if self.gathered.len() >= crate::gather::PLACES_MAX || !self.gathered.insert(place) {
             return tracing::info!("gathered: {opened:?} at {at:?}: paid before (or {} places paid already)", crate::gather::PLACES_MAX);
         }
+        self.pay_opened(opened, image);
+    }
+
+    /// Which of the public instance's own chests and nodes the joined player reports to have opened, if any. Its place says so,
+    /// whatever incident goes with it.
+    fn opened_world_loot(&self, image: &[u8], types: &[u32], now: Instant) -> Option<crate::world_loot::Report> {
+        if !crate::gather::gathers(types) {
+            return None;
+        }
+        let (opener, place) = crate::gather::report(image)?;
+        let own = crate::row_encoders::player_key_of_identity(self.joined_identity()?)?;
+        if own != opener {
+            return None;
+        }
+        let says = self.public.as_ref()?.opened_loot(place.map(f32::from_bits), opener, now)?;
+        tracing::info!("⭐ gathered: incidents {types:?} are {says:?} of this area's own");
+        Some(says)
+    }
+
+    fn pay_opened(&self, opened: crate::gather::Opened, image: &[u8]) {
+        let (Some(id), Some((_, place))) = (self.joined_identity().map(<[u8]>::to_vec), crate::gather::report(image)) else { return };
+        let at = place.map(f32::from_bits);
         let roll = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), place);
         let stacks = crate::gather::pays(opened, crate::open_world::Destination::from_world_name(&self.activity_name), roll);
         tracing::info!("⭐ gathered: {opened:?} at {at:?} on {:?}: {stacks:?}", self.activity_name);
@@ -1735,7 +1762,7 @@ impl ActivityInstance {
                     self.forward_incidents(struct_image, &types);
                 }
                 if self.gather_rewards {
-                    self.pay_gathered(struct_image, &types);
+                    self.pay_gathered(struct_image, &types, now);
                 }
                 self.step_reports(struct_image, n);
             }
@@ -4638,6 +4665,50 @@ mod tests {
         let (chest, node) = text.trim().split_once('\n').unwrap();
         assert!(chest.contains(" 0x00000000 completed stacks=3159615086:") && chest.contains(",2882093969:"), "{chest}");
         assert!(node.ends_with(" stacks=2882093969:1 source=gathered"), "{node}");
+    }
+
+    #[test]
+    fn one_the_host_put_there_pays_each_time_it_is_back_whatever_incident_says_so() {
+        use crate::public_host::test_support::public_instance_with_a_node;
+        const OWN: u64 = 0x0807_0605_0403_0201;
+        let (mut i, now) = instance();
+        let mut image = vec![0; 0x100];
+        image[0x28..0x30].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        i.on_client_message(&ClientMessage::JoinRequest { struct_image: image }, now);
+        i.gather_rewards = true;
+        i.activity_name = "patrol_deltas_com01".into();
+        i.public = Some(public_instance_with_a_node([50.0, 60.0, 7.0], now));
+        let path = std::env::temp_dir().join(format!("d1-world-loot-{}-{}", std::process::id(), now.elapsed().as_nanos()));
+        i.set_step_forwarder(crate::reward_forward::GrantForwarder::new(&path));
+        let report = |types: &[u32], opener: u64, x: f32| {
+            let mut body = [0u8; 74];
+            for (at, bits, v) in [(225, 64, opener), (460, 32, x.to_bits().into()), (492, 32, 60f32.to_bits().into()), (524, 32, 7f32.to_bits().into())] {
+                for k in 0..bits {
+                    body[(at + k) / 8] |= (((v >> (bits - 1 - k)) & 1) as u8) << (7 - (at + k) % 8);
+                }
+            }
+            crate::completion::envelope(types, &body, 8 * 74).unwrap()
+        };
+        i.pay_gathered(&report(&[1851, 9], OWN.swap_bytes(), 50.0), &[1851, 9], now); // another player's
+        i.pay_gathered(&report(&[1851, 9], OWN, 80.0), &[1851, 9], now); // not at its place, and unknown
+        i.pay_gathered(&report(&[1851, 9], OWN, 50.0), &[1851, 9], now);
+        i.pay_gathered(&report(&[1851, 9], OWN, 50.0), &[1851, 9], now); // again
+        assert!(i.gathered.is_empty(), "the visit's own list is for the others");
+        for after in [crate::world_loot::STAYS, crate::world_loot::NODE_BACK] {
+            i.public.as_mut().unwrap().tick(now + after);
+        }
+        let back = now + crate::world_loot::NODE_BACK;
+        i.pay_gathered(&report(&[1851, 9], OWN, 50.0), &[1851, 9], back);
+        let until = Instant::now() + Duration::from_secs(5);
+        let text = loop {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if text.matches('\n').count() >= 2 { break text; }
+            assert!(Instant::now() < until, "{text:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(text.lines().filter(|l| l.ends_with(" stacks=2882093969:1 source=gathered")).count(), 2, "{text}");
+        assert_eq!(text.lines().count(), 2, "{text}");
     }
 
     #[test]

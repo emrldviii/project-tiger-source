@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The content export of whole worlds in one go, checked: what the script runner needs to place squads and give them
-their orders, and to know which object a player used (bundlexport.py, squadcells.py, squadorders.py, objectids.py and navpoints.py,
-in that order).
+their orders, and to know which object a player used (bundlexport.py, squadcells.py, squadorders.py, objectids.py, navpoints.py
+and lootplaces.py, in that order).
 
     worldexport.py ORACLE EBOOT OUT PKGDIR[:PKGDIR...] WORLD [WORLD ...]
 
@@ -27,7 +27,7 @@ from d1script.runtime import Runtime  # noqa: E402
 REPO = HERE.parents[2]
 SCRIPTS = REPO / 'ps4' / 'scripts' / '56578'
 FIXTURES = REPO / 'ps4' / 'fixtures' / '56578'
-STEPS = ('bundlexport.py', 'squadcells.py', 'squadorders.py', 'objectids.py', 'navpoints.py')
+STEPS = ('bundlexport.py', 'squadcells.py', 'squadorders.py', 'objectids.py', 'navpoints.py', 'lootplaces.py')
 
 
 def stamp(eboot, worlds):

@@ -29,6 +29,21 @@ class ScriptRunnerTests(unittest.TestCase):
         self.assertEqual(places(bytes(d[:-1])), {}, 'cut short')
         self.assertEqual(places(b''), {})
 
+    def test_a_chests_definition_gives_the_places_it_can_stand_at(self):
+        sys.path.insert(0, str(RUNNER / 'tools'))
+        from lootplaces import kind_of, places
+        import struct
+        d = bytearray(0x4A0)
+        struct.pack_into('<IBxh', d, 0x458, 0x1111, 4, 3)
+        struct.pack_into('<QQ', d, 0x480, 2, 0x10)  # the list starts 0x10 further on than it says it is
+        d = d.ljust(0x4A8, b'\0') + b''.join(struct.pack('<I28x4f3f4x', 0xAB, 0, 0, 0, 1, *at).ljust(0x90, b'\0') for at in ((1.5, -2.25, 3.0), (10.5, -20.25, 30.75)))
+        self.assertEqual(places(bytes(d)), (0x1111, 3, [[1.5, -2.25, 3.0], [10.5, -20.25, 30.75]]))
+        self.assertIsNone(places(bytes(d[:-1])), 'cut short')
+        self.assertIsNone(places(b''))
+        d[0x45C] = 1
+        self.assertIsNone(places(bytes(d)), 'not an object')
+        self.assertEqual([kind_of(n) for n in ('chest_mc_2', 'thorium_a', 'door_1', '', None)], ['chest', 'node', None, None, None])
+
     def test_every_script_in_the_repository_parses(self):
         files = [p for p in sorted((REPO / 'ps4' / 'scripts' / '56578').rglob('*')) if p.suffix in SCRIPT_EXT and p.is_file()]
         self.assertGreater(len(files), 1000, 'the project scripts')

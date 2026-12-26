@@ -173,7 +173,7 @@ class PatrolEnemies(unittest.TestCase):
         self.assertEqual(self.made.returncode, 0, self.made.stdout + self.made.stderr)
         self.assertIn('content export: 201 squads in 3 worlds', self.made.stdout)
         self.assertEqual((self.out / 'export.txt').read_text(encoding='utf-8').splitlines()[1:], ['201 squads'], 'nothing is missing')
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted([f'{w}.{x}' for w in WORLDS for x in ('json', 'squads.json', 'orders.json', 'ids.json', 'navs.json')] + ['export.txt']))
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted([f'{w}.{x}' for w in WORLDS for x in ('json', 'squads.json', 'orders.json', 'ids.json', 'navs.json', 'places.json')] + ['export.txt']))
         self.assertIn('is up to date', export(self.dir, self.out).stdout)
 
     def test_an_export_that_reads_nothing_fails_and_is_not_kept(self):

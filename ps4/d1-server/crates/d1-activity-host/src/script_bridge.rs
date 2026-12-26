@@ -2857,6 +2857,11 @@ pub fn ambient_route_key(public_host: u64) -> u64 {
     public_host ^ 0xA3B1_E000_0000_0000
 }
 
+/// The same for the instance's chests and material nodes (`crate::world_loot`), which no script has.
+pub fn loot_route_key(public_host: u64) -> u64 {
+    public_host ^ 0xA3B2_E000_0000_0000
+}
+
 /// The sentinel activity index of an ambient world's run (no table activity has it).
 const AMBIENT_INDEX: u16 = u16::MAX;
 

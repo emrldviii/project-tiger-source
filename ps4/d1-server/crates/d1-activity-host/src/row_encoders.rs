@@ -2681,6 +2681,15 @@ fn put_behaviour(image: &mut [u8], b: &Value) {
     }
 }
 
+/// An object row that stands at its `place`-th place in content (56578 0x124af7), or is gone.
+pub fn object_at(incarnation: u32, place: u32, present: bool) -> Vec<u8> {
+    let mut b = object_default();
+    put_u32(&mut b, 0, incarnation);
+    put_u32(&mut b, 4, place);
+    b[8] = u8::from(present);
+    b
+}
+
 /// "Created, no reference": `01000000 00000000 01000000 c59d1c81 ff00ffff`.
 fn object_default() -> Vec<u8> {
     let mut b = vec![0u8; 240];
