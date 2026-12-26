@@ -157,6 +157,7 @@ class Squad(Row):
 
     m_erase = m_clear
     m_delete = m_clear
+    m_remove = m_clear      # what takes a squad away on tools/script-host, where clear() leaves it
 
     def sense(self, count):
         """The host's live count (udt 6)."""

@@ -155,7 +155,7 @@ script sc_gone():
 
 # The next event may use the place again: whoever is still there goes.
 def clear():
-    sq_event_dropship_troops.clear()
+    sq_event_dropship_troops.remove()
 `;
 }
 
