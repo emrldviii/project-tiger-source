@@ -96,7 +96,10 @@ script sc_ketch():
             skiff.seq_dropship_skiff.start()
             sleep(1)
         sleep(40)  # open value, ours
+        o_ketch_intro.set_device_position(0.1)
+        sleep(10)
         o_ketch_intro.delete_object()
+        o_ketch_intro.set_device_position(0)
 
 script sc_ship():
     while true:
@@ -126,6 +129,7 @@ def land():
 
 # A crew's own time: true when it was beaten in it.
 def fight(seconds):
+    pf_point[site].work()
     pf_preset.clock(seconds)
     sleep_until_timeout(pf_point[site].beaten(), seconds - 15)
     if not pf_point[site].beaten():
@@ -160,7 +164,7 @@ def run():
         else:
             pf_preset.seq_glimmer_update_wave_generic.start()
             going = fight(60)
-        pf_point[site].over()
+        pf_point[site].over(not going or number == 2)
         if going:
             crews = crews + 1
             pf_preset.po_event_dropship_multipoint.progress_update(crews)

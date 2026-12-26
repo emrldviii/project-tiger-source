@@ -165,9 +165,12 @@ script sc_area():
             for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
                       {'type': 'active_bundles', 'bundles': [bundle]}, {'type': 'start'}):
                 rt.handle(m, [t / world])
-        objective, lines, gone, self.orders = [], [], [], []
-        while now < 4000 and (not objective or objective[-1]['state'] != 0):
+        objective, lines, gone, self.orders, self.moves = [], [], [], [], {}
+        end = 4000
+        while now < end:
             now += 1
+            if objective and objective[-1]['state'] == 0:
+                end = min(end, now + 50)    # the last drill is still on its way out
             for m in [m for at, m in due if at == now]:
                 rt.handle({'bundle': bundle, **m}, [])
             rt.handle({'type': 'tick', 'now': now}, [])
@@ -177,8 +180,12 @@ script sc_area():
                     objective.append({'now': now, **state})
                 elif kind == 'sequence' and state.get('playing') and 'glimmer' in named[index]:
                     lines.append(named[index].replace('seq_glimmer_', ''))
-                elif kind == 'object' and not state['present']:
-                    gone.append((named[index], state['incarnation']))
+                elif kind == 'object':
+                    if not state['present'] and state['device']['position']:
+                        gone.append((named[index], state['incarnation']))
+                    if 'device' in state:
+                        moves = self.moves.setdefault(names[index][0], [])
+                        moves += [state['device']['position']] * (moves[-1:] != [state['device']['position']])
                 elif kind == 'playerTrigger' and state['enabled'] and player:
                     due.append((now + 200, {'type': 'trigger', 'type_index': index}))
                 elif kind == 'actor' and state['placed']:
@@ -211,6 +218,10 @@ script sc_area():
         self.assertEqual([g for g in gone if g[0].endswith('device_temp')], [('o_event_fiction_device_temp', 2)] * 3, 'a drill goes with its crew')
         site = ['o_event_dropship_beacon_pt', 'o_event_fiction_device_temp', *(f'o_dropship_cov[{i}]' for i in range(7))]
         self.assertEqual([n for n, _ in gone if n in site], site * 3, 'and so does the cover around it')
+        for point, way in enumerate((0.4, 0.4, 0.3)):
+            told = [self.moves[f'pf_point[{point}].{n}'] for n in ('o_event_fiction_device_temp', 'o_dropship_cov[6]', 'o_event_dropship_beacon_pt')]
+            self.assertEqual(told, [[0.2, way, 0], [way, 0], [1, 0]], 'as recorded, and back to rest for the next event')
+        self.assertEqual(self.moves['o_ketch_intro'], [0.1, 0])
         self.assertEqual(self.orders, [(1, 2)], 'no crew was sent away')
 
     def test_an_extraction_crew_left_standing_ends_the_event_with_what_was_done(self):

@@ -16,6 +16,15 @@ export const CREWS = [90, 60, 60]; // players' notes: a minute and a half for th
 export const LATE = 15; // open value (ours): seconds left when the Ghost says that time is running out
 export const BODIES = 7; // players' notes: 6 to 8 at a drill; the content has no count
 export const SHOWN = 8; // open value (ours): seconds the result stays on the screen
+export const LEAVE = 10; // open value (ours): seconds an object has for its way out before it is deleted
+// Recorded (strike-gen/recorded_positions.mjs): what the event's objects are told. A drill is made at 0 and works at 0.2; it and
+// its cover leave at 0.4, and at 0.3 from the event's last site. Which of the two a lost event has is ours, and so is the Ketch's
+// one position being its way out. An object keeps its position when it is made again, so each goes back to 0 once it is deleted.
+export const WORKS = 0.2;
+export const PACKS_UP = 0.4;
+export const LAST_PACKS_UP = 0.3;
+export const BEACON_OUT = 1;
+export const KETCH_OUT = 0.1;
 
 // The extraction crews' sites by world, bundle and variation: the last marker of a site's way in and of its way out (content).
 const three = [[1, 5], [1, 5], [1, 5]];
@@ -89,8 +98,11 @@ player_trigger pt_event_dropship bind(cv_event_dropship_pt)
 control_point_set cps_dropship_point_enter
 control_point_set cps_dropship_point_exit
 
+bool leaving = false
+
 def arm():
     sq_event_dropship_troops.set_objective(obj_event_dropship_pt)
+    sc_gone.wake()
 
 # The objective has two orders, by name (content): "task" holds the crew at its drill, "exit" sends it away.
 def hold():
@@ -105,21 +117,41 @@ def set_up():
     for cover in o_dropship_cov:
         cover.create()
 
+def work():
+    o_event_fiction_device_temp.set_device_position(${WORKS})
+
 def met():
     return pt_event_dropship.is_triggered()
 
 def beaten():
     return sq_event_dropship_troops.held_down(1)
 
-# A crew that was not beaten leaves; the drill and the cover around it go at once.
-def over():
+# A crew that was not beaten leaves; the drill and the cover around it pack up at once (recorded: the positions).
+def over(last):
+    way = ${PACKS_UP}
+    if last:
+        way = ${LAST_PACKS_UP}
     if not beaten():
         sq_event_dropship_troops.set_task("exit")
-    o_event_dropship_beacon_pt.delete_object()
-    o_event_fiction_device_temp.delete_object()
+    o_event_dropship_beacon_pt.set_device_position(${BEACON_OUT})
+    o_event_fiction_device_temp.set_device_position(way)
     for cover in o_dropship_cov:
-        cover.delete_object()
+        cover.set_device_position(way)
     pt_event_dropship.disable()
+    leaving = true
+
+script sc_gone():
+    while true:
+        sleep_until(leaving)
+        leaving = false
+        sleep(${LEAVE})  # open value, ours
+        o_event_dropship_beacon_pt.delete_object()
+        o_event_dropship_beacon_pt.set_device_position(0)
+        o_event_fiction_device_temp.delete_object()
+        o_event_fiction_device_temp.set_device_position(0)
+        for cover in o_dropship_cov:
+            cover.delete_object()
+            cover.set_device_position(0)
 
 # The next event may use the place again: whoever is still there goes.
 def clear():
@@ -181,7 +213,10 @@ script sc_ketch():
             skiff.seq_dropship_skiff.start()
             sleep(1)
         sleep(40)  # open value, ours
+        o_ketch_intro.set_device_position(${KETCH_OUT})
+        sleep(${LEAVE})
         o_ketch_intro.delete_object()
+        o_ketch_intro.set_device_position(0)
 
 script sc_ship():
     while true:
@@ -211,6 +246,7 @@ def land():
 
 # A crew's own time: true when it was beaten in it.
 def fight(seconds):
+    pf_point[site].work()
     pf_preset.clock(seconds)
     sleep_until_timeout(pf_point[site].beaten(), seconds - ${LATE})
     if not pf_point[site].beaten():
@@ -245,7 +281,7 @@ def run():
         else:
             pf_preset.seq_glimmer_update_wave_generic.start()
             going = fight(${CREWS[1]})
-        pf_point[site].over()
+        pf_point[site].over(not going or number == 2)
         if going:
             crews = crews + 1
             pf_preset.po_event_dropship_multipoint.progress_update(crews)

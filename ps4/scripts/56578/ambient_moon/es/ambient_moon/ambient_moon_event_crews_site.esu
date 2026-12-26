@@ -18,8 +18,11 @@ player_trigger pt_event_dropship bind(cv_event_dropship_pt)
 control_point_set cps_dropship_point_enter
 control_point_set cps_dropship_point_exit
 
+bool leaving = false
+
 def arm():
     sq_event_dropship_troops.set_objective(obj_event_dropship_pt)
+    sc_gone.wake()
 
 # The objective has two orders, by name (content): "task" holds the crew at its drill, "exit" sends it away.
 def hold():
@@ -34,21 +37,41 @@ def set_up():
     for cover in o_dropship_cov:
         cover.create()
 
+def work():
+    o_event_fiction_device_temp.set_device_position(0.2)
+
 def met():
     return pt_event_dropship.is_triggered()
 
 def beaten():
     return sq_event_dropship_troops.held_down(1)
 
-# A crew that was not beaten leaves; the drill and the cover around it go at once.
-def over():
+# A crew that was not beaten leaves; the drill and the cover around it pack up at once (recorded: the positions).
+def over(last):
+    way = 0.4
+    if last:
+        way = 0.3
     if not beaten():
         sq_event_dropship_troops.set_task("exit")
-    o_event_dropship_beacon_pt.delete_object()
-    o_event_fiction_device_temp.delete_object()
+    o_event_dropship_beacon_pt.set_device_position(1)
+    o_event_fiction_device_temp.set_device_position(way)
     for cover in o_dropship_cov:
-        cover.delete_object()
+        cover.set_device_position(way)
     pt_event_dropship.disable()
+    leaving = true
+
+script sc_gone():
+    while true:
+        sleep_until(leaving)
+        leaving = false
+        sleep(10)  # open value, ours
+        o_event_dropship_beacon_pt.delete_object()
+        o_event_dropship_beacon_pt.set_device_position(0)
+        o_event_fiction_device_temp.delete_object()
+        o_event_fiction_device_temp.set_device_position(0)
+        for cover in o_dropship_cov:
+            cover.delete_object()
+            cover.set_device_position(0)
 
 # The next event may use the place again: whoever is still there goes.
 def clear():
