@@ -16,7 +16,9 @@ A run starts only in a region that has a public list. Written regions with one: 
 | 20 and 120 seconds (no row names a count or a time; the `_respawn_timer` rows carry no value) | open value (ours) |
 | The patrol beacons (`patrol_beacons[..]`), there from the start | row; the original created them so in recorded missions of these areas |
 | A beacon's terminal, what a player uses at the post | not here: the patrol's own world has it (`patrol_*`) |
-| Firing areas, squad groups, dropships and their paths, respawn timer rows | not written |
+| Which groups a transport brings (pf_dropship_henge, pf_dropship_ledge, pf_dropship_village, sp_dropship_tower), and its way in and out | row and content (`_dropship_squad`, `_dropship_entry_path`, `_dropship_exit_path`) |
+| When it comes (as any group does, each transport of an area 15 seconds after the one before when nobody is near), how long it waits | ours |
+| Firing areas, squad groups, other dropships, respawn timer rows | not written |
 
 The return needs the client's own squad reports (`held_down`): the activity host passes each member's udt 6 squad and
 monitor counts to the instance's ambient run.
@@ -31,7 +33,7 @@ monitor counts to the instance's ambient run.
 
 ## Left out
 
-90 squads with no group (no objective of their own: mission, strike and public-event squads), 4 other squads of
+90 squads with no group (no objective of their own: mission, strike and public-event squads), 0 other squads of
 the written groups (dropships), and:
 
 | Slice set | Group | Squads | Why |

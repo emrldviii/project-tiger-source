@@ -13,10 +13,10 @@
 # patrol's own (patrol_*).
 
 @activity_bundle(0x77e0c26a)
-ambient_mars_group_1 sp_dropship_grotto
-ambient_mars_group_1 sp_dropship_lz_east
-ambient_mars_group_2 sp_dropship_lz_path
-ambient_mars_group_1 sp_dropship_lz_west
+ambient_mars_group_1_harvester_place sp_dropship_grotto
+ambient_mars_group_1_harvester_place sp_dropship_lz_east
+ambient_mars_group_2_harvester_place sp_dropship_lz_path
+ambient_mars_group_1_harvester_place sp_dropship_lz_west
 ambient_mars_group_1 sp_simple_carrot
 ambient_mars_group_1 sp_simple_garage_ext
 ambient_mars_group_1 sp_simple_garage_int
@@ -67,21 +67,21 @@ script sc_sp_dropship_grotto():
         sp_dropship_grotto.start()
 
 script sc_sp_dropship_lz_east():
-    sleep_until_timeout(sp_dropship_lz_east.reached(), 20)  # open value, ours
+    sleep_until_timeout(sp_dropship_lz_east.reached(), 35)  # open value, ours
     sp_dropship_lz_east.start()
     while true:
         sleep_until(sp_dropship_lz_east.back())  # dead 120 s (open value, ours); monitored: no player in its volume
         sp_dropship_lz_east.start()
 
 script sc_sp_dropship_lz_path():
-    sleep_until_timeout(sp_dropship_lz_path.reached(), 20)  # open value, ours
+    sleep_until_timeout(sp_dropship_lz_path.reached(), 50)  # open value, ours
     sp_dropship_lz_path.start()
     while true:
         sleep_until(sp_dropship_lz_path.back())  # dead 120 s (open value, ours); monitored: no player in its volume
         sp_dropship_lz_path.start()
 
 script sc_sp_dropship_lz_west():
-    sleep_until_timeout(sp_dropship_lz_west.reached(), 20)  # open value, ours
+    sleep_until_timeout(sp_dropship_lz_west.reached(), 65)  # open value, ours
     sp_dropship_lz_west.start()
     while true:
         sleep_until(sp_dropship_lz_west.back())  # dead 120 s (open value, ours); monitored: no player in its volume

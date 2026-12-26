@@ -13,9 +13,9 @@
 # patrol's own (patrol_*).
 
 @activity_bundle(0xbb01bfea)
-ambient_moon_group_1 pf_dropship_henge
-ambient_moon_group_1 pf_dropship_ledge
-ambient_moon_group_1 pf_dropship_village
+ambient_moon_group_1_tomb_ship_place pf_dropship_henge
+ambient_moon_group_1_skiff_place pf_dropship_ledge
+ambient_moon_group_1_skiff_1_2 pf_dropship_village
 ambient_moon_group_2 pf_encounter_simple_henge_wave1_a
 ambient_moon_group_2 pf_encounter_simple_henge_wave1_b
 ambient_moon_group_2 pf_simple_bridge
@@ -71,14 +71,14 @@ script sc_pf_dropship_henge():
         pf_dropship_henge.start()
 
 script sc_pf_dropship_ledge():
-    sleep_until_timeout(pf_dropship_ledge.reached(), 20)  # open value, ours
+    sleep_until_timeout(pf_dropship_ledge.reached(), 35)  # open value, ours
     pf_dropship_ledge.start()
     while true:
         sleep_until(pf_dropship_ledge.back())  # dead 120 s (open value, ours); monitored: no player in its volume
         pf_dropship_ledge.start()
 
 script sc_pf_dropship_village():
-    sleep_until_timeout(pf_dropship_village.reached(), 20)  # open value, ours
+    sleep_until_timeout(pf_dropship_village.reached(), 50)  # open value, ours
     pf_dropship_village.start()
     while true:
         sleep_until(pf_dropship_village.back())  # dead 120 s (open value, ours); monitored: no player in its volume

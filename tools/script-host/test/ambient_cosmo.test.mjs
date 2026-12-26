@@ -13,7 +13,7 @@ import { findBullshcript, loadBullshcript } from "../src/bullshcript.mjs";
 import { IncidentTable } from "../src/incidents.mjs";
 import { ScriptSet, synthesiseLifetimeBinders } from "../src/scripts.mjs";
 import { ActivitySession, bundlesPathFor, readBundlesFile } from "../src/session.mjs";
-import { AMBIENT_WORLDS, RETURN, WAIT, beaconsOf, groupsOf } from "../tools/story-gen/ambient.mjs";
+import { AMBIENT_WORLDS, APART, RETURN, WAIT, beaconsOf, groupsOf } from "../tools/story-gen/ambient.mjs";
 
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../ps4/scripts/56578");
 
@@ -50,14 +50,15 @@ for (const world of Object.keys(AMBIENT_WORLDS)) {
     const { scripts } = synthesiseLifetimeBinders(ScriptSet.fromDir(bs.api, resolve(SCRIPTS, world)), bundles);
     let checked = 0;
     for (const tag of bundles.bundles ?? bundles) {
-      const { groups } = groupsOf(tag);
+      const { groups } = groupsOf(tag, world);
       if (!groups.length) continue;
       const names = new Set(groups.flatMap((g) => (g.single ? ["_squad"] : Array.from({ length: g.squads }, (_, i) => `_squad[${i}]`)).map((m) => `${g.name}.${m}`)));
       const want = tag.rows.filter((r) => names.has(r.name)).map((r) => r.typeIndex).sort((a, b) => a - b);
       const { messages, step } = await run(world, bs, bundles, scripts, tag.bundle);
       const where = `bundle 0x${(tag.bundle >>> 0).toString(16)}`;
       assert.deepEqual(step(WAIT - 1), [], `${where}: none before the wait is over`);
-      assert.deepEqual(ids(step(RETURN + 60)), want, where);
+      // A transport whose game never answers goes on after its longest waits, one of an area's after the other.
+      assert.deepEqual(ids(step(RETURN + 60 + APART * groups.filter((g) => g.ship).length)), want, where);
       assert.deepEqual(messages.find((m) => m.type === "ready").unresolved, [], where);
       // The posts only: what a player uses at one is the patrol's own (patrol_*, ambient.mjs BEACONS).
       const posts = new Set(tag.rows.filter((r) => /^patrol_beacons\[\d+\]$/.test(r.name)).map((r) => r.typeIndex));
@@ -82,4 +83,60 @@ it("places a region 48 group again only after the client reported it dead", { sk
   }
   assert.deepEqual(step(RETURN - 10), [], "not before the whole wait");
   assert.deepEqual(ids(step(20)), ids(first));
+});
+
+// The settings our servers have for a public area's run (ps4/hosting/sessions/base.env, ambient_sidecar_env).
+const SHIPS_ON = ["CARRIERS", "ABILITIES", "NAMED_SQUADS", "SQUAD_LEAVES", "MEMBER_STATES"].map((k) => `D1_AH_SCRIPTS_${k}`);
+
+it("a Skiff flies in, lets its squad out, flies off and is taken away, and comes again", { skip: skipFor("ambient_cosmo") }, async (t) => {
+  const before = SHIPS_ON.map((k) => [k, process.env[k]]);
+  t.after(() => before.forEach(([k, v]) => (v === undefined ? delete process.env[k] : (process.env[k] = v))));
+  for (const k of SHIPS_ON) process.env[k] = "1";
+  const world = "ambient_cosmo";
+  const bs = await loadBullshcript();
+  const bundles = readBundlesFile(bundlesPathFor(world));
+  const { scripts } = synthesiseLifetimeBinders(ScriptSet.fromDir(bs.api, resolve(SCRIPTS, world)), bundles);
+  const bundle = 0xd7f68da0;
+  const tag = (bundles.bundles ?? bundles).find((b) => b.bundle >>> 0 === bundle);
+  const row = (name) => tag.rows.find((r) => r.name === `amb_dropship_crashedship_1.${name}`).typeIndex;
+  const [ship, squad] = [row("_dropship_squad__pilot"), row("_squad[0]")];
+  const { session, messages, step } = await run(world, bs, bundles, scripts, bundle);
+  // What went out for the ship and its squad since the last look.
+  let seen = 0;
+  const news = () => {
+    const out = messages.slice(seen).filter((m) => m.type === "rows").flatMap((m) => m.changes)
+      .filter((c) => (c.kind === "actor" && c.item.typeIndex === ship) || (c.kind === "squad" && c.item.typeIndex === squad && c.state.bodies > 0));
+    seen = messages.length;
+    return out;
+  };
+  const say = (msg) => messages.push(...session.handle({ bundle, type_index: ship, ...msg }));
+  const landed = (generation, cookie, pc) => say({ type: "actor_state", generation, cookie, pc, heartbeat: 1, failed: false });
+  const orders = (c) => c.state.commandScript.atoms.map((a) => a.atom);
+  step(WAIT + 1);
+  for (const trip of [1, 2]) {
+    const came = news().at(-1).state;
+    assert.deepEqual([came.placed, came.incarnation ?? 1, came.drop], [true, trip, undefined], "it is there, with nothing let out");
+    assert.deepEqual(orders({ state: came }), ["snap_to", "ability", "move_to", "set_channel"]);
+    step(5);
+    assert.deepEqual(news(), [], "nobody comes out of it while it flies");
+    landed(trip, came.commandScript.cookie, 4);
+    step(1);
+    const out = news();
+    assert.deepEqual(out.filter((c) => c.kind === "squad").map((c) => c.state.spawnMode), [3], "the squad is carried");
+    const { drop } = out.findLast((c) => c.kind === "actor").state;
+    assert.deepEqual([drop.id, drop.squads.map((s) => s.typeIndex)], [1, [squad]]);
+    say({ type: "actor_drop_ack", drop_id: 1, in_progress: true });
+    say({ type: "actor_drop_ack", drop_id: 1, in_progress: false });
+    step(6);
+    const goes = news();
+    assert.deepEqual(goes.filter((c) => c.kind === "squad").map((c) => c.state.spawnMode), [2], "and then on its own");
+    assert.deepEqual(orders(goes.at(-1)), ["set_channel", "move_to", "move_to", "ability"]);
+    landed(trip, goes.at(-1).state.commandScript.cookie, 4);
+    step(3);
+    assert.equal(news().at(-1).state.placed, false, "the ship is gone");
+    for (const count of [3, 0]) say({ type: "squad_alive", type_index: squad, count });
+    step(RETURN - 5);
+    assert.deepEqual(news(), []);
+    step(6);
+  }
 });

@@ -71,6 +71,7 @@ class Squad(Row):
         self.wave, self.placed_at, self.count, self.reported, self.zero_since, self.placed = 0, None, 0, False, None, False
         self.place_tick = 0
         self.bodies = 0     # what the script asked for, 0: the stand-in's
+        self.spawn_mode = 0     # how it comes: 0 placed by itself, CARRIED, LET_GO (Actor.m_drop_squad)
 
     def _send(self):
         st = {'wave': self.wave, 'placedAt': self.placed_at}
@@ -86,7 +87,7 @@ class Squad(Row):
             st['task'], st['taskInfluencer'] = self.d_task
         elif self.row is not None and self.placed_at is not None and getattr(self, 'objective', None):
             # an objective without a task leaves the squad standing where it was placed
-            known = self.rt.table_task(self.bundle, self.row[1], self.objective['typeIndex']) if self.objective['bundle'] == self.bundle else None
+            known = self.rt.table_task(self.bundle, self.row[1], self.objective['typeIndex'], bool(self.spawn_mode)) if self.objective['bundle'] == self.bundle else None
             if known:
                 st['task'], st['taskInfluencer'] = known[:2]
             if not getattr(self, 't_logged', False):
@@ -96,6 +97,8 @@ class Squad(Row):
         # bodies per cell are not in content, so a STAND-IN: D1_SCRIPTHOST_BODIES (default 3) shared over the cells, at
         # least 1 each ([1, 1] for 2 cells, [3] for 1).
         n = self.bodies or int(os.environ.get('D1_SCRIPTHOST_BODIES', '3'))
+        if self.spawn_mode and self.placed_at is not None:
+            st['spawnMode'] = self.spawn_mode
         if knob('D1S_LAB_NO_SPAWN') == '1':
             n = 0          # LAB ONLY (lab.json): placed with no one, to walk a strike's phases without enemies
         if self.placed_at is not None and n > 0:
@@ -126,7 +129,10 @@ class Squad(Row):
 
     def m_place(self, bodies=0, *_):
         # Ours: a script may say how many bodies its squad has (over its cells, at least one each); content does not (see _send).
-        self.bodies = int(bodies)
+        self.bodies, self.spawn_mode = int(bodies), 0
+        self._place()
+
+    def _place(self):
         if self.placed:
             self.wave += 1
         self.placed, self.placed_at, self.reported, self.zero_since, self.count = True, self.rt.now, False, None, 0
@@ -288,6 +294,10 @@ class Squad(Row):
         return None
 
 
+CARRIED, LET_GO = 3, 2
+DROP_PATIENCE = 12      # s: a drop the client never finishes lets its squads go, and it makes the bodies itself
+
+
 class Actor(Row):
     """A squad's named member (`sq_x__captain`, a dropship's `sq_x__pilot`). Alive while its squad is: the client reports
     members through their squad's live count, and its own state as `actor_state`.
@@ -299,7 +309,11 @@ class Actor(Row):
     - a command script (orders: snap_to / move_to a path marker, sleep, set_channel, ...), which the client loads when its
       cookie is new and runs order by order, reporting the current order back (actor_state `pc`, the order count once the
       script ended);
-    - enabled: off, the client removes the unit (0x1bcd60 -> 0x1bcae0): how a dropship leaves after its flight."""
+    - enabled: off, the client removes the unit (0x1bcd60 -> 0x1bcae0): how a dropship leaves after its flight.
+
+    What it brings (drop_squad) goes as in tools/script-host/src/carriers.mjs, D1_AH_SCRIPTS_CARRIERS: the squad is placed as
+    a carried one, which the client makes no body of by itself, and the member's row names it with the drop's number. The client
+    says when the drop is done; the squad is then on its own."""
 
     def __init__(self, *a):
         super().__init__(*a)
@@ -310,6 +324,8 @@ class Actor(Row):
         self.script = None
         self.cookie = 0
         self.state = None          # the client's last report: (incarnation, cookie, pc, failed)
+        self.drop, self.drop_tick = None, 0     # what it was told to put down: {'id', 'squads': [Squad]}, open until the client is done
+        self.dropping = False
 
     def _squad(self):
         if self.squad is None:
@@ -329,10 +345,70 @@ class Actor(Row):
         return s.m_was_reported_alive() if s else False
 
     def m_place(self, *_):
-        self.emit({'placed': True, 'incarnation': 1})
+        """Its unit: a new one each time."""
+        self.incarnation += 1
+        self.enabled, self.state, self.script, self.drop, self.dropping = True, None, None, None, False
+        self._send()
+
+    def m_remove(self, *_):
+        """Take its unit away."""
+        if self.enabled:
+            self.let_go()
+            self.enabled = False
+            self.emit({'placed': False, 'incarnation': self.incarnation})
+
+    def m_get_command_script_state(self, *_):
+        st, n = self.state, len((self.script or {}).get('atoms', []))
+        # A ship that flies off is taken away by the client before its last order is over: "failed", as for a unit that died.
+        done = not self.script or (st is not None and st[1] == self.cookie and (st[2] >= n or st[3]))
+        return 'done' if done or not self.enabled else 'executing'
+
+    def m_drop_squad(self, squad=None, *_):
+        """Put `squad` down where the unit is. Several in one tick are one drop: the client takes a drop by its number."""
+        if not isinstance(squad, Squad) or squad.row is None:
+            self.rt.log(f'{self.name}: drop_squad({squad!r}): not a squad with a row')
+            return
+        if self.drop is None or self.drop_tick != self.rt.tick:
+            self.let_go()
+            self.drop = {'id': (self.drop or {'id': 0})['id'] + 1, 'squads': []}
+        self.drop['squads'].append(squad)
+        self.drop_tick, self.dropping = self.rt.tick, True
+        squad.bodies, squad.spawn_mode = 0, CARRIED
+        squad._place()
+        self.rt.log(f'{self.name}: drop {self.drop["id"]}: {squad.name}')
+        # only the whole list goes out
+        part = lambda c: c['item'] == self.ref() and (c['state'].get('drop') or {}).get('id') == self.drop['id']
+        self.rt.changes = [c for c in self.rt.changes if not part(c)]
+        self._send()
+        self.rt.carriers.add(self)
+
+    def m_is_dropping(self, *_):
+        return self.dropping
+
+    def drop_ack(self, number, in_progress):
+        if self.dropping and self.drop['id'] == number and not in_progress:
+            self.rt.log(f'{self.name}: drop {number} is done')
+            self.let_go()
+
+    def drop_overdue(self):
+        if self.dropping and self.rt.tick - self.drop_tick > DROP_PATIENCE * self.rt.tick_hz:
+            self.rt.log(f'{self.name}: drop {self.drop["id"]} not finished in {DROP_PATIENCE} s: its squads come by themselves')
+            self.let_go()
+
+    def let_go(self):
+        if not self.dropping:
+            return
+        self.dropping = False
+        self.rt.carriers.discard(self)
+        for s in self.drop['squads']:
+            if s.spawn_mode == CARRIED:
+                s.spawn_mode = LET_GO
+                s._send()
 
     def _send(self):
         st = {'placed': True, 'incarnation': self.incarnation, 'enabled': self.enabled}
+        if self.drop is not None:
+            st['drop'] = {'id': self.drop['id'], 'squads': [s.ref() for s in self.drop['squads']]}
         if self.placement is not None:
             st['placement'] = self.placement
         if self.script is not None:
@@ -453,7 +529,8 @@ class CommandScript(Native):
     """A command script under construction (`cs = command_script()`, or a call of a declared `command_script`), BullShcript's command_script orders as the 56578
     atoms (#1152): `cs.snap_to(path, marker)`, `cs.move_to(path, marker)`,
     `cs.follow_path(path)` (move_to every marker after the first, from content), `cs.sleep(seconds)`,
-    `cs.scripted_sequence(name)`, `cs.set_channel_scalar(channel, value...)`, `cs.face(target, marker)`.
+    `cs.scripted_sequence(name)`, `cs.set_channel_scalar(channel, value...)`, `cs.face(target, marker)`,
+    `cs.ability(name, argument)`.
     A member runs it with `member.execute(cs)`; `member.script_done(cs)` is the client's report of its end."""
 
     def __init__(self, rt):
@@ -501,6 +578,10 @@ class CommandScript(Native):
 
     def m_sleep(self, seconds=0, *_):
         self.atoms.append({'atom': 'sleep', 'seconds': float(seconds)})
+
+    def m_ability(self, name=None, argument=None, *_):
+        number = lambda v: v if isinstance(v, int) else int(v, 16) if str(v).lower().startswith('0x') else fnv1(str(v))
+        self.atoms.append({'atom': 'ability', 'name': number(name), 'argument': number(argument), 'slot': -1, '_name': f'{name}, {argument}'})
 
     def m_scripted_sequence(self, name=None, *_):
         h = name if isinstance(name, int) else fnv1(str(name))
@@ -993,5 +1074,5 @@ TYPES = {
     'device': Object, 'player_monitor': PlayerMonitor, 'nav_point': NavPoint, 'location': NavPoint,
     'object_filter': ObjectFilter, 'action_point': RefOnly, 'firing_area': RefOnly, 'squad_group': RefOnly,
     'trigger_group': RefOnly, 'activity_flag': ActivityFlag, 'encounter': RefOnly, 'scoreboard': RefOnly,
-    'passenger': Passenger, 'control_path': ControlPath, 'loot': Loot,
+    'passenger': Passenger, 'control_path': ControlPath, 'control_point_set': ControlPath, 'loot': Loot,
 }

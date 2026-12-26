@@ -23,6 +23,47 @@ export const AMBIENT_WORLDS = {
   ambient_cosmo_plaguelands: "the Plaguelands",
 };
 
+// The groups a transport brings, by world, bundle and name: `<group>._dropship_squad` with its `__pilot`, mostly with a way in
+// and one out (`_dropship_entry_path`, `_dropship_exit_path`). Read from the content: which transport the squad is, and the
+// last marker of each way (0: one place only, over which the transport stands).
+const [SKIFF, HARVESTER, TOMB_SHIP, CLOUD] = ["skiff", "harvester", "tomb_ship", "cloud"];
+const by = (transport, ways) => Object.fromEntries(Object.entries(ways).map(([g, [enter, exit]]) => [g, { transport, enter, exit }]));
+const clouds = (...groups) => by(CLOUD, Object.fromEntries(groups.map((g) => [g, [0, 0]])));
+const SHIPS = {
+  ambient_cosmo: by(SKIFF, {
+    amb_dropship_crashedship_1: [1, 1], amb_dropship_hangar_1: [1, 1], amb_dropship_shack_1: [1, 1],
+    amb_dropship_crossroads: [2, 1], amb_dropship_patrol_tank_yard: [4, 1],
+  }),
+  ambient_moon: {
+    ...by(SKIFF, { pf_dropship_ledge: [0, 0], pf_dropship_village: [1, 2], sp_dropship_tower: [1, 1] }),
+    ...by(TOMB_SHIP, { pf_dropship_henge: [0, 0] }),
+  },
+  ambient_venus: {
+    ...by(SKIFF, { dropship_entrance: [3, 3], dropship_outpost: [2, 1], dropship_fallen_center_hill: [7, 2], dropship_fallen_cliff_ruins: [6, 2] }),
+    ...clouds("vex_dropship_middle_support", "vex_dropship_cliff_support", "vex_dropship_gate_steps", "vexcloud_bridge_ambient",
+      "vexcloud_bridge_guardians", "vexcloud_hydra_bridge"),
+  },
+  ambient_mars: {
+    ...by(HARVESTER, {
+      pf_encounter_dropship_bunker: [2, 3], pf_dropship_cmd_a: [0, 0], pf_dropship_cmd_c: [0, 0], pf_dropship_dunes_cabal: [0, 0],
+      pf_dropship_trenchmid: [0, 0], sp_dropship_grotto: [0, 0], sp_dropship_lz_east: [0, 0], sp_dropship_lz_path: [0, 0], sp_dropship_lz_west: [0, 0],
+    }),
+    ...clouds("cloud_d_dropship_encounter", "pf_cloud_dunes_vex", "pf_cloud_pressure_a", "pf_cloud_pressure_b", "pf_cloud_pressure_c",
+      "scp_vexcloud_gate"),
+  },
+};
+// The way a ship comes and goes by itself, before and after its path: the "dropship" ability's names, as the 56578 reference
+// gives them to a Skiff over a path (the accelerator's west ship, the landing's), to one with a single place (the
+// accelerator's second east ship) and to a Hive ship (moon_ship.mjs). A Harvester's own content has the same names as a Skiff's.
+const MOVES = {
+  [SKIFF]: { path: ["enter_45", "exit_25"], place: ["enter_45_stop", "0x63C56F3B"], doors: true },
+  [TOMB_SHIP]: { place: ["enter_1", "exit_1"] },
+  [HARVESTER]: { path: ["enter_45", "exit_25"], place: ["enter_45_stop", "0x63C56F3B"] },
+};
+export const FLIGHT = 40; // open value (ours): the longest wait for a ship's orders to end; the longest way is 18 s
+export const DROP = 12; // open value (ours, carriers.mjs): the longest wait for a transport to let its squad out
+export const APART = 15; // open value (ours): each of an area's transports waits this much longer than the one before
+
 // Groups that are not ordinary enemies, by their own names. First match wins.
 const EXCLUDED = [
   [/strike/, "strike"],
@@ -35,7 +76,7 @@ const EXCLUDED = [
 ];
 
 // A bundle's groups: {squads in index order, objective, monitor}, and what was left out.
-export function groupsOf(bundle) {
+export function groupsOf(bundle, world) {
   const names = new Set(bundle.rows.map((r) => r.name));
   const hashes = new Set(bundle.rows.map((r) => r.nameHash));
   const prefixes = new Map(); // prefix -> squad rows
@@ -61,7 +102,8 @@ export function groupsOf(bundle) {
     if (!single && !squads.every((_, i) => squads.includes(`_squad[${i}]`))) throw new Error(`${name}: gap in _squad`);
     if (!/^\w+$/.test(name)) throw new Error(`${name}: not an identifier`);
     const watched = names.has(`${name}._player_monitor`) && names.has(`${name}._trigger_volume`);
-    groups.push({ name, squads: squads.length, single, watched, others: members.length - squads.length });
+    const ship = members.includes("_dropship_squad") ? SHIPS[world]?.[name] : undefined;
+    groups.push({ name, squads: squads.length, single, watched, ship, transport: members.includes("_dropship_squad"), others: members.length - squads.length - (ship ? 1 : 0) });
   }
   return { groups, excluded, loose };
 }
@@ -73,10 +115,56 @@ export function beaconsOf(bundle) {
   return found.length;
 }
 
-const kind = (world, g) => `${world}_group_${g.single ? "single" : g.squads}${g.watched ? "" : "_unwatched"}`;
+const way = ({ transport, enter, exit }) => (transport === CLOUD ? "" : enter || exit ? `_${enter}_${exit}` : "_place");
+const kind = (world, g) => `${world}_group_${g.single ? "single" : g.squads}${g.watched ? "" : "_unwatched"}${g.ship ? `_${g.ship.transport}${way(g.ship)}` : ""}`;
 
 const HEAD = (file) => `${HDR}#\n# ${file}\n#\n`;
 const LABELS = `Generated (tools/script-host/tools/story-gen/ambient.mjs). Row: the names, groups and squad counts. Inferred from the row names: a group's squads take its objective and its monitor opens it. Ours: place on a player or after ${WAIT} s, and again once the whole group has been dead ${RETURN} s (a group with a monitor row: and no player is in its volume). Open: both numbers. Not Bungie's script.`;
+
+// A group's transport: its rows, and start(), which returns when it is gone.
+function shipText(g) {
+  const { transport, enter, exit } = g.ship;
+  const drop = (squad) => `_dropship_squad__pilot.drop_squad(${squad})`;
+  const wait = `sleep_until_timeout(not _dropship_squad__pilot.is_dropping(), ${DROP})`;
+  if (transport === CLOUD) {
+    return { rows: "squad_member _dropship_squad__pilot\n", text: `
+# A Vex cloud: it stands, lets one squad out after the other, and goes.
+def start():
+    _dropship_squad__pilot.place()
+    sleep(1)
+${g.single ? `    ${drop("_squad")}\n    ${wait}` : `    for sq in _squad:\n        ${drop("sq")}\n        ${wait}`}
+    sleep(1)
+    _dropship_squad__pilot.remove()
+` };
+  }
+  const { path: over, place, doors } = MOVES[transport];
+  const [comes, goes] = enter || exit ? over : place;
+  const hops = (set, from, last, stop) => Array.from({ length: Math.max(0, last - from + 1) }, (_, i) => `    move_to(${set}, ${from + i}, ${stop && from + i === last})\n`).join("");
+  return { rows: "squad_member _dropship_squad__pilot\ncontrol_point_set _dropship_entry_path\ncontrol_point_set _dropship_exit_path\n", text: `
+command_script cs_ship_comes():
+    snap_to(_dropship_entry_path, 0)
+${comes ? `    ability("dropship", "${comes}")\n` : ""}${hops("_dropship_entry_path", 1, enter, true)}${doors ? '    set_channel_scalar("doors", 1)\n' : ""}
+command_script cs_ship_goes():
+${doors ? '    set_channel_scalar("doors", 0)\n' : ""}${hops("_dropship_exit_path", 0, exit, false)}${goes ? `    ability("dropship", "${goes}")\n` : ""}
+def ship_is_flying():
+    return _dropship_squad__pilot.get_command_script_state() == e_command_script_state.executing
+
+# The ship flies in, lets the squads out all at once and flies off.
+def start():
+    _dropship_squad__pilot.place()
+    _dropship_squad__pilot.execute(cs_ship_comes())
+    sleep(2)
+    sleep_until_timeout(not ship_is_flying(), ${FLIGHT})
+${g.single ? `    ${drop("_squad")}` : `    for sq in _squad:\n        ${drop("sq")}`}
+    sleep(2)
+    ${wait}
+    sleep(2)
+    _dropship_squad__pilot.execute(cs_ship_goes())
+    sleep(2)
+    sleep_until_timeout(not ship_is_flying(), ${FLIGHT})
+    _dropship_squad__pilot.remove()
+` };
+}
 
 function classText(world, g) {
   const each = (line) => (g.single ? `    ${line("_squad")}` : `    for sq in _squad:\n        ${line("sq")}`);
@@ -84,20 +172,23 @@ function classText(world, g) {
     ? `    if not _squad.held_down(${RETURN}):\n        return false`
     : `    for sq in _squad:\n        if not sq.held_down(${RETURN}):\n            return false`;
   const cls = kind(world, g);
-  return `${HEAD(`es\\${world}\\${cls}.esu`)}${comment(`One ambient squad group (rows <group>._squad, ._objective${g.watched ? ", ._trigger_volume, ._player_monitor" : "; no monitor row"}). ${LABELS}`)}
+  const ship = g.ship && shipText(g);
+  const start = ship?.text ?? `
+def start():
+${each((s) => `${s}.place()`)}
+`;
+  const what = ship ? ` Its transport brings it (._dropship_squad, its pilot${ship.rows.includes("_path") ? ", ._dropship_entry_path, ._dropship_exit_path" : ""}); which one it is and the markers of its ways are the content's, the seconds and the longest waits (${FLIGHT} s for a flight, ${DROP} s for the drop) are ours: open values.` : "";
+  return `${HEAD(`es\\${world}\\${cls}.esu`)}${comment(`One ambient squad group (rows <group>._squad, ._objective${g.watched ? ", ._trigger_volume, ._player_monitor" : "; no monitor row"}).${what} ${LABELS}`)}
 
 ${g.single ? "squad _squad" : `static_array<squad, ${g.squads}> _squad`}
 objective _objective
-${g.watched ? "trigger_volume _trigger_volume\nplayer_monitor _player_monitor bind(_trigger_volume)\n" : ""}
+${g.watched ? "trigger_volume _trigger_volume\nplayer_monitor _player_monitor bind(_trigger_volume)\n" : ""}${ship?.rows ?? ""}
 def arm():
 ${each((s) => `${s}.set_objective(_objective)`)}
 
 def reached():
     return ${g.watched ? "_player_monitor.test_any_inside()" : "false"}
-
-def start():
-${each((s) => `${s}.place()`)}
-
+${start}
 def back():
 ${dead}
     return ${g.watched ? "not reached()" : "true"}
@@ -115,8 +206,10 @@ const BEACONS = "The beacons are there from the start, as the original's were in
 
 function bundleText(world, place, id, groups, regions, beacons) {
   const hex = id.toString(16).padStart(8, "0");
+  const ships = groups.filter((g) => g.ship);
+  const wait = (g) => WAIT + APART * Math.max(0, ships.indexOf(g));
   const scripts = groups.map((g) => `script sc_${g.name}():
-    sleep_until_timeout(${g.name}.reached(), ${WAIT})  # open value, ours
+    sleep_until_timeout(${g.name}.reached(), ${wait(g)})  # open value, ours
     ${g.name}.start()
     while true:
         sleep_until(${g.name}.back())  # dead ${RETURN} s (open value, ours); monitored: no player in its volume
@@ -166,6 +259,9 @@ function readme(world, place, bundles) {
   const out = bundles.flatMap((b) => b.excluded.map((x) => `| ${b.regions.join(", ")} | ${x.name} | ${x.squads} | ${x.why} |`));
   const loose = bundles.reduce((n, b) => n + b.loose, 0);
   const others = bundles.reduce((n, b) => n + b.groups.reduce((m, g) => m + g.others, 0), 0);
+  const all = bundles.flatMap((b) => b.groups);
+  const ships = all.filter((g) => g.ship).map((g) => g.name);
+  const unwritten = all.filter((g) => !g.ship && g.transport).map((g) => g.name);
   return `<!-- SPDX-FileCopyrightText: Copyright 2026 Destiny 1 Preservation Project -->
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # ${world}
@@ -184,7 +280,9 @@ ${unlisted(world, bundles)}
 | ${WAIT} and ${RETURN} seconds (no row names a count or a time; the \`_respawn_timer\` rows carry no value) | open value (ours) |
 | The patrol beacons (\`patrol_beacons[..]\`), there from the start | row; the original created them so in recorded missions of these areas |
 | A beacon's terminal, what a player uses at the post | not here: the patrol's own world has it (\`patrol_*\`) |
-| Firing areas, squad groups, dropships and their paths, respawn timer rows | not written |
+${ships.length ? `| Which groups a transport brings (${ships.join(", ")}), and its way in and out | row and content (\`_dropship_squad\`, \`_dropship_entry_path\`, \`_dropship_exit_path\`) |
+| When it comes (as any group does, each transport of an area ${APART} seconds after the one before when nobody is near), how long it waits | ours |
+` : ""}| Firing areas, squad groups, ${unwritten.length ? `the transports of ${unwritten.join(", ")}` : "other dropships"}, respawn timer rows | not written |
 
 The return needs the client's own squad reports (\`held_down\`): the activity host passes each member's udt 6 squad and
 monitor counts to the instance's ambient run.
@@ -224,7 +322,7 @@ export function ambient() {
     for (const b of j.bundles) {
       const id = b.bundle >>> 0;
       const regions = j.slices.filter((s) => s.bundles.some((x) => x >>> 0 === id)).map((s) => s.slice_set);
-      const found = { ...groupsOf(b), beacons: beaconsOf(b), regions, hex: id.toString(16).padStart(8, "0") };
+      const found = { ...groupsOf(b, world), beacons: beaconsOf(b), regions, hex: id.toString(16).padStart(8, "0") };
       if (!found.groups.length && !found.excluded.length && !found.loose) continue;
       bundles.push(found);
       if (!found.groups.length) continue;

@@ -58,6 +58,7 @@ class Runtime:
         self.end_at, self.ended, self.completed = None, False, False
         self.root = None
         self.phases, self.phase_now = [], None
+        self.carriers = set()            # members whose drop is not done (natives.Actor.m_drop_squad)
         self.active, self.tables = None, None   # the host's active bundles; the order tables, read at first use
         self.activity, self.loot_ids, self.nav_places = '', {}, {}
 
@@ -231,14 +232,16 @@ class Runtime:
         n = self.by_name.get((bundle, name))
         return n if (n is not None and (cls is None or isinstance(n, cls))) else None
 
-    def table_task(self, bundle, squad, objective):
+    def table_task(self, bundle, squad, objective, dropped=False):
         """(task, influencer) for a squad its script gave an objective but no task, from the project's committed tables of
         row indices, as tools/script-host/src/default_task.mjs reads them: known-orders.tsv (D1_SCRIPTS_KNOWN_ORDERS=1,
         recorded from the original), then nearest-orders.tsv (D1_SCRIPTS_NEAREST_ORDERS=1, ours). Both leave out two ambient
         bundles, 0x8CC31436, whose rows differ between worlds (on Venus, the Ishtar Commons), and 0x8A6309EE (Mars region
         128): with the second table on, a squad of a public area or a patrol in neither takes its objective's first task (never in a mission). OURS, a stand-in: the recorded orders of the ambient squads
         are the first task 178 times in 289, and the nearest one no more often. None: no table has it, or the world's
-        content (WORLD.orders.json) does not give the task's influencer."""
+        content (WORLD.orders.json) does not give the task's influencer.
+        dropped: a squad a ship or a cloud let out takes the first task as well, or it stands where it came down (OURS: 13 of
+        the 16 such squads with a recorded order have that one)."""
         if self.tables is None:
             self.tables = []
             for on, name in (('D1_SCRIPTS_KNOWN_ORDERS', 'known-orders.tsv'), ('D1_SCRIPTS_NEAREST_ORDERS', 'nearest-orders.tsv')):
@@ -255,6 +258,8 @@ class Runtime:
             task = table.get((bundle, squad, objective))
             if task is not None:
                 return (task, tasks[task]['influencer'], name) if 0 <= task < len(tasks) else None
+        if dropped and tasks:
+            return 0, tasks[0]['influencer'], "the objective's first: it was dropped"
         if self.tables[1][1] and (not self.phases or self.patrol) and bundle not in self.tabled and tasks:
             return 0, tasks[0]['influencer'], "the objective's first: its area is in no table"
         return None
@@ -514,6 +519,8 @@ class Runtime:
     def run_tick(self):
         self.lab_place()
         self.lab_live()
+        for n in list(self.carriers):
+            n.drop_overdue()
         for t in list(self.threads):
             if not t.finished and self.ready_to_run(t):
                 self.step(t)
@@ -547,6 +554,8 @@ class Runtime:
             return Utilities(self, name)
         if name == 'e_activity_lifetime_state':
             return Enum(name, N.LIFETIME)
+        if name == 'e_command_script_state':
+            return Enum(name, {'executing': 'executing'})
         if name in ('true', 'false'):
             return name == 'true'
         f = getattr(self, 'g_' + name, None)
@@ -773,6 +782,11 @@ class Runtime:
             if isinstance(n, N.Actor):
                 n.report(int(msg.get('generation', -1)), int(msg.get('cookie', -1)), int(msg.get('pc', -1)),
                          bool(msg.get('failed', False)))
+        elif t == 'actor_drop_ack':
+            # What a named member's unit was told to put down (udt 6 kind 2, B +0x30 and +0x34): it took that drop, or is done.
+            n = self.natives.get((msg['bundle'], 2, msg.get('type_index', msg.get('typeIndex'))))
+            if isinstance(n, N.Actor):
+                n.drop_ack(int(msg.get('drop_id', 0)), bool(msg.get('in_progress')))
         elif t == 'passenger_state':
             # a passenger seat's state as the client committed it (udt 6 kind 0x25): the generation, who rides.
             n = self.natives.get((msg['bundle'], 37, msg.get('type_index', msg.get('typeIndex'))))

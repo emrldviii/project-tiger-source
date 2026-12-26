@@ -1196,6 +1196,9 @@ pub struct RowEncoders {
     /// `D1_AH_SCRIPTS_SQUAD_GENERATION=1`: a squad's kill, removal and new placement reach the client as a new generation, see
     /// [`SquadWire`], and the client's own counts go to the scripts. Off, the generation is the script's wave number plus one.
     squad_generation: bool,
+    /// `D1_AH_SCRIPTS_CARRIERS=1` in a public area's run: its ships and clouds bring their squads (what a member carries, and
+    /// that a squad is carried), without the rest of the generations.
+    carriers: bool,
     /// `D1_AH_SCRIPTS_HOP_ONS=1`: hop-on rows and the filters they read go out, timer rows too, and the client's report of a
     /// hop-on goes to the scripts.
     hop_ons: bool,
@@ -1260,6 +1263,17 @@ pub fn rows_sidecar_env(activities: Option<&str>, activity: u32) -> Vec<(String,
     ROW_SETTINGS.iter().map(|k| ((*k).to_owned(), String::new())).collect()
 }
 
+/// `D1_AH_SCRIPTS_CARRIERS` (only `1` is on), for the public areas' runs: `D1_AH_SCRIPTS_ROWS_ACTIVITIES` names activities only.
+pub fn carriers_knob() -> bool {
+    knob("D1_AH_SCRIPTS_CARRIERS")
+}
+
+/// [`rows_sidecar_env`] of a public area's run: what its ships need stays as it is set.
+pub fn ambient_sidecar_env(activities: Option<&str>, activity: u32) -> Vec<(String, String)> {
+    let ships = ["D1_AH_SCRIPTS_ABILITIES", "D1_AH_SCRIPTS_CARRIERS"];
+    rows_sidecar_env(activities, activity).into_iter().filter(|(k, _)| !ships.contains(&k.as_str())).collect()
+}
+
 impl Default for RowEncoders {
     fn default() -> Self {
         Self::new()
@@ -1279,6 +1293,7 @@ impl RowEncoders {
             object_countdown: object_countdown_knob(),
             countdown_wanted: object_countdown_knob(),
             squad_generation: knob("D1_AH_SCRIPTS_SQUAD_GENERATION"),
+            carriers: false,
             hop_ons: knob("D1_AH_SCRIPTS_HOP_ONS"),
             hard_wipe: false,
             rows_wanted: (knob("D1_AH_SCRIPTS_SQUAD_GENERATION"), knob("D1_AH_SCRIPTS_HOP_ONS")),
@@ -1325,6 +1340,16 @@ impl RowEncoders {
         self.squad_generation
     }
 
+    /// This is a public area's run ([`carriers_knob`]).
+    pub fn set_carriers(&mut self, on: bool) {
+        self.carriers = on;
+    }
+
+    /// What a member carries goes out, and the client's word on it goes to the scripts.
+    pub fn carries(&self) -> bool {
+        self.squad_generation || self.carriers
+    }
+
     /// Whether the hard wipe runs in this activity.
     pub fn set_hard_wipe(&mut self, on: bool) {
         self.hard_wipe = on;
@@ -1346,7 +1371,7 @@ impl RowEncoders {
     /// A squad's kill() and remove(), a named member's removal: in every activity once `D1_AH_SCRIPTS_SQUAD_GENERATION` is
     /// on. Outside `D1_AH_SCRIPTS_ROWS_ACTIVITIES` nothing else of the generations goes with them.
     fn leaves(&self) -> bool {
-        self.squad_generation || self.rows_wanted.0
+        self.carries() || self.rows_wanted.0
     }
 
     /// `D1_AH_SCRIPTS_HOP_ONS`: the env knob is read once in `new`; this replaces it.
@@ -1503,8 +1528,9 @@ impl RowEncoders {
 
     /// [`Self::note_fields`], with the fields that go out only with the row knobs ([`Self::rows`]).
     fn note_fields_rows(&mut self, kind: &str, state: &Value, encoded: &[&str], with_rows: &[&str]) {
-        let rows = self.rows();
-        let known: Vec<&str> = encoded.iter().chain(with_rows.iter().filter(|_| rows)).copied().collect();
+        let (rows, carries) = (self.rows(), self.carries());
+        let sent = |k: &&&str| rows || (carries && [SPAWN_MODE, "drop"].contains(*k));
+        let known: Vec<&str> = encoded.iter().chain(with_rows.iter().filter(sent)).copied().collect();
         self.note_fields(kind, state, &known);
     }
 
@@ -1653,7 +1679,11 @@ impl RowEncoders {
                     }
                     if all {
                         put_u32(&mut image, 0x60, wire.binding);
+                    }
+                    if self.carries() {
                         image[0x75] = spawn_mode(state);
+                    }
+                    if all {
                         // Another squad this one's members put down (Acolytes and their Eyes): which, and the drop's number.
                         let drop = state.get("drop").filter(|d| !d.is_null());
                         put_ref(&mut image, 0x58, drop.and_then(|d| d.get("squads")?.get(0)).and_then(map));
@@ -2045,7 +2075,7 @@ impl RowEncoders {
                 let incarnation = state.get("incarnation").and_then(Value::as_u64).unwrap_or(1).clamp(1, 0x7FFF_FFFF) as u32;
                 let mut wire = None;
                 if self.leaves() && (placed || self.actors.contains_key(&key)) {
-                    let quiet = !self.squad_generation;
+                    let quiet = !self.carries();
                     let killed = state.get("kill").and_then(|k| k.get("epoch")).and_then(Value::as_u64).unwrap_or(0);
                     let w = self.actors.entry(key).or_insert(ActorWire { generation: incarnation, policy: 0, up: placed, incarnation, killed, quiet });
                     w.step(placed, incarnation, killed);
@@ -2065,19 +2095,19 @@ impl RowEncoders {
                         }
                     }
                     image[4] = w.policy as u8;
-                    if self.squad_generation {
+                    if self.carries() {
                         image[5] = spawn_mode(state);
                     }
                     image[6] = u8::from(w.up);
                     // What it carries, while it stands: how many squads (their references stay when it is gone) and the drop's number.
-                    let drop = state.get("drop").filter(|d| w.up && !d.is_null() && self.squad_generation);
+                    let drop = state.get("drop").filter(|d| w.up && !d.is_null() && self.carries());
                     let squads: Vec<MappedRef> = drop
                         .and_then(|d| d.get("squads"))
                         .and_then(Value::as_array)
                         .map(|a| a.iter().filter_map(map).take(ACTOR_DROP_SQUADS).collect())
                         .unwrap_or_default();
                     let id = drop.and_then(|d| d.get("id")).and_then(Value::as_u64).unwrap_or(0).min(0x7FFF_FFFF) as u32;
-                    if self.squad_generation {
+                    if self.carries() {
                         put_u32(&mut image, ACTOR_DROP, squads.len() as u32);
                         put_u32(&mut image, ACTOR_DROP_ID, if squads.is_empty() { 0 } else { id });
                     }
@@ -2978,6 +3008,38 @@ mod squad_generation_tests {
         assert_eq!((drops(&gone).0, drops(&gone).2, gone[6], u32_at(&gone, 0)), (0, 0, 0, Some(2)), "no drop once it is gone");
     }
 
+    /// A public area's ship, without the squad generations: two trips.
+    #[test]
+    fn a_public_areas_ship_brings_its_squad_without_the_generations() {
+        let mut e = RowEncoders::new();
+        e.set_squad_generation(false);
+        let squad = |e: &mut RowEncoders, wave: u64, mode: u64| {
+            let state = json!({"wave": wave, "roster": [3], "placedAt": 5 + wave, "spawnMode": mode});
+            let Encoded::Row(Row { a: Some((_, i)), .. }) = e.encode(KEY, "squad", &state, None, CTX, &map) else { panic!("no squad value") };
+            (u32_at(&i, 0x44).unwrap(), i[0x75], i[0x30])
+        };
+        let ship = |e: &mut RowEncoders, state: Value| {
+            let key = RowKey { group: 7, kind: KIND_ACTOR, index: 5 };
+            let Encoded::Row(r) = e.encode(key, "actor", &state, None, CTX, &map) else { panic!("no member row") };
+            r.a.map(|(_, i)| (u32_at(&i, 0).unwrap(), i[6], u32_at(&i, ACTOR_DROP).unwrap(), u32_at(&i, ACTOR_DROP_ID).unwrap()))
+        };
+        let trip = |n: u64| json!({"placed": true, "incarnation": n, "drop": {"id": 1, "squads": [{"bundle": 7, "typeId": 1, "typeIndex": 6}]}});
+        assert_eq!((squad(&mut e, 0, 3), ship(&mut e, trip(1))), ((1, 0, 3), Some((1, 1, 0, 0))), "a mission's rows stay as they are");
+        assert!(!e.carries());
+        e.reset();
+        e.set_carriers(true);
+        assert!(e.carries() && !e.squad_generation() && !e.rows());
+        assert_eq!(squad(&mut e, 0, 3), (1, 3, 3));
+        assert_eq!(ship(&mut e, trip(1)), Some((1, 1, 1, 1)));
+        assert_eq!(squad(&mut e, 0, 2), (1, 2, 3), "let go: the same generation");
+        assert_eq!(ship(&mut e, json!({"placed": false, "incarnation": 1})), Some((2, 0, 0, 0)), "it is gone");
+        let key = RowKey { group: 7, kind: KIND_ACTOR, index: 5 };
+        assert_eq!(e.actor_incarnation(&key, 1), None, "the first trip's report says nothing now");
+        assert_eq!(ship(&mut e, trip(2)), Some((3, 1, 1, 1)), "and comes again");
+        assert_eq!(e.actor_incarnation(&key, 3), Some(2));
+        assert_eq!(squad(&mut e, 1, 3), (2, 3, 3));
+    }
+
     #[test]
     fn a_member_carries_what_the_scripts_set_of_its_behaviour() {
         let key = RowKey { group: 7, kind: KIND_ACTOR, index: 4 };
@@ -3342,6 +3404,8 @@ mod tests {
     fn the_sidecar_of_another_activity_starts_without_the_row_settings() {
         assert!(rows_sidecar_env(None, 302).is_empty() && rows_sidecar_env(Some(""), 302).is_empty(), "every activity");
         assert!(rows_sidecar_env(Some("12,13"), 13).is_empty());
+        let left = |e: Vec<(String, String)>| e.into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        assert_eq!(left(ambient_sidecar_env(Some("12,13"), 302)), ["D1_AH_SCRIPTS_SQUAD_GENERATION", "D1_AH_SCRIPTS_HOP_ONS", "D1_AH_SCRIPTS_OBJECT_STATES"], "a public area keeps its ships");
         let env = rows_sidecar_env(Some("12,13"), 302);
         assert_eq!(env.len(), ROW_SETTINGS.len());
         assert!(env.iter().all(|(k, v)| k.starts_with("D1_AH_SCRIPTS_") && v.is_empty()), "{env:?}");

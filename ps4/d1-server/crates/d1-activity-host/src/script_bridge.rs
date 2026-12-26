@@ -2941,6 +2941,9 @@ struct RowReports {
     shields: HashMap<RowKey, Option<(i32, f32)>>,
     /// The events a named member's unit last reported (`HostMsg::ActorEvents`).
     events: HashMap<RowKey, ([i32; 4], u8)>,
+    /// What the log last said of a named member (incarnation, cookie, atom, failed) and of its drop.
+    member_said: HashMap<RowKey, (i32, i32, i32, bool)>,
+    drop_said: HashMap<RowKey, (i32, bool)>,
 }
 
 impl RowReports {
@@ -3073,7 +3076,8 @@ impl ScriptBridge {
             // LAB ONLY: the assist knob, only when it is set.
             env.extend(assist_env.clone().unwrap_or_default());
             let rows = std::env::var("D1_AH_SCRIPTS_ROWS_ACTIVITIES").ok();
-            env.extend(crate::row_encoders::rows_sidecar_env(rows.as_deref(), u32::from(a.index)));
+            let settings = if a.index == AMBIENT_INDEX { crate::row_encoders::ambient_sidecar_env } else { crate::row_encoders::rows_sidecar_env };
+            env.extend(settings(rows.as_deref(), u32::from(a.index)));
             // Internal: kill() and remove() count in every activity (named_members.mjs), where the knob itself is blanked too.
             if std::env::var("D1_AH_SCRIPTS_SQUAD_GENERATION").is_ok_and(|v| v.trim() == "1") {
                 env.push(("D1_AH_SCRIPTS_SQUAD_LEAVES".to_string(), "1".to_string()));
@@ -3102,6 +3106,7 @@ impl ScriptBridge {
         encoders.set_scoreboard_columns(config.scoreboard_columns.clone());
         if ambient {
             encoders.set_interactable(false);
+            encoders.set_carriers(crate::row_encoders::carriers_knob());
         }
         let on = |knob: bool| knob && !ambient;
         Self {
@@ -4234,9 +4239,23 @@ impl ScriptBridge {
         self.on_hop_ons(rows);
         self.on_objects(rows);
         self.on_zones(rows);
-        if !member_states_knob() {
-            return;
+        if member_states_knob() {
+            self.on_member_states(rows);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_carriers(&mut self, on: bool) {
+        self.encoders.set_carriers(on);
+    }
+
+    /// `D1_AH_PUBLIC_AMBIENT`: what a public instance's member says of the units its ambient run named (its ships), without
+    /// `D1_AH_SCRIPTS_MEMBER_STATES`.
+    pub fn on_ambient_row_states(&mut self, rows: &[crate::sense::RowStateSense]) {
+        self.on_member_states(rows);
+    }
+
+    fn on_member_states(&mut self, rows: &[crate::sense::RowStateSense]) {
         let Some(run) = self.run.as_mut() else { return };
         let mut out = Vec::new();
         for r in rows {
@@ -4245,13 +4264,17 @@ impl ScriptBridge {
             match r.kind {
                 2 if r.image.len() >= 0x46 => {
                     let (generation, pc, cookie, heartbeat, failed) = (i32_at(0), i32_at(0xC), i32_at(0x10), i32_at(0x14), r.image[0x44] != 0);
-                    tracing::info!(
-                        "⭐ member {:#010x}/0x2/{} state: incarnation {generation}, script cookie {cookie} at atom {pc}, failed {failed}",
-                        r.group, r.index
-                    );
                     let key = RowKey { group: r.group, kind: r.kind, index: r.index };
+                    // It reports on every beat of its orders, many times a second: only what is new is worth a line.
+                    let news = (generation, cookie, pc, failed);
+                    if run.reports.member_said.insert(key, news) != Some(news) {
+                        tracing::info!(
+                            "⭐ member {:#010x}/0x2/{} state: incarnation {generation}, script cookie {cookie} at atom {pc}, failed {failed}",
+                            r.group, r.index
+                        );
+                    }
                     if let Some(generation) = self.encoders.actor_incarnation(&key, generation) {
-                        let heartbeat = self.encoders.rows().then_some(heartbeat);
+                        let heartbeat = (self.encoders.rows() || self.encoders.carries()).then_some(heartbeat);
                         out.push(HostMsg::ActorState { bundle, type_index: r.index, generation, cookie, pc, heartbeat, failed });
                         if let Some(fraction) = member_health(&r.image, MEMBER_HEALTH, run.reports.health.entry(key).or_default()) {
                             tracing::info!("⭐ member {:#010x}/0x2/{} health {fraction:.3}", r.group, r.index);
@@ -4268,8 +4291,10 @@ impl ScriptBridge {
                             out.push(HostMsg::ActorEvents { bundle, type_index: r.index, counts: events.0, fired: events.1 });
                         }
                         let drop = (i32_at(0x30), r.image[0x34] != 0);
-                        if self.encoders.squad_generation() && drop.0 > 0 {
-                            tracing::info!("⭐ member {:#010x}/0x2/{} drop {} {}", r.group, r.index, drop.0, if drop.1 { "taken" } else { "done" });
+                        if self.encoders.carries() && drop.0 > 0 {
+                            if run.reports.drop_said.insert(key, drop) != Some(drop) {
+                                tracing::info!("⭐ member {:#010x}/0x2/{} drop {} {}", r.group, r.index, drop.0, if drop.1 { "taken" } else { "done" });
+                            }
                             out.push(HostMsg::ActorDropAck { bundle, type_index: r.index, drop_id: drop.0, in_progress: drop.1 });
                         }
                     }

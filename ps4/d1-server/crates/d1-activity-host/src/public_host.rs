@@ -1361,6 +1361,19 @@ impl PublicHost {
         b.on_ambient_sense(&counts, squads);
     }
 
+    /// What this member's game says of the ambient run's own units (a ship: where its orders are, whether what it carried is
+    /// out). Every member's word is passed on: the scripts wait for the first that says so.
+    pub fn ambient_row_states(&self, rows: &[crate::sense::RowStateSense]) {
+        if self.ambient.is_none() || self.selected.is_none() || !rows.iter().any(|r| r.kind == crate::row_encoders::KIND_ACTOR) {
+            return;
+        }
+        let Some(run) = self.ambient_runs.lock().ok().and_then(|r| r.runs.get(&self.host_id).cloned()) else { return };
+        if let Ok(mut b) = run.lock() {
+            let members: Vec<_> = rows.iter().filter(|r| r.kind == crate::row_encoders::KIND_ACTOR).cloned().collect();
+            b.on_ambient_row_states(&members);
+        };
+    }
+
     /// The member leaves: its counts no longer hold a monitor's volume up; a squad only it reported
     /// waits [`AMBIENT_SQUAD_GRACE`].
     fn forget_counts(&self, now: Instant) {
@@ -2358,6 +2371,35 @@ mod tests {
         assert_eq!(sidecar.lock().unwrap().launches, 1, "one run per instance");
         let squad = first.iter().find(|c| c.name_hash == t::AMBIENT_BUNDLE && c.name_sub == t::AMBIENT_SQUAD_INDEX).expect("listed");
         assert!(squad.a_value.is_some(), "its first full list carries the current value");
+    }
+
+    #[test]
+    fn what_a_members_game_says_of_a_ship_reaches_the_ambient_run() {
+        use crate::script_bridge::{ambient_test_support as t, HostMsg};
+        let (template, log, _, sidecar) = ambient_template(true);
+        let mut a = template.clone();
+        enter(&mut a, &log, 0xD1A0_0000_0000_0B95, 1, 0xD1A0_0000_0000_0B94, 0);
+        let now = Instant::now();
+        (1..40).for_each(|i| a.tick(now + Duration::from_millis(250 * i)));
+        let report = |kind: u8| {
+            let mut image = vec![0; 0x48];
+            for (at, v) in [(0, 1u32), (0xC, 4), (0x10, 7), (0x14, 9), (0x30, 1)] {
+                image[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            crate::sense::RowStateSense { group: t::AMBIENT_BUNDLE, kind, index: 26, image }
+        };
+        let heard = |a: &PublicHost, kind| {
+            sidecar.lock().unwrap().sent.clear();
+            a.ambient_row_states(&[report(kind)]);
+            sidecar.lock().unwrap().sent.clone()
+        };
+        let states = |sent: Vec<HostMsg>| sent.into_iter().filter(|m| matches!(m, HostMsg::ActorState { .. } | HostMsg::ActorDropAck { .. })).collect::<Vec<_>>();
+        let state = |heartbeat| HostMsg::ActorState { bundle: t::AMBIENT_BUNDLE, type_index: 26, generation: 1, cookie: 7, pc: 4, heartbeat, failed: false };
+        assert_eq!(states(heard(&a, 2)), [state(None)], "without D1_AH_SCRIPTS_CARRIERS nothing is carried");
+        assert!(heard(&a, 4).is_empty(), "a named member's report only");
+        a.ambient_runs.lock().unwrap().runs.values().next().unwrap().lock().unwrap().set_carriers(true);
+        let ack = HostMsg::ActorDropAck { bundle: t::AMBIENT_BUNDLE, type_index: 26, drop_id: 1, in_progress: false };
+        assert_eq!(states(heard(&a, 2)), [state(Some(9)), ack]);
     }
 
     #[test]

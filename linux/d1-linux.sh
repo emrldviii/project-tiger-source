@@ -838,6 +838,7 @@ patrol_enemies() { # $1 = the run folder, $2 = the servers' folder
     # Its missions: the kills made in the public areas, who stands at a place to survey, and objectives with a counter and a waypoint.
     export D1_AH_SCRIPTS_PUBLIC_INCIDENTS=1 D1_AH_SCRIPTS_PLAYER_MONITOR=1
     export D1_AH_OBJECTIVE_INCOMING_MODE=2 D1_AH_OBJECTIVE_NO_PATH_HINT=1
+    export D1_AH_SCRIPTS_CARRIERS=1   # the public areas' dropships bring their squads
 }
 
 cmd_run() {

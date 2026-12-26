@@ -13,8 +13,8 @@
 # patrol's own (patrol_*).
 
 @activity_bundle(0xeb6a66ed)
-ambient_cosmo_group_1 amb_dropship_crossroads
-ambient_cosmo_group_1 amb_dropship_patrol_tank_yard
+ambient_cosmo_group_1_skiff_2_1 amb_dropship_crossroads
+ambient_cosmo_group_1_skiff_4_1 amb_dropship_patrol_tank_yard
 ambient_cosmo_group_1 amb_simple_far_building
 ambient_cosmo_group_1 amb_simple_far_building_hill
 ambient_cosmo_group_1 amb_simple_near_building
@@ -55,7 +55,7 @@ script sc_amb_dropship_crossroads():
         amb_dropship_crossroads.start()
 
 script sc_amb_dropship_patrol_tank_yard():
-    sleep_until_timeout(amb_dropship_patrol_tank_yard.reached(), 20)  # open value, ours
+    sleep_until_timeout(amb_dropship_patrol_tank_yard.reached(), 35)  # open value, ours
     amb_dropship_patrol_tank_yard.start()
     while true:
         sleep_until(amb_dropship_patrol_tank_yard.back())  # dead 120 s (open value, ours); monitored: no player in its volume

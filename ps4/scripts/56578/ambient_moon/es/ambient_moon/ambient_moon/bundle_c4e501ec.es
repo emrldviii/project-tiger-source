@@ -13,7 +13,7 @@
 # patrol's own (patrol_*).
 
 @activity_bundle(0xc4e501ec)
-ambient_moon_group_1 sp_dropship_tower
+ambient_moon_group_1_skiff_1_1 sp_dropship_tower
 ambient_moon_group_1 sp_simple_commtower_main
 ambient_moon_group_1 sp_simple_crossroads_big
 ambient_moon_group_1 sp_simple_crossroads_small

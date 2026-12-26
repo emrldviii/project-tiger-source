@@ -13,8 +13,8 @@
 # (patrol_*).
 
 @activity_bundle(0x22859cf8)
-ambient_venus_group_1 dropship_entrance
-ambient_venus_group_1 dropship_outpost
+ambient_venus_group_1_skiff_3_3 dropship_entrance
+ambient_venus_group_1_skiff_2_1 dropship_outpost
 ambient_venus_group_1 simple_entrance
 ambient_venus_group_2 simple_headlands
 ambient_venus_group_1 simple_outpost
@@ -53,7 +53,7 @@ script sc_dropship_entrance():
         dropship_entrance.start()
 
 script sc_dropship_outpost():
-    sleep_until_timeout(dropship_outpost.reached(), 20)  # open value, ours
+    sleep_until_timeout(dropship_outpost.reached(), 35)  # open value, ours
     dropship_outpost.start()
     while true:
         sleep_until(dropship_outpost.back())  # dead 120 s (open value, ours); monitored: no player in its volume

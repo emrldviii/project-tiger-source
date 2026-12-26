@@ -15,9 +15,9 @@
 @activity_bundle(0xd7f68da0)
 ambient_cosmo_group_1 amb_ambush_cablehive01
 ambient_cosmo_group_1 amb_ambush_comms01
-ambient_cosmo_group_1 amb_dropship_crashedship_1
-ambient_cosmo_group_1 amb_dropship_hangar_1
-ambient_cosmo_group_1 amb_dropship_shack_1
+ambient_cosmo_group_1_skiff_1_1 amb_dropship_crashedship_1
+ambient_cosmo_group_1_skiff_1_1 amb_dropship_hangar_1
+ambient_cosmo_group_1_skiff_1_1 amb_dropship_shack_1
 ambient_cosmo_group_1 amb_ptrl_smpl_road01
 ambient_cosmo_group_1 amb_ptrl_smpl_south01
 ambient_cosmo_group_1 amb_smpl_cliffshack01
@@ -85,14 +85,14 @@ script sc_amb_dropship_crashedship_1():
         amb_dropship_crashedship_1.start()
 
 script sc_amb_dropship_hangar_1():
-    sleep_until_timeout(amb_dropship_hangar_1.reached(), 20)  # open value, ours
+    sleep_until_timeout(amb_dropship_hangar_1.reached(), 35)  # open value, ours
     amb_dropship_hangar_1.start()
     while true:
         sleep_until(amb_dropship_hangar_1.back())  # dead 120 s (open value, ours); monitored: no player in its volume
         amb_dropship_hangar_1.start()
 
 script sc_amb_dropship_shack_1():
-    sleep_until_timeout(amb_dropship_shack_1.reached(), 20)  # open value, ours
+    sleep_until_timeout(amb_dropship_shack_1.reached(), 50)  # open value, ours
     amb_dropship_shack_1.start()
     while true:
         sleep_until(amb_dropship_shack_1.back())  # dead 120 s (open value, ours); monitored: no player in its volume

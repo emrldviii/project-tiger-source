@@ -79,8 +79,10 @@ log says which one. Lab-only settings (on-demand placement, live reload) are off
 Dropships (`members_from_actors`, `activate`, `command_script` with `snap_to` / `move_to` / `follow_path`, `execute`,
 `script_done`, `retire`, passenger seats' `load` / `unload` / `holds`) need #1152 with `D1_AH_SCRIPTS_MEMBER_STATES=1`
 and `D1_AH_SENSE_SCHEMAS` with `2:0x808005D9` and `0x25:0x8080228D` (lab-base.env lists both), and `<world>.paths.json`.
-A declared `command_script name(...)` gives the same orders when it is called; one the runner has no atom for yet (`ability`) is
-reported as missing.
+A declared `command_script name(...)` gives the same orders when it is called; one the runner has no atom for yet is reported as
+missing. `member.drop_squad(squad)` has the unit put a squad down and `member.is_dropping()` says whether it still is, as in
+`tools/script-host/src/carriers.mjs`: the public areas' ships and Vex clouds bring their squads with it (`D1_AH_SCRIPTS_CARRIERS=1`;
+the host then passes on what the game says of them by itself).
 
 ## Content tools (`tools/`, code only; their output is game data)
 

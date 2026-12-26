@@ -19,9 +19,9 @@ ambient_venus_group_1 simple_north_hobs_and_gobs
 ambient_venus_group_1 simple_north_snipers
 ambient_venus_group_1 simple_south_goblins
 ambient_venus_group_1 simple_south_minotaurs
-ambient_venus_group_1 vexcloud_bridge_ambient
-ambient_venus_group_1 vexcloud_bridge_guardians
-ambient_venus_group_1 vexcloud_hydra_bridge
+ambient_venus_group_1_cloud vexcloud_bridge_ambient
+ambient_venus_group_1_cloud vexcloud_bridge_guardians
+ambient_venus_group_1_cloud vexcloud_hydra_bridge
 static_array<object, 3> patrol_beacons
 object o_vex_network_block_a
 
@@ -102,14 +102,14 @@ script sc_vexcloud_bridge_ambient():
         vexcloud_bridge_ambient.start()
 
 script sc_vexcloud_bridge_guardians():
-    sleep_until_timeout(vexcloud_bridge_guardians.reached(), 20)  # open value, ours
+    sleep_until_timeout(vexcloud_bridge_guardians.reached(), 35)  # open value, ours
     vexcloud_bridge_guardians.start()
     while true:
         sleep_until(vexcloud_bridge_guardians.back())  # dead 120 s (open value, ours); monitored: no player in its volume
         vexcloud_bridge_guardians.start()
 
 script sc_vexcloud_hydra_bridge():
-    sleep_until_timeout(vexcloud_hydra_bridge.reached(), 20)  # open value, ours
+    sleep_until_timeout(vexcloud_hydra_bridge.reached(), 50)  # open value, ours
     vexcloud_hydra_bridge.start()
     while true:
         sleep_until(vexcloud_hydra_bridge.back())  # dead 120 s (open value, ours); monitored: no player in its volume

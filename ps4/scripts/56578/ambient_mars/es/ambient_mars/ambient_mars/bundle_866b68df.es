@@ -17,7 +17,7 @@ ambient_mars_group_1 scp_simple_outpost_back
 ambient_mars_group_1 scp_simple_outpost_back2
 ambient_mars_group_2 scp_simple_outpost_front
 ambient_mars_group_1 scp_simple_outpost_left
-ambient_mars_group_6 scp_vexcloud_gate
+ambient_mars_group_6_cloud scp_vexcloud_gate
 static_array<object, 3> patrol_beacons
 
 @startup()

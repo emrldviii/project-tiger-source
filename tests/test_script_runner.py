@@ -2,6 +2,7 @@
 """lab/script-runner (d1script, the script sidecar without BullShcript): it reads every script in the repository, a
 world folder overlays only its own files, and, with a content export (D1_BUNDLES_DIR, game data) and a port of
 strike_starfish (D1_DEVILS_LAIR_SCRIPTS), Devil's Lair plays to its end against a simulated game. Nothing here says anything works in game."""
+import json
 import os
 import sys
 import tempfile
@@ -12,7 +13,8 @@ REPO = Path(__file__).resolve().parents[1]
 RUNNER = REPO / 'lab' / 'script-runner'
 sys.path.insert(0, str(RUNNER))
 from d1script import lang as L  # noqa: E402
-from d1script.interp import Env  # noqa: E402
+from d1script.interp import Env, fnv1  # noqa: E402
+from d1script.natives import Actor, Squad  # noqa: E402
 from d1script.runtime import SCRIPT_EXT, Runtime  # noqa: E402
 
 
@@ -48,6 +50,7 @@ command_script cs_go(times):
         sleep(1 + i)
     scripted_sequence("wave")
     ability("teleport", "command_script")
+    an_order_of_no_kind(1)
 def go():
     return cs_go(2)
 ''', 'made up')
@@ -58,8 +61,90 @@ def go():
         counts = rt.run_sync(rt.interp.ev(mod.decorators[0][1][0], env))
         self.assertEqual(counts, [{0x19C57E66: 2, 0x19C57E65: 1}, {}])
         orders = rt.run_sync(rt.interp.ev(L.Call(1, L.Name(1, 'go')), env))
-        self.assertEqual([(a['atom'], a.get('seconds')) for a in orders.atoms], [('sleep', 1.0), ('sleep', 2.0), ('scripted_sequence', None)])
-        self.assertEqual([m['missing'] for m in said if 'missing' in m], ['command_script.ability'], 'an order the runner has no atom for is said, not lost')
+        self.assertEqual([(a['atom'], a.get('seconds')) for a in orders.atoms], [('sleep', 1.0), ('sleep', 2.0), ('scripted_sequence', None), ('ability', None)])
+        self.assertEqual((orders.atoms[-1]['name'], orders.atoms[-1]['argument']), (fnv1('teleport'), fnv1('command_script')))
+        self.assertEqual([m['missing'] for m in said if 'missing' in m], ['command_script.an_order_of_no_kind'], 'an order the runner has no atom for is said, not lost')
+
+    def test_a_ship_lets_its_squad_out_and_leaves_and_comes_again(self):
+        """ambient_cosmo's own class of a Skiff's group, on made-up rows."""
+        bundle, group, world = 0x1234, 'made_up_group', 'made_up'
+        names = [('_squad[0]', 1), ('_dropship_squad', 1), ('_dropship_squad__pilot', 2), ('_objective', 3), ('_player_monitor', 28),
+                 ('_dropship_entry_path', 56), ('_dropship_exit_path', 56), ('_trigger_volume', 58)]
+        rows = [{'name': f'{group}.{n}', 'typeId': t, 'typeIndex': i} for i, (n, t) in enumerate(names)]
+        tasks = [{'name': 1, 'influencer': 6}, {'name': 2, 'influencer': 2}]
+        said, clock = [], [0]
+        rt = Runtime(said.append, lambda line: None)
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            es = t / world / 'es' / world
+            (es / world).mkdir(parents=True)
+            skiff = 'ambient_cosmo_group_1_skiff_1_1'
+            (es / f'{skiff}.esu').write_bytes((REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo' / f'{skiff}.esu').read_bytes())
+            (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
+            (es / world / 'area.es').write_text(f'''@activity_bundle({bundle:#x})
+{skiff} {group}
+
+@startup()
+script sc_area():
+    {group}.arm()
+    {group}.start()
+    {group}.start()
+''', encoding='utf-8')
+            (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
+            (t / f'{world}.orders.json').write_text(json.dumps(
+                {str(bundle): [{'typeIndex': 3, 'name': f'{group}._objective', 'tasks': tasks}]}), encoding='utf-8')
+            for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
+                      {'type': 'active_bundles', 'bundles': [bundle]}, {'type': 'start'}):
+                rt.handle(m, [t / world])
+
+        def after(seconds, *messages):
+            """What went out for the ship (2) and its squad (0) on `messages` and in the `seconds` after them."""
+            for m in messages:
+                rt.handle({'bundle': bundle, 'type_index': 2, **m}, [])
+            for _ in range(int(seconds * 10)):
+                clock[0] += 1
+                rt.handle({'type': 'tick', 'now': clock[0]}, [])
+            self.assertEqual([m for m in said if m['type'] == 'error' or 'missing' in m], [])
+            out = [(c['item']['typeIndex'], c['state']) for m in said if m['type'] == 'rows' for c in m['changes'] if c['item']['typeIndex'] in (0, 2)]
+            said.clear()
+            return out
+
+        out = after(0.2)
+        for trip in (1, 2):
+            state = out[-1][1]
+            self.assertEqual((state['placed'], state['incarnation'], 'drop' in state), (True, trip, False))
+            script = state['commandScript']
+            self.assertEqual([a['atom'] for a in script['atoms']], ['snap_to', 'ability', 'move_to', 'set_channel'])
+            self.assertEqual(after(5), [], 'it flies')
+            here = {'type': 'actor_state', 'generation': trip, 'pc': 4, 'failed': False}
+            out = after(0.2, {**here, 'cookie': script['cookie']})
+            self.assertEqual([(s['spawnMode'], s['task'], s['taskInfluencer'], s['wave']) for i, s in out if i == 0], [(3, 0, 6, trip - 1)])
+            self.assertEqual(out[-1][1]['drop'], {'id': 1, 'squads': [{'bundle': bundle, 'typeId': 1, 'typeIndex': 0}]})
+            drop = {'type': 'actor_drop_ack', 'drop_id': 1}
+            self.assertEqual(after(0, {**drop, 'in_progress': True}), [])
+            # the second time the game never says that it is done
+            out = after(5, {**drop, 'in_progress': False}) if trip == 1 else after(17)
+            self.assertEqual([s['spawnMode'] for i, s in out if i == 0], [2])
+            script = out[-1][1]['commandScript']
+            self.assertEqual([a['atom'] for a in script['atoms']], ['set_channel', 'move_to', 'move_to', 'ability'])
+            # the game takes the ship away as it warps out, before the last order is over
+            out = after(2.5, {**here, 'cookie': script['cookie'], 'pc': 3, 'failed': True})
+            self.assertIn((2, {'placed': False, 'incarnation': trip}), out)
+
+    def test_two_squads_let_out_at_once_are_one_drop(self):
+        rt = Runtime(lambda m: None, lambda line: None)
+        ship = Actor(rt, 7, 'sq_ship__pilot', (2, 3))
+        a, b = (Squad(rt, 7, n, (1, i)) for i, n in enumerate(('sq_a', 'sq_b')))
+        drops = lambda: [(c['state']['drop']['id'], len(c['state']['drop']['squads'])) for c in rt.changes if 'drop' in c['state']]
+        ship.m_place()
+        ship.m_drop_squad(a)
+        ship.m_drop_squad(b)
+        self.assertEqual(drops(), [(1, 2)], 'the client takes a drop by its number: never half of one')
+        rt.changes = []
+        rt.tick += 1
+        ship.m_drop_squad(a)
+        self.assertEqual(drops(), [(2, 1)])
+        self.assertEqual([s.spawn_mode for s in (a, b)], [3, 2], 'the one before is over')
 
     def test_a_world_folder_overlays_only_its_own_files(self):
         with tempfile.TemporaryDirectory() as t:

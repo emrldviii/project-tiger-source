@@ -16,7 +16,7 @@ A run starts only in a region that has a public list. Written regions with one: 
 | 20 and 120 seconds (no row names a count or a time; the `_respawn_timer` rows carry no value) | open value (ours) |
 | The patrol beacons (`patrol_beacons[..]`), there from the start | row; the original created them so in recorded missions of these areas |
 | A beacon's terminal, what a player uses at the post | not here: the patrol's own world has it (`patrol_*`) |
-| Firing areas, squad groups, dropships and their paths, respawn timer rows | not written |
+| Firing areas, squad groups, the transports of sp_enc_ca_champ_fill, sp_enc_ca_champ_w_b, sp_enc_ca_plateau_b, sp_enc_ca_plateau_d, sp_enc_ca_ribs_a, sp_enc_hi_champ_fill, sp_enc_hi_champ_w_a, sp_enc_hi_champ_w_b, sp_amb_drop_e_w_a, sp_amb_drop_e_w_b, sp_amb_drop_n_s_a, sp_amb_drop_n_s_b, sp_amb_drop_s_n_a, sp_amb_drop_s_n_b, sp_amb_drop_w_e_a, sp_amb_drop_w_e_b, respawn timer rows | not written |
 
 The return needs the client's own squad reports (`held_down`): the activity host passes each member's udt 6 squad and
 monitor counts to the instance's ambient run.

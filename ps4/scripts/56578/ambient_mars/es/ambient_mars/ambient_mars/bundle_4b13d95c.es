@@ -13,7 +13,7 @@
 # (patrol_*).
 
 @activity_bundle(0x4b13d95c)
-ambient_mars_group_1 pf_encounter_dropship_bunker
+ambient_mars_group_1_harvester_2_3 pf_encounter_dropship_bunker
 ambient_mars_group_2 pf_encounter_simple_crossroad
 ambient_mars_group_1 pf_encounter_simple_deck_a
 ambient_mars_group_1 pf_encounter_simple_deck_b

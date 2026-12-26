@@ -13,14 +13,14 @@
 # (patrol_*).
 
 @activity_bundle(0xb9d50318)
-ambient_venus_group_1 dropship_fallen_center_hill
-ambient_venus_group_1 dropship_fallen_cliff_ruins
+ambient_venus_group_1_skiff_7_2 dropship_fallen_center_hill
+ambient_venus_group_1_skiff_6_2 dropship_fallen_cliff_ruins
 ambient_venus_group_1 simple_fallen_overhang_hill
 ambient_venus_group_1 simple_fallen_overhang_island
 ambient_venus_group_1 simple_vex_pillars_cave
-ambient_venus_group_1 vex_dropship_cliff_support
-ambient_venus_group_1 vex_dropship_gate_steps
-ambient_venus_group_1 vex_dropship_middle_support
+ambient_venus_group_1_cloud vex_dropship_cliff_support
+ambient_venus_group_1_cloud vex_dropship_gate_steps
+ambient_venus_group_1_cloud vex_dropship_middle_support
 static_array<object, 3> patrol_beacons
 
 @startup()
@@ -56,7 +56,7 @@ script sc_dropship_fallen_center_hill():
         dropship_fallen_center_hill.start()
 
 script sc_dropship_fallen_cliff_ruins():
-    sleep_until_timeout(dropship_fallen_cliff_ruins.reached(), 20)  # open value, ours
+    sleep_until_timeout(dropship_fallen_cliff_ruins.reached(), 35)  # open value, ours
     dropship_fallen_cliff_ruins.start()
     while true:
         sleep_until(dropship_fallen_cliff_ruins.back())  # dead 120 s (open value, ours); monitored: no player in its volume
@@ -84,21 +84,21 @@ script sc_simple_vex_pillars_cave():
         simple_vex_pillars_cave.start()
 
 script sc_vex_dropship_cliff_support():
-    sleep_until_timeout(vex_dropship_cliff_support.reached(), 20)  # open value, ours
+    sleep_until_timeout(vex_dropship_cliff_support.reached(), 50)  # open value, ours
     vex_dropship_cliff_support.start()
     while true:
         sleep_until(vex_dropship_cliff_support.back())  # dead 120 s (open value, ours); monitored: no player in its volume
         vex_dropship_cliff_support.start()
 
 script sc_vex_dropship_gate_steps():
-    sleep_until_timeout(vex_dropship_gate_steps.reached(), 20)  # open value, ours
+    sleep_until_timeout(vex_dropship_gate_steps.reached(), 65)  # open value, ours
     vex_dropship_gate_steps.start()
     while true:
         sleep_until(vex_dropship_gate_steps.back())  # dead 120 s (open value, ours); monitored: no player in its volume
         vex_dropship_gate_steps.start()
 
 script sc_vex_dropship_middle_support():
-    sleep_until_timeout(vex_dropship_middle_support.reached(), 20)  # open value, ours
+    sleep_until_timeout(vex_dropship_middle_support.reached(), 80)  # open value, ours
     vex_dropship_middle_support.start()
     while true:
         sleep_until(vex_dropship_middle_support.back())  # dead 120 s (open value, ours); monitored: no player in its volume
