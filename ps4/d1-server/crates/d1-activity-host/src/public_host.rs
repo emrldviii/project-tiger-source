@@ -533,6 +533,8 @@ const LOOT_OWNER: usize = usize::MAX;
 /// How long a squad no remaining member reports keeps its last count before the run is told 0 (our own
 /// value): another member may take the enemies over and report them.
 const AMBIENT_SQUAD_GRACE: Duration = Duration::from_secs(20);
+/// Open value (ours): how far apart a member's kill and the loss of a squad may be reported and still be the same enemy.
+const KILL_AND_LOSS: Duration = Duration::from_secs(2);
 
 impl AmbientRuns {
     /// What the run is told: the players inside a monitor are summed over the members; a squad is as
@@ -627,6 +629,8 @@ pub struct PublicRows {
     ambient_registered: bool,
     /// How many ticks this connection's clock is ahead of the ambient run's ([`PublicHost::follow_clock`]).
     ahead: i64,
+    /// This connection's player takes part in the area's public event ([`PublicHost::follow_event`]).
+    takes_part: bool,
     /// Keys the mission bridge has routed here: the mission's rows win over the ambient run's.
     mission_keys: BTreeSet<RowKey>,
     /// `D1_AH_PUBLIC_GROW` is on: park unlisted routed rows (off: they are dropped, as before).
@@ -849,6 +853,9 @@ impl PublicRows {
         if self.ambient_registered && self.routed.contains(&key) && !self.mission_keys.contains(&key) {
             if let Some((_, image)) = c.a_value.as_mut() {
                 crate::row_encoders::shift_clock(key.kind, image, self.ahead);
+                if key.kind == crate::row_encoders::KIND_PLAYER_OBJECTIVE && !self.takes_part {
+                    crate::row_encoders::takes_no_part(image);
+                }
             }
         }
     }
@@ -902,6 +909,11 @@ pub struct PublicHost {
     claim: u64,
     /// Where this connection's clock was, and when ([`Self::follow_clock`]).
     own_clock: Option<(u32, Instant)>,
+    /// What each squad of the area has lost by this member's game (its generation, and how many), when one of the public event's last
+    /// lost somebody, and when this member last killed an enemy ([`Self::kills_in_event`]).
+    squad_losses: HashMap<RowKey, (u32, i32)>,
+    event_loss: Option<Instant>,
+    own_kill: Option<Instant>,
     character: u64,
     selected: Option<InstanceKey>,
     /// The open-world layer, when the host was given one ([`Self::with_open_world`]).
@@ -989,6 +1001,9 @@ impl PublicHost {
             loot_sites: Arc::default(),
             loot: Arc::default(),
             own_clock: None,
+            squad_losses: HashMap::new(),
+            event_loss: None,
+            own_kill: None,
             worlds: Arc::new(Mutex::new(HashMap::new())),
             host_id: 0,
             public_checksums: Arc::new(HashMap::new()),
@@ -1156,6 +1171,7 @@ impl PublicHost {
     /// `D1_AH_SCRIPTS_INTERACTABLE`: the changed mission rows (and the player row's flags), as
     /// entries for one udt 5 delta; empty until this is a registered public instance.
     pub fn take_routed_delta(&mut self) -> Vec<SensorClientRef> {
+        self.follow_event();
         let mut out = if self.routed.registered() {
             let host = self.host_id;
             self.routed.take_delta(host)
@@ -1446,6 +1462,9 @@ impl PublicHost {
         if let Ok(mut b) = run.lock() {
             let members: Vec<_> = rows.iter().filter(|r| r.kind == crate::row_encoders::KIND_ACTOR).cloned().collect();
             b.on_ambient_row_states(&members);
+            if b.event_enemy_is_hurt() {
+                self.takes_part(&mut b);
+            }
         };
     }
 
@@ -1460,11 +1479,34 @@ impl PublicHost {
         };
     }
 
+    /// What this member's game says the area's squads have lost: whether one of the public event's own just lost somebody.
+    pub fn ambient_losses(&mut self, tallies: &[crate::sense::SquadTally]) {
+        if self.ambient.is_none() || self.selected.is_none() || tallies.is_empty() {
+            return;
+        }
+        let Some(run) = self.ambient_runs.lock().ok().and_then(|r| r.runs.get(&self.host_id).cloned()) else { return };
+        let Ok(mut b) = run.lock() else { return };
+        for t in tallies {
+            let now = (t.generation, t.lost.iter().sum());
+            let was = self.squad_losses.insert(RowKey { group: t.group, kind: 1, index: t.index }, now);
+            if b.is_the_events(t.group) && now.1 > was.filter(|w| w.0 == now.0).map_or(0, |w| w.1) {
+                self.event_loss = Some(Instant::now());
+            }
+        }
+        if b.event_is_on() && self.kills_in_event() {
+            self.takes_part(&mut b);
+        }
+    }
+
+    /// This member killed an enemy, and a squad of the public event lost somebody at the same time: neither report says more.
+    fn kills_in_event(&self) -> bool {
+        [self.own_kill, self.event_loss].iter().all(|at| at.is_some_and(|at| at.elapsed() <= KILL_AND_LOSS))
+    }
+
     /// This member's game reports something while the area's public event runs: `trigger`, a player trigger he went through, and
-    /// whether he `killed` an enemy. Either makes him take part. `used` is the identifier of an object he used: for the scripts
-    /// alone, as it may be a chest.
-    // shortcut: any enemy he kills in the area counts, not the event's own alone: the report does not say which squad it was of.
-    pub fn event_report(&self, trigger: Option<(u32, u8, u16)>, used: Option<u32>, killed: bool) {
+    /// whether he `killed` an enemy. The event's own of either makes him take part. `used` is the identifier of an object he used: for
+    /// the scripts alone, as it may be a chest.
+    pub fn event_report(&mut self, trigger: Option<(u32, u8, u16)>, used: Option<u32>, killed: bool) {
         if self.ambient.is_none() || self.selected.is_none() || (trigger.is_none() && used.is_none() && !killed) {
             return;
         }
@@ -1473,11 +1515,19 @@ impl PublicHost {
         if let Some(id) = used {
             b.on_event_use(id);
         }
-        let came = trigger.is_some_and(|t| b.on_event_trigger(t));
-        // A trigger of the area outside an event is the scripts' business alone.
-        if !(came && b.event_is_announced()) && !(killed && b.event_is_on()) {
+        if killed {
+            self.own_kill = Some(Instant::now());
+        }
+        // A trigger of the area outside an event, or one of the patrol's, is the scripts' business alone.
+        let came = trigger.is_some_and(|t| b.on_event_trigger(t) && b.is_the_events(t.0));
+        if !(came && b.event_is_announced()) && !(killed && b.event_is_on() && self.kills_in_event()) {
             return;
         }
+        self.takes_part(&mut b);
+    }
+
+    /// This member takes part in the area's public event from now on: he is told so, once.
+    fn takes_part(&self, b: &mut ScriptBridge) {
         let Some(player) = self.player_key() else { return };
         let new = self.ambient_runs.lock().is_ok_and(|mut runs| {
             let engaged = runs.engaged.entry(self.host_id).or_default();
@@ -1490,6 +1540,28 @@ impl PublicHost {
         if new {
             tracing::info!("⭐ public instance {:#018x}: this member takes part in the public event", self.host_id);
             b.say_event(player, &[crate::public_events::INCIDENT_EVENT_ENGAGED]);
+        }
+    }
+
+    /// What the area's public event looks like to this member follows whether he takes part, and until its result is off the screen.
+    // shortcut: once a named enemy of the event is hurt, everybody in the instance takes part: no game says who hurt him, nor who is
+    // near him (the content has an effect on him that may have told the original, `ho_engagement`).
+    fn follow_event(&mut self) {
+        if self.ambient.is_none() || self.selected.is_none() || !self.routed.registered() {
+            return;
+        }
+        let Some(run) = self.ambient_runs.lock().ok().and_then(|r| r.runs.get(&self.host_id).cloned()) else { return };
+        let Ok(mut b) = run.lock() else { return };
+        if b.event_enemy_is_hurt() {
+            self.takes_part(&mut b);
+        }
+        let engaged = self.ambient_runs.lock().is_ok_and(|r| r.engaged.get(&self.host_id).is_some_and(|e| e.contains(&self.identity)));
+        let takes_part = engaged || (self.routed.takes_part && b.event_is_over());
+        drop(b);
+        if std::mem::replace(&mut self.routed.takes_part, takes_part) != takes_part {
+            let shown = |k: &&RowKey| k.kind == crate::row_encoders::KIND_PLAYER_OBJECTIVE && !self.routed.mission_keys.contains(k);
+            let rows: Vec<_> = self.routed.routed.iter().filter(shown).filter(|k| self.routed.values.contains_key(k)).copied().collect();
+            self.routed.dirty.extend(rows);
         }
     }
 
@@ -2566,15 +2638,26 @@ mod tests {
         let paid = sidecar.lock().unwrap().events_paid.clone();
         assert_eq!(paid, [(a.identity.identity.clone(), EventTier::Gold, Some(2_882_093_969))]);
 
-        // The next one: an enemy killed while it is on is taking part too, before that not; one nobody ends pays nothing.
+        // The next one: to kill one of its enemies while it is on is to take part too, before that not; one nobody ends pays nothing.
+        let patrol = 0x1234;
         objective(json!({"state": 0}), at(70));
         objective(json!({"state": 1}), at(80));
         b.event_report(None, Some(8), true);
         assert!(!sidecar.lock().unwrap().sent.contains(&used(8)), "not before the event is on");
         objective(json!({"state": 2}), at(90));
+        let lost = |group, n| [crate::sense::SquadTally { group, index: 3, generation: 1, at_area: 1, engaged: true, lost: vec![0, n], drop: (0, false) }];
+        a.event_report(Some((patrol, 29, 5)), None, true);
+        a.ambient_losses(&lost(patrol, 1));
+        a.tick(at(91));
+        assert_eq!(types(&a), None, "the patrol's trigger, and one of its enemies");
+        b.ambient_losses(&lost(t::AMBIENT_BUNDLE, 0));
         b.event_report(None, None, true);
-        (90..92).for_each(|s| b.tick(at(s)));
-        assert_eq!(types(&b), Some(vec![415]));
+        b.ambient_losses(&lost(t::AMBIENT_BUNDLE, 0));
+        b.tick(at(91));
+        assert_eq!(types(&b), None, "nobody of the event's fell");
+        b.ambient_losses(&lost(t::AMBIENT_BUNDLE, 1));
+        (91..93).for_each(|s| b.tick(at(s)));
+        assert_eq!(types(&b), Some(vec![415]), "now one did");
         objective(json!({"state": 0}), at(100));
         a.tick(at(100));
         assert_eq!((types(&a), types(&b), sidecar.lock().unwrap().events_paid.len()), (None, None, 1));
@@ -2701,6 +2784,59 @@ mod tests {
         assert!(a.loot.lock().unwrap().contains_key(&host), "somebody is still there");
         b.on_leave(later);
         assert!(!a.loot.lock().unwrap().contains_key(&host), "an empty instance forgets them");
+    }
+
+    #[test]
+    fn a_public_event_shows_its_time_at_the_marker_until_the_player_takes_part() {
+        use crate::open_world::EventTier;
+        use crate::script_bridge::ambient_test_support as t;
+        use serde_json::json;
+        let (template, log, _, sidecar) = ambient_template(true);
+        let host = 0xD1A0_0000_0000_0BA1;
+        let (mut a, mut b) = (template.clone(), template);
+        enter(&mut a, &log, 0xD1A0_0000_0000_0BA2, 1, host, 0);
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        (0..8).for_each(|i| a.tick(at(i)));
+        a.take_routed_delta();
+        let run = a.ambient_runs.lock().unwrap().runs[&host].clone();
+        let target = json!([{"ref": {"bundle": t::AMBIENT_BUNDLE, "typeId": 2, "typeIndex": 26}}]);
+        let objective = |stage: u8, now| t::say(&mut run.lock().unwrap(), 32, 0, "playerObjective", json!({"state": stage, "navPoints": target, "tier": if stage == 3 { 1 } else { 0 }}), now);
+        // Whether the row, if one is sent, says that he takes part.
+        let part = |rows: Vec<SensorClientRef>| rows.into_iter().find(|c| c.name_i8 == 32).map(|c| c.a_value.unwrap().1[0x2C0..0x2C4] == [0xFF; 4]);
+        let hit = |p: &PublicHost, index: i16, health: f32, shield: f32| {
+            let mut image = vec![0; 0x48];
+            image[..4].copy_from_slice(&1u32.to_le_bytes());
+            image[crate::script_bridge::MEMBER_HEALTH..][..4].copy_from_slice(&health.to_le_bytes());
+            image[crate::script_bridge::MEMBER_SHIELD..][..4].copy_from_slice(&shield.to_le_bytes());
+            p.ambient_row_states(&[crate::sense::RowStateSense { group: t::AMBIENT_BUNDLE, kind: 2, index, image }]);
+        };
+        objective(1, at(10));
+        assert_eq!(part(a.take_routed_delta()), Some(false), "announced");
+        objective(2, at(20));
+        assert_eq!(part(a.take_routed_delta()), Some(false), "on, and he is not in it yet");
+        hit(&a, 26, 1.0, 1.0);
+        hit(&a, 27, 1.0, 1.0);
+        hit(&a, 27, 0.0, 1.0);
+        assert_eq!(part(a.take_routed_delta()), None, "the enemy it is about is not hurt, and a pilot was taken away");
+        hit(&a, 26, 1.0, 0.9);
+        assert_eq!(part(a.take_routed_delta()), Some(true), "now he is");
+        assert_eq!(part(a.take_routed_delta()), None, "once");
+        // One who comes later is told at his first look, and is in it too.
+        let (_, first) = enter(&mut b, &log, 0xD1A0_0000_0000_0BA3, 2, host, 1);
+        assert_eq!(part(first), Some(false));
+        assert_eq!(part(b.take_routed_delta()), Some(true));
+        objective(3, at(30));
+        assert_eq!(part(a.take_routed_delta()), Some(true));
+        a.tick(at(30));
+        assert_eq!(sidecar.lock().unwrap().events_paid.iter().map(|p| p.1).collect::<Vec<_>>(), [EventTier::Bronze; 2]);
+        assert_eq!(part(a.take_routed_delta()), None, "the result stays for those who were in it");
+        objective(0, at(40));
+        a.take_routed_delta();
+        objective(2, at(50));
+        assert_eq!(part(a.take_routed_delta()), Some(false), "the next one is a new one");
+        hit(&a, 27, 0.5, 1.0);
+        assert_eq!(part(a.take_routed_delta()), Some(true), "another named enemy of the event's: the Walker");
     }
 
     #[test]

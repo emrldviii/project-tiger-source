@@ -255,6 +255,17 @@ export function installNatives56578(bs, log) {
         return answer;
       });
     }
+    // A public event's marker can hang on an enemy of it: BullShcript has a place for a nav point, a squad or an object only, but
+    // the client finds where one stands by its reference (56578 0x109880). Setting the tier it has sends the objective again.
+    bs.nativeRegistry.rowVerb(
+      (self) => self.row?.typeId === self.types.PlayerObjective && waitStateByWriter.get(self.writer)?.publicArea,
+      (self, method, args) => {
+        const on = method === "nav_point_activate" ? bs.boundObjectOf(args[0])?.row : undefined;
+        if (on?.typeId !== self.types.Actor) return undefined;
+        self.objective.navPoint = { ref: { bundle: on.bundle, typeId: on.typeId, typeIndex: on.typeIndex } };
+        return bs.nativeRegistry.lookup("set_public_event_tier")(self, [self.objective.tier ?? 0], "set_public_event_tier");
+      }
+    );
     // #945 (D1_AH_SCRIPTS_DEVICE_ROWS): BullShcript writes a device command only to an Object row. On a device row the position
     // goes out as that row's own change, its stamp one up per command; snap_device_position() is there at once, without moving
     // to it. Off, or on any other row, the shared verb answers.

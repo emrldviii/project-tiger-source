@@ -45,11 +45,11 @@ the written groups (dropships), and:
 | 8 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 16 | pf_event_countdown_2factions[0] | 10 | a public event: written, in the bundle's own script (events.mjs) |
 | 16 | pf_event_dropship_multipoint_fallen[0] | 5 | a public event: written, in the bundle's own script (events.mjs) |
-| 16 | pf_event_patrol[0] | 1 | no objective of its own |
-| 16 | pf_event_patrol[1] | 1 | no objective of its own |
+| 16 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
+| 16 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 48 | pf_event_countdown_dropship[0] | 11 | a public event: written, in the bundle's own script (events.mjs) |
 | 48 | pf_event_countdown_dropship_only[0] | 11 | a public event: written, in the bundle's own script (events.mjs) |
-| 48 | pf_event_patrol[0] | 1 | no objective of its own |
+| 48 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 48 | pf_event_tank_drop[0] | 6 | a public event: written, in the bundle's own script (events.mjs) |
 
 Checked offline (`tools/script-host/test/ambient_cosmo.test.mjs`) and seen in the game on 24 December 2026, by one player on This PC

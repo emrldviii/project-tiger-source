@@ -44,8 +44,8 @@ the written groups (dropships), and:
 | Slice set | Group | Squads | Why |
 | --- | --- | --- | --- |
 | 8 | pf_event_countdown_2factions[0] | 10 | a public event: written, in the bundle's own script (events.mjs) |
-| 8 | pf_event_patrol[0] | 1 | no objective of its own |
-| 8 | pf_event_patrol[1] | 1 | no objective of its own |
+| 8 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
+| 8 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 8 | mini_taken_invasion_core | 1 | no objective of its own |
 | 8 | taken_invasion_party[0] | 3 | no objective of its own |
 | 8 | taken_invasion_party[1] | 3 | no objective of its own |
@@ -53,13 +53,13 @@ the written groups (dropships), and:
 | 8 | taken_invasion_party[3] | 3 | no objective of its own |
 | 8 | taken_invasion_party[4] | 3 | no objective of its own |
 | 8 | taken_invasion_party[5] | 3 | no objective of its own |
-| 48 | pf_event_patrol[0] | 1 | no objective of its own |
+| 48 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 48 | mini_taken_invasion_core | 1 | no objective of its own |
 | 48 | taken_invasion_party[0] | 4 | no objective of its own |
 | 48 | taken_invasion_party[1] | 4 | no objective of its own |
 | 48 | taken_invasion_party[2] | 4 | no objective of its own |
-| 112 | pf_event_patrol[0] | 1 | no objective of its own |
-| 112 | pf_event_patrol[1] | 1 | no objective of its own |
+| 112 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
+| 112 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 112 | bl_strike2_garage_blight_left | 1 | strike |
 | 112 | mini_taken_invasion_core | 1 | no objective of its own |
 | 112 | taken_invasion_party[0] | 4 | no objective of its own |
@@ -69,8 +69,8 @@ the written groups (dropships), and:
 | 112 | taken_invasion_party[4] | 4 | no objective of its own |
 | 112 | pf_quest_house_of_wolves | 5 | no objective of its own |
 | 144 | pf_event_countdown_dropship[0] | 11 | a public event: written, in the bundle's own script (events.mjs) |
-| 144 | pf_event_patrol[0] | 1 | no objective of its own |
-| 144 | pf_event_patrol[1] | 1 | no objective of its own |
+| 144 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
+| 144 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 144 | pf_event_skirmish[0] | 14 | no objective of its own |
 | 144 | mini_taken_invasion_core | 1 | no objective of its own |
 | 144 | taken_invasion_party[0] | 3 | no objective of its own |
@@ -79,8 +79,8 @@ the written groups (dropships), and:
 | 144 | taken_invasion_party[3] | 3 | no objective of its own |
 | 192 | pf_encounter_simple_patrols_vip | 1 | patrol mission target |
 | 192 | pf_event_countdown_dropship_only[0] | 11 | a public event: written, in the bundle's own script (events.mjs) |
-| 192 | pf_event_patrol[0] | 1 | no objective of its own |
-| 192 | pf_event_patrol[1] | 1 | no objective of its own |
+| 192 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
+| 192 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 192 | mini_taken_invasion_core | 1 | no objective of its own |
 | 192 | taken_invasion_party[0] | 4 | no objective of its own |
 | 192 | taken_invasion_party[1] | 4 | no objective of its own |

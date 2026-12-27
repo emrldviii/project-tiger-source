@@ -332,8 +332,8 @@ fn member_events(image: &[u8]) -> ([i32; 4], u8) {
 }
 
 /// Where a member's report has its health, and its second one.
-const MEMBER_HEALTH: usize = 0x3C;
-const MEMBER_SHIELD: usize = 0x40;
+pub(crate) const MEMBER_HEALTH: usize = 0x3C;
+pub(crate) const MEMBER_SHIELD: usize = 0x40;
 
 /// The health `at` that place (0 to 1, in steps of 1/14) in the report of a member that was made; nothing when it says the same
 /// as `last`, the incarnation and health read before. Seen on Skolas: 1 (left out) while he stood unhurt, 0.964 after the first hits.
@@ -2894,6 +2894,12 @@ struct AmbientRun {
     event_counts: Option<ItemRef>,
     zone_resets: HashMap<(u32, i16), u32>,
     event_over: Option<Option<EventResult>>,
+    /// The bundle of the event that is announced or on: what is the event's own is in it, and the patrol's is in others.
+    event_bundle: Option<u32>,
+    /// The enemy the running event is about, if its marker hangs on one; and whether he, or another named enemy of the event's, was
+    /// hurt since.
+    event_target: Option<(u32, i16)>,
+    event_hurt: bool,
     event_out: VecDeque<([u8; 8], Vec<u8>)>,
 }
 
@@ -3303,6 +3309,9 @@ impl ScriptBridge {
             event_counts: None,
             zone_resets: HashMap::new(),
             event_over: None,
+            event_bundle: None,
+            event_target: None,
+            event_hurt: false,
             event_out: VecDeque::new(),
         });
         self.begin_run(activity, AMBIENT_INDEX, now);
@@ -3323,11 +3332,17 @@ impl ScriptBridge {
     }
 
     /// The scripts changed their event's objective: `0` nothing, `1` incoming, `2` on, `3` done, `4` failed.
-    fn note_event(&mut self, state: &serde_json::Value) {
+    fn note_event(&mut self, bundle: u32, state: &serde_json::Value) {
         let Some(a) = self.ambient.as_mut() else { return };
         let stage = state.get("state").and_then(serde_json::Value::as_u64).unwrap_or(0);
         let was = std::mem::replace(&mut a.event_stage, stage);
         a.event_counts = state.get("progressItem").and_then(|r| serde_json::from_value(r.clone()).ok());
+        a.event_bundle = (stage != 0).then_some(bundle);
+        if stage < 2 {
+            (a.event_target, a.event_hurt) = (None, false);
+        } else if let Some(on) = state.pointer("/navPoints/0/ref").and_then(|r| serde_json::from_value::<ItemRef>(r.clone()).ok()) {
+            a.event_target = (on.type_id == crate::row_encoders::KIND_ACTOR).then_some((on.bundle, on.type_index));
+        }
         if stage == was || !matches!(was, 1 | 2) || matches!(stage, 1 | 2) {
             return;
         }
@@ -3359,6 +3374,21 @@ impl ScriptBridge {
     /// The event is announced or its fight is on: what a member does now can make him take part.
     pub fn event_is_announced(&self) -> bool {
         self.ambient.as_ref().is_some_and(|a| matches!(a.event_stage, 1 | 2))
+    }
+
+    /// The running event's objective is over and still shown.
+    pub fn event_is_over(&self) -> bool {
+        self.ambient.as_ref().is_some_and(|a| a.event_stage > 2)
+    }
+
+    /// Something of the bundle `group` is the announced or running event's own.
+    pub fn is_the_events(&self, group: u32) -> bool {
+        self.ambient.as_ref().is_some_and(|a| a.event_bundle == Some(group))
+    }
+
+    /// The event that is on has a named enemy (its target, the Walker), and he was hurt.
+    pub fn event_enemy_is_hurt(&self) -> bool {
+        self.event_is_on() && self.ambient.as_ref().is_some_and(|a| a.event_hurt)
     }
 
     /// A member's game says he went through player trigger `row`: for the area's scripts, if it is one of theirs.
@@ -4449,14 +4479,24 @@ impl ScriptBridge {
                             r.group, r.index
                         );
                     }
+                    let shield_was = run.reports.shields.get(&key).copied().flatten().filter(|s| s.0 == generation);
                     if let Some(generation) = self.encoders.actor_incarnation(&key, generation) {
                         let heartbeat = (self.encoders.rows() || self.encoders.holds(&key)).then_some(heartbeat);
                         out.push(HostMsg::ActorState { bundle, type_index: r.index, generation, cookie, pc, heartbeat, failed });
                         if let Some(fraction) = member_health(&r.image, MEMBER_HEALTH, run.reports.health.entry(key).or_default()) {
                             tracing::info!("⭐ member {:#010x}/0x2/{} health {fraction:.3}", r.group, r.index);
+                            if let Some(a) = self.ambient.as_mut() {
+                                // A ship's pilot goes from 1 to 0 as he is taken away, and nobody shot at him.
+                                a.event_hurt |= a.event_target == Some((bundle, r.index)) && fraction < 1.0
+                                    || a.event_bundle == Some(bundle) && fraction > 0.0 && fraction < 1.0;
+                            }
                             out.push(HostMsg::ActorHealth { bundle, type_index: r.index, fraction });
                         }
                         let second = member_health(&r.image, MEMBER_SHIELD, run.reports.shields.entry(key).or_default());
+                        // Shots at his shield count too. What an enemy without one reads is not known: only a fall says something.
+                        if let (Some(was), Some(is), Some(a)) = (shield_was, second, self.ambient.as_mut()) {
+                            a.event_hurt |= a.event_target == Some((bundle, r.index)) && is < was.1;
+                        }
                         if let Some(fraction) = second.filter(|_| self.encoders.rows()) {
                             tracing::info!("⭐ member {:#010x}/0x2/{} second health {fraction:.3}", r.group, r.index);
                             out.push(HostMsg::ActorShield { bundle, type_index: r.index, fraction });
@@ -6827,7 +6867,7 @@ impl ScriptBridge {
             self.phase_enemies.insert(key);
         }
         if key.kind == crate::row_encoders::KIND_PLAYER_OBJECTIVE {
-            self.note_event(&c.state);
+            self.note_event(c.item.bundle, &c.state);
         }
         if let (Some(a), Some(n)) = (self.ambient.as_mut(), c.state.pointer("/capturable/resetStamp").and_then(serde_json::Value::as_u64)) {
             a.zone_resets.insert((c.item.bundle, c.item.type_index), n as u32);

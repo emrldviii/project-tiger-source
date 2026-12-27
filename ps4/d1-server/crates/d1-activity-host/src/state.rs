@@ -1788,7 +1788,7 @@ impl ActivityInstance {
                 if self.gather_rewards {
                     self.pay_gathered(struct_image, &types, now);
                 }
-                if let Some(p) = self.public.as_ref().filter(|p| p.is_public_instance() && p.runs_ambient()) {
+                if let Some(p) = self.public.as_mut().filter(|p| p.is_public_instance() && p.runs_ambient()) {
                     let own = p.player_key().is_some_and(|k| kill_credit(struct_image) == Some(k));
                     let killed = own && self.script_config.as_ref().is_some_and(|c| crate::script_bridge::pve_counts(&c.incidents, struct_image, n).kills > 0);
                     let used = types.contains(&INCIDENT_INTERACTION).then(|| interaction_identifier(struct_image)).flatten();
@@ -3700,6 +3700,7 @@ impl ActivityInstance {
                 p.player_rows_sensed(&update.player_rows, self.player_mirror);
                 p.ambient_sense(&update.counts, &update.squads);
                 p.ambient_row_states(&update.rows);
+                p.ambient_losses(&update.tallies);
             }
             if let Some(c) = self.crucible.as_ref() {
                 c.player_rows_sensed(&update.player_rows);

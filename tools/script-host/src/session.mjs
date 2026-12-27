@@ -366,6 +366,7 @@ export class ActivitySession {
       this.closure.map((path) => scripts.byPath.get(path)?.text ?? ""), (line) => this.log(line));
     bindSquadReports(this.runtime, this.squadReports, this.api.itemKey, this.assistReports, {
       down: this.squadDown, up: this.squadUp, memberDown: this.memberDown, members: this.members, lastCounts: this.lastCounts, zeros: this.zeros, squadPlaced: this.squadPlaced, entered: this.entered, areas: this.areas, passed: this.passed, flow: this.reportFlow, stateOnly: this.stateOnly, gone: this.gone, goneMembers: this.goneMembers, named: this.namedMembers,
+      publicArea: /^ambient_/.test(this.activity.name),
     });
     bindDeviceReset(this.runtime);
     bindCues(this.runtime);

@@ -56,15 +56,15 @@ the written groups (dropships), and:
 | 48 | pf_event_countdown_dropship_only[1] | 11 | a public event: written, in the bundle's own script (events.mjs) |
 | 48 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 48 | pf_event_dropship_multipoint_fallen[1] | 4 | a public event: written, in the bundle's own script (events.mjs) |
-| 48 | pf_event_patrol[0] | 1 | no objective of its own |
+| 48 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 56 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 56 | pf_event_dropship_multipoint_fallen[1] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 56 | pf_event_dropship_multipoint_fallen[2] | 3 | no objective of its own |
 | 88 | pf_event_countdown_dropship[0] | 11 | a public event: written, in the bundle's own script (events.mjs) |
 | 88 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 88 | pf_event_dropship_multipoint_fallen[1] | 4 | a public event: written, in the bundle's own script (events.mjs) |
-| 88 | pf_event_patrol[0] | 1 | no objective of its own |
-| 88 | pf_event_patrol[1] | 1 | no objective of its own |
+| 88 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
+| 88 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 88 | pf_event_pike_gang[0] | 1 | no objective of its own |
 | 96 | pf_event_tank_drop[0] | 6 | a public event: written, in the bundle's own script (events.mjs) |
 | 96 | pf_event_tank_drop[1] | 6 | a public event: written, in the bundle's own script (events.mjs) |
@@ -76,8 +76,8 @@ the written groups (dropships), and:
 | 96 | taken_invasion_party[3] | 5 | no objective of its own |
 | 152 | smpl_fallen_strike_arena01 | 3 | strike |
 | 152 | smpl_hive_strike_arena01 | 2 | strike |
-| 160 | pf_event_patrol[0] | 1 | no objective of its own |
-| 160 | pf_event_patrol[1] | 1 | no objective of its own |
+| 160 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
+| 160 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 160 | pf_event_skirmish[0] | 14 | no objective of its own |
 | 160 | mini_taken_invasion_core | 1 | no objective of its own |
 | 160 | taken_invasion_party[0] | 5 | no objective of its own |

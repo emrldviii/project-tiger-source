@@ -3,13 +3,15 @@
 //
 // The public events of the ambient worlds (ambient.mjs writes them beside the squad groups). An event is a prefab: the same
 // rows below `pf_event_<kind>[n].` in every area that has it, so one script a kind does for all. Written so far: the
-// extraction crews (`pf_event_dropship_multipoint_fallen`) and the Warsat (`pf_event_countdown_*`). What an event does is ours, from the names of its rows, what a
+// extraction crews (`pf_event_dropship_multipoint_fallen`), the Warsat (`pf_event_countdown_*`), the Fallen Walker
+// (`pf_event_tank_drop`) and the target (`pf_event_patrol`). What an event does is ours, from the names of its rows, what a
 // recorded patrol shows of one (notes/d1-live-captures-patrol-tower-2026-11-06.md: how long after the area's start it comes,
 // its first half minute, its tiers) and what players wrote down of it in 2014 (the crews, their clocks, the Warsat's bar).
 import { HDR, comment } from "../strike-gen/lib.mjs";
 
 export const FIRST = 465; // capture: an instance's first event was announced 463 and 472 s after the instance started
-export const NEXT = 480; // open value (ours): from an event's end to the next one; no recording has a second event
+export const NEXT = 420; // open value (ours): from when the patrol is back after an event to the next one; no recording has a second event
+export const BACK = 60; // open value (ours): from an event's end until the patrol's enemies who made room for it come back
 export const COMING = 20; // capture: 13 and 31 s from the announcement to the start
 export const MEET = 60; // players' notes: a minute to get to the first drill
 export const CREWS = [90, 60, 60]; // players' notes: a minute and a half for the first crew, a minute for each after it
@@ -72,6 +74,34 @@ export const PAUSE = 15; // open value (ours): and the shortest, once the last o
 export const WALKERS = { ambient_cosmo: { "7c2845cf": 3 }, ambient_moon: { c37ff456: 1 }, ambient_venus: { "5617fd19": 1 } };
 const WALKER = "pf_event_tank_drop";
 
+// The target ("Eliminate the Target").
+export const HUNT = 300; // players' notes: five minutes to kill him
+export const LAST_RUN = 30; // open value (ours): seconds left when he starts on the last part of his way
+export const ARRIVES = 30; // ours: he counts as there so long after his orders if the game never said that he left; the longest part of a way is some 145 m
+export const STUCK = 60; // ours: so long after his orders, if he is still not there, he gets the next ones
+// What the original's scripts tell enemies who are to go somewhere while they are shot at (recorded in its raids: as the Vex of the Vault
+// of Glass make for a plate, and with new orders in King's Fall). Without it the target stayed and fought at his first place (seen in the
+// game). The second name is in every kind of enemy's list as well, and no recording has it: that he is told so as he runs is ours. So is
+// the third: a Minotaur who has lost his head went for the player instead of his next place (seen in the game: some 50 s from one to the
+// next, where others took about 10). With it one was seen trying to get there.
+export const GOES = "temper_always_move";
+export const RUNS = "temper_combat_flee";
+export const LEAVES_BE = "temper_combat_no_melee";
+export const FLEES = 0.33; // players' notes: with a third of his health left he runs for it and waits nowhere
+// by world, bundle and variation: how many places his way has, the last one being where he gets away (content). Two of the ways have
+// their orders the other way round after the first: 0, 4, 3, 2, 1 for the places 0 to 4 (content: which hill an order names).
+// `out`: the orders for the last place, the first ones of another objective in the area, as [its bundle, its row]. On Mars (48) the last
+// hill is some ten metres below the ground (content: the object there, `o_goal`, stands on it, and so do the other ways' last hills):
+// the target was seen to stay where he was, for as long as he lived. A post of the patrol's enemies is around the same object.
+const back = (places, out) => ({ places, back: true, out });
+export const TARGETS = {
+  ambient_cosmo: { "358ebae1": [5], "0eac8b67": [5, 6], "3d2fa81a": [back(5), 4] },
+  ambient_moon: { e95e66c4: [9, 4], c37ff456: [4] },
+  ambient_venus: { "5e4d227e": [7, 8] },
+  ambient_mars: { a15f3eaf: [6, 6], e0984f46: [back(5, ["4b13d95c", "pf_encounter_dropship_bunker._objective"])], ad076d44: [7, 8], "9f5429a5": [6, 4], c46e75ef: [5, 8] },
+};
+const TARGET = "pf_event_patrol";
+
 // The Warsats by world and bundle: the prefab, how many of it, its ships and the order that has a wave come close (content).
 // `only`: ships bring every wave; else every second one, and the others have a place of their own on the ground.
 const [SKIFF, HARVESTER, TOMB_SHIP, CLOUD] = ["skiff", "harvester", "tomb_ship", "cloud"];
@@ -126,7 +156,8 @@ const OURS = "Generated (tools/script-host/tools/story-gen/events.mjs). Row: the
 // Whether a group of a bundle's squads is an event written here (ambient.mjs says so in its README).
 export function isWritten(world, hex, group) {
   const at = /^(\w+)\[(\d+)\]$/.exec(group);
-  const count = at?.[1] === PREFAB ? DRILLS[world]?.[hex]?.length : at?.[1] === WALKER ? WALKERS[world]?.[hex] : WARSATS[world]?.[hex]?.find((w) => w.prefab === at?.[1])?.count;
+  const counts = { [PREFAB]: DRILLS[world]?.[hex]?.length, [WALKER]: WALKERS[world]?.[hex], [TARGET]: TARGETS[world]?.[hex]?.length };
+  const count = at?.[1] in counts ? counts[at[1]] : WARSATS[world]?.[hex]?.find((w) => w.prefab === at?.[1])?.count;
   return Number(at?.[2]) < (count ?? 0);
 }
 const kind = (world, sites) => `${world}_event_crews_${sites.length}`;
@@ -1204,6 +1235,185 @@ ${everyone.map((sq) => `    gone(${sq})
 `;
 }
 
+function targetPreset(world) {
+  return `${head(world, `${world}_event_target_preset.esu`)}${comment(`What is said and shown of the target (rows <event>.pf_preset.*): the objective, the Ghost's lines and the music. Recorded (three events, two won with gold and one that nobody took part in): which lines there are at the announcement, as somebody hits him, as the objective's count goes up and at the end. ${OURS}`)}
+
+player_objective po_event_patrol
+sequence seq_intro_behavior
+sequence seq_patrol_announce
+sequence seq_patrol_engage
+sequence seq_patrol_update_progress
+sequence seq_patrol_ending_progress
+sequence seq_patrol_complete_gold_generic
+sequence seq_patrol_complete_silver_generic
+sequence seq_patrol_complete_bronze_generic
+sequence seq_patrol_complete_failure
+sequence seq_patrol_music1
+
+def announce():
+    po_event_patrol.set_incoming()
+    seq_intro_behavior.start()
+    seq_patrol_announce.start()
+
+# The count is of the places on his way that he came to: the HUD calls them "Checkpoints Reached".
+def begins(places):
+    seq_intro_behavior.stop()
+    po_event_patrol.set_active()
+    po_event_patrol.progress_activate(0, places)
+    po_event_patrol.timer_activate(${HUNT})
+    po_event_patrol.timer_start()
+
+def engage():
+    seq_patrol_engage.start()
+    seq_patrol_music1.start()
+
+# The original's tiers: killed in time gold, nearly silver, else bronze (0 none, 1 bronze, 2 silver, 3 gold; the split is ours). Recorded:
+# the line of a lost one when nobody took part.
+def result(tier):
+    seq_patrol_music1.stop()
+    if tier == 0:
+        po_event_patrol.set_failed()
+        seq_patrol_complete_failure.start()
+    else:
+        po_event_patrol.set_public_event_tier(tier)
+        po_event_patrol.set_complete()
+        if tier == 3:
+            seq_patrol_complete_gold_generic.start()
+        elif tier == 2:
+            seq_patrol_complete_silver_generic.start()
+        else:
+            seq_patrol_complete_bronze_generic.start()
+
+def over():
+    seq_intro_behavior.stop()
+    seq_patrol_music1.stop()
+    po_event_patrol.clear()
+`;
+}
+
+function targetText(world) {
+  return `${head(world, `${world}_event_target.esu`)}${comment(`"Eliminate the Target" (rows <event>.*). One strong enemy goes from place to place and gets away at the last one, or when ${HUNT / 60} minutes are up; until then he has to be killed. He stays at each place for his share of the time, and runs for it once he is badly hurt. Players' notes of 2014: the minutes, the places and the way out, the run. Content: who he is, where he appears, his orders, one for each place of his way, and the object at the last one. Recorded: the lines. ${OURS}`)}
+
+${world}_event_target_preset pf_preset
+squad sq_boss
+squad_member sq_boss__cell_boss
+objective obj_boss_path
+object o_goal
+
+int places = 0
+bool from_the_end = false
+bool other_way_out = false
+int way_out = 0  # gets_away_by()'s
+
+def arm():
+    sq_boss.set_objective(obj_boss_path)
+
+def goes_to(n, reversed):
+    places = n
+    from_the_end = reversed
+
+def gets_away_by(orders):
+    way_out = orders
+    other_way_out = true
+
+# His orders for a place: on some ways those after the first have the last place first.
+def goes_on_to(place):
+    sq_boss.activate_temperament("${GOES}")
+    if other_way_out and place + 1 == places:
+        sq_boss.set_objective(way_out)
+        sq_boss.set_task(0)
+    elif from_the_end:
+        sq_boss.set_task(places - place)
+    else:
+        sq_boss.set_task(place)
+
+# Until he is killed, gets away or the time is up: his health at the end, 0 when he is killed, or 2 when nobody hurt him. The count of
+# his squad is of those who stand where their orders are, so it goes to 0 as he leaves and is 1 once he is there; his own health says
+# whether he lives. A host that keeps back a count of 0 never says that he left.
+def hunt():
+    stay = ${HUNT - LAST_RUN} / (places - 1)
+    at = 0
+    there = false
+    left = false
+    away = false
+    under_way = 0
+    engaged = false
+    halfway = false
+    runs = false
+    health = 1
+    while health > 0 and not away and not pf_preset.po_event_patrol.timer_is_complete():
+        sleep(1)
+        health = sq_boss__cell_boss.get_health_fraction()
+        if not engaged and health < 1:
+            engaged = true
+            pf_preset.engage()
+        if health > 0 and not runs and health <= ${FLEES}:
+            runs = true
+            sq_boss.activate_temperament("${RUNS}")
+            sq_boss.activate_temperament("${LEAVES_BE}")
+        go = false
+        if health > 0 and not there:
+            under_way = under_way + 1
+            standing = sq_boss.count_at_firing_area()
+            if standing == 0:
+                left = true
+            if standing > 0 and (left or under_way >= ${ARRIVES}):
+                there = true
+                if not runs:
+                    sq_boss.deactivate_temperament("${GOES}")
+                pf_preset.po_event_patrol.progress_update(at + 1)
+                if at + 1 == places:
+                    away = true
+                elif engaged and at + 2 == places:
+                    pf_preset.seq_patrol_ending_progress.start()
+                elif engaged and not halfway and (at + 1) * 2 >= places:
+                    halfway = true
+                    pf_preset.seq_patrol_update_progress.start()
+            elif under_way >= ${STUCK} and at + 1 < places:
+                go = true
+        elif health > 0:
+            go = runs or pf_preset.po_event_patrol.timer_get_current() <= ${HUNT} - stay * (at + 1)
+        if go:
+            at = at + 1
+            goes_on_to(at)
+            there = false
+            left = false
+            under_way = 0
+    if not engaged:
+        return 2
+    return health
+
+def run():
+    pf_preset.announce()
+    sleep(${COMING})
+    arm()
+    sq_boss.set_task(0)
+    o_goal.create()
+    sq_boss__cell_boss.place()
+    pf_preset.begins(places)
+    pf_preset.po_event_patrol.nav_point_activate(sq_boss__cell_boss)
+    health = hunt()
+    pf_preset.po_event_patrol.nav_point_clear()
+    if health <= 0:
+        pf_preset.result(3)
+    elif health <= ${NEARLY}:
+        pf_preset.result(2)
+    elif health <= 1:
+        pf_preset.result(1)
+    else:
+        pf_preset.result(0)
+    if health > 0:
+        sq_boss.activate_temperament("${FADES}")
+    sleep(${FADING})
+    sq_boss__cell_boss.remove()
+    for name in ["${GOES}", "${RUNS}", "${LEAVES_BE}", "${FADES}"]:
+        sq_boss.deactivate_temperament(name)
+    o_goal.delete_object()
+    sleep(${SHOWN - FADING})
+    pf_preset.over()
+`;
+}
+
 // A bundle's events, the kinds in turn: [array, its class, how many].
 function rotation(arrays) {
   const longest = Math.max(...arrays.map(([, , n]) => n));
@@ -1217,15 +1427,18 @@ function bundleText(world, place, hex, regions, patrol) {
   const classes = [...new Set(drills.map((s) => kind(world, s)))];
   if (classes.length > 1) throw new Error(`${world} ${hex}: variations of different sizes`);
   const walkers = WALKERS[world]?.[hex] ?? 0;
-  const arrays = [...warsats.map((w) => [w.prefab, warsatKind(world, w), w.count]), ...(drills.length ? [[PREFAB, classes[0], drills.length]] : []), ...(walkers ? [[WALKER, `${world}_event_walker`, walkers]] : [])];
+  const targets = TARGETS[world]?.[hex] ?? [];
+  const arrays = [...warsats.map((w) => [w.prefab, warsatKind(world, w), w.count]), ...(drills.length ? [[PREFAB, classes[0], drills.length]] : []), ...(walkers ? [[WALKER, `${world}_event_walker`, walkers]] : []), ...(targets.length ? [[TARGET, `${world}_event_target`, targets.length]] : [])];
   const lands = warsats.filter((w) => w.lands).flatMap((w) => w.lands.map((ships, i) => ships
     .map(([ship, way, marker, turns = false]) => `    ${w.prefab}[${i}].pf_point[${ship}].comes_from(${way}, ${marker}, ${turns})\n`).join("")
     + `    ${w.prefab}[${i}].ships(${ships[0][0]}, ${ships.at(-1)[0]})\n`)).join("");
   const others = warsats.filter((w) => w.others).flatMap((w) => w.others.flatMap((ships, i) => ships
     .map(([ship, how, ...at]) => `    ${w.prefab}[${i}].pf_point[${ship}].${how}(${at.join(", ")})\n`))).join("");
-  const said = [...(warsats.length ? [`the Warsat, ${warsats.reduce((n, w) => n + w.count, 0)}`] : []), ...(drills.length ? [`the extraction crews, ${drills.length}`] : []), ...(walkers ? [`the Fallen Walker, ${walkers}`] : [])];
+  const ways = targets.map((way, i) => `    ${TARGET}[${i}].goes_to(${way.places ?? way}, ${way.back ?? false})\n`).join("");
+  const outs = Object.fromEntries(targets.flatMap((way, i) => (way.out ? [[`${TARGET}[${i}]`, `        ${TARGET}[${i}].gets_away_by(bundle_${way.out[0]}.${way.out[1]})\n`]] : [])));
+  const said = [...(warsats.length ? [`the Warsat, ${warsats.reduce((n, w) => n + w.count, 0)}`] : []), ...(drills.length ? [`the extraction crews, ${drills.length}`] : []), ...(walkers ? [`the Fallen Walker, ${walkers}`] : []), ...(targets.length ? [`the target, ${targets.length}`] : [])];
   const one = said.length === 1 && said[0].endsWith(" 1");
-  return `${head(world, `${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: its public events (bundle 0x${hex}), one after the other: ${said.length > 1 ? `${said.slice(0, -1).join(", ")}, and ${said.at(-1)}` : said[0]} ${one ? "variation" : "variations"}. Capture: the first comes ${FIRST} s after the area's start. Ours: the order, and ${NEXT} s from one's end to the next. Not written: the bundle's other events. ${OURS}`)}
+  return `${head(world, `${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: its public events (bundle 0x${hex}), one after the other: ${said.length > 1 ? `${said.slice(0, -1).join(", ")}, and ${said.at(-1)}` : said[0]} ${one ? "variation" : "variations"}. Capture: the first comes ${FIRST} s after the area's start. Ours: the order, and ${BACK + NEXT} s from one's end to the next, ${BACK} of them until the patrol's enemies come back. Not written: the bundle's other events. ${OURS}`)}
 
 @activity_bundle(0x${hex})
 ${patrol.map((b) => `encounter_handle bundle_${b}\n`).join("")}${arrays.map(([name, cls, n]) => `static_array<${cls}, ${n}> ${name}\n`).join("")}int first_event = ${FIRST}
@@ -1233,13 +1446,13 @@ int next_event = ${NEXT}
 
 @startup()
 script sc_public_events():
-${lands}${others}${arrays.map(([name]) => `    for event in ${name}:\n        event.arm()\n`).join("")}    sleep(first_event)
+${lands}${others}${ways}${arrays.map(([name]) => `    for event in ${name}:\n        event.arm()\n`).join("")}    sleep(first_event)
     while true:
-${rotation(arrays).map((e) => `${patrol.map((b) => `        bundle_${b}.make_room()\n`).join("")}        ${e}.run()\n${patrol.map((b) => `        bundle_${b}.event_is_over()\n`).join("")}        sleep(next_event)\n`).join("")}`;
+${rotation(arrays).map((e) => `${outs[e] ?? ""}${patrol.map((b) => `        bundle_${b}.make_room()\n`).join("")}        ${e}.run()\n        sleep(${BACK})\n${patrol.map((b) => `        bundle_${b}.event_is_over()\n`).join("")}        sleep(next_event)\n`).join("")}`;
 }
 
 // The bundles of a world that have public events written here.
-export const eventBundles = (world) => [...new Set([...Object.keys(DRILLS[world] ?? {}), ...Object.keys(WARSATS[world] ?? {}), ...Object.keys(WALKERS[world] ?? {})])];
+export const eventBundles = (world) => [...new Set([...Object.keys(DRILLS[world] ?? {}), ...Object.keys(WARSATS[world] ?? {}), ...Object.keys(WALKERS[world] ?? {}), ...Object.keys(TARGETS[world] ?? {})])];
 
 // The files of a world's public events: [path below es/<world>, text]. `regions(hex)`: the slice sets a bundle is in; `patrol(hex)`: the
 // bundles with squad groups that share one of them.
@@ -1265,6 +1478,10 @@ export function eventFiles(world, place, regions, patrol) {
     ...(WALKERS[world] ? [
       [`${world}_event_walker_preset.esu`, walkerPreset(world)],
       [`${world}_event_walker.esu`, walkerText(world)],
+    ] : []),
+    ...(TARGETS[world] ? [
+      [`${world}_event_target_preset.esu`, targetPreset(world)],
+      [`${world}_event_target.esu`, targetText(world)],
     ] : []),
     ...[...classes].map(([name, text]) => [`${name}.esu`, text]),
     ...bundles.map((hex) => [`${world}/bundle_${hex}.es`, bundleText(world, place, hex, regions(hex), patrol(hex))]),

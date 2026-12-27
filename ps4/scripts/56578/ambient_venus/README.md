@@ -43,8 +43,8 @@ the written groups (dropships), and:
 
 | Slice set | Group | Squads | Why |
 | --- | --- | --- | --- |
-| 32 | pf_event_patrol[0] | 1 | no objective of its own |
-| 32 | pf_event_patrol[1] | 1 | no objective of its own |
+| 32 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
+| 32 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 32 | pf_event_vex_block[0] | 14 | no objective of its own |
 | 32 | pf_event_vex_block[1] | 14 | no objective of its own |
 | 32 | pf_event_vex_block[2] | 14 | no objective of its own |

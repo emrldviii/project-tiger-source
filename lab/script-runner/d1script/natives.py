@@ -308,13 +308,17 @@ class Squad(Row):
         # the client moves a squad to its firing areas only with the objective AND a top-level task index with
         # that task's influencer (tools/script-host/src/default_task.mjs). An int here is the task index; its influencer is
         # the task record's +0x0C (objective definition, class-0x8080050B list). A name (or its hash, "0x...") is looked up
-        # among the objective's tasks on an ambient world; a mission's (a script's set_task("0x...")) is not
-        # mapped to an index yet and is ignored.
-        if isinstance(task, str) and self.rt.ambient:
-            name = int(task, 16) if task.startswith('0x') else fnv1(task)
-            tasks = next((o.get('tasks') or [] for o in self.rt.orders.get(str(self.bundle)) or []
-                          if self.objective and o['typeIndex'] == self.objective['typeIndex']), [])
-            task, influencer = next(((k, t['influencer']) for k, t in enumerate(tasks) if t.get('name') == name), (None, None))
+        # among the objective's tasks on an ambient world, and so is an int's influencer; a mission's (a script's
+        # set_task("0x...")) is not mapped to an index yet and is ignored.
+        if self.rt.ambient and influencer is None:
+            own = self.objective or {}      # it may be another bundle's
+            tasks = next((o.get('tasks') or [] for o in self.rt.orders.get(str(own.get('bundle'))) or []
+                          if o['typeIndex'] == own.get('typeIndex')), [])
+            if isinstance(task, str):
+                name = int(task, 16) if task.startswith('0x') else fnv1(task)
+                task = next((k for k, t in enumerate(tasks) if t.get('name') == name), None)
+            if task is not None and 0 <= task < len(tasks):
+                influencer = tasks[int(task)]['influencer']
         if isinstance(task, (int, float)) and not isinstance(task, bool):
             self.task = int(task)
             self.task_influencer = int(influencer) if isinstance(influencer, (int, float)) else -1
@@ -804,8 +808,9 @@ class PlayerObjective(Row):
     def m_nav_point_activate(self, np=None, *_):
         r = np.ref() if hasattr(np, 'ref') else None
         # Its place goes with it: the client has it from the reference only while the nav point's area is loaded. A public event's
-        # hangs on an object (56578 0x109880 finds where any of a dozen kinds stands), which only the client knows the place of.
-        an_events = self.rt.ambient and r and KIND_OF_TYPE.get(r['typeId']) == 'object'
+        # hangs on an object or on an enemy (56578 0x109880 finds where any of a dozen kinds stands), which only the client knows
+        # the place of.
+        an_events = self.rt.ambient and r and KIND_OF_TYPE.get(r['typeId']) in ('object', 'actor')
         at = self.rt.nav_places.get((r['bundle'], r['typeIndex'])) if r and not an_events else None
         self.nav = [{'ref': r, **dict(zip('xyz', at or ()))}] if r else []
         self._send()

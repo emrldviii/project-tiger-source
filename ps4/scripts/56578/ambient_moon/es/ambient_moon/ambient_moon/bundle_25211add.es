@@ -5,16 +5,17 @@
 #
 # The Moon, slice set 8: its public events (bundle 0x25211add), one after the other: the Warsat,
 # 3, and the extraction crews, 1 variations. Capture: the first comes 465 s after the area's
-# start. Ours: the order, and 480 s from one's end to the next. Not written: the bundle's other
-# events. Generated (tools/script-host/tools/story-gen/events.mjs). Row: the names. The order of
-# things is ours. Not Bungie's script.
+# start. Ours: the order, and 480 s from one's end to the next, 60 of them until the patrol's
+# enemies come back. Not written: the bundle's other events. Generated
+# (tools/script-host/tools/story-gen/events.mjs). Row: the names. The order of things is ours. Not
+# Bungie's script.
 
 @activity_bundle(0x25211add)
 encounter_handle bundle_c91e47bb
 static_array<ambient_moon_event_warsat_drop_one, 3> pf_event_countdown_dropship
 static_array<ambient_moon_event_crews_3, 1> pf_event_dropship_multipoint_fallen
 int first_event = 465
-int next_event = 480
+int next_event = 420
 
 @startup()
 script sc_public_events():
@@ -33,17 +34,21 @@ script sc_public_events():
     while true:
         bundle_c91e47bb.make_room()
         pf_event_countdown_dropship[0].run()
+        sleep(60)
         bundle_c91e47bb.event_is_over()
         sleep(next_event)
         bundle_c91e47bb.make_room()
         pf_event_dropship_multipoint_fallen[0].run()
+        sleep(60)
         bundle_c91e47bb.event_is_over()
         sleep(next_event)
         bundle_c91e47bb.make_room()
         pf_event_countdown_dropship[1].run()
+        sleep(60)
         bundle_c91e47bb.event_is_over()
         sleep(next_event)
         bundle_c91e47bb.make_room()
         pf_event_countdown_dropship[2].run()
+        sleep(60)
         bundle_c91e47bb.event_is_over()
         sleep(next_event)
