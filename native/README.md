@@ -377,6 +377,7 @@ everything works as with it off.
 
 - `D1_SIM_FPS=60`: simulate 60 ticks a second instead of 30.
 - `D1_LATE_LATCH=0`: don't turn the drawn view by the mouse motion the next tick hasn't taken yet.
+- `D1_LATE_LATCH_3P=0`: the same for third-person cameras only (the Tower, swords, Sparrows, supers), which turn around the Guardian.
 - `D1_WALL_ALPHA=0`: place each frame between two ticks by the game's own fraction, not by the clock since the last tick.
 - `D1_PRESENT_PACE=1..3` (default `0`, off; also "Even frame pacing" in F10 while interpolation is on, from the next launch): pace capped, non-FIFO presents (`1` early, `2` deadline,
   `3` adaptive). A frame is never held past one capped period after the previous one.

@@ -948,6 +948,74 @@ static void test_wall_clock_alpha(void) {
     atomic_store_explicit(&g_view_phase_valid, 0, memory_order_release);
 }
 
+static void test_third_person_orbit_late_latch(void) {
+    const float k_half_pi = 1.57079632679f;
+    CamPose cam = {
+        .pos = {7.0f, 20.0f, 2.0f},
+        .fwd = {1.0f, 0.0f, 0.0f},
+        .up  = {0.0f, 0.0f, 1.0f},
+        .fov = 1.2f,
+        .pivot = {10.0f, 20.0f, 2.0f},
+        .arm_len = 3.0f,
+        .col_frac = 1.0f,
+        .has_pivot = 1,
+    };
+
+    // 90-degree yaw orbit around pivot: camera moves to (10, 17, 2) and looks along +Y.
+    CamPose orb = cam;
+    rotate_cam_late_3p(&orb, k_half_pi, 0.0f);
+    float exp_fwd[3] = {0.0f, 1.0f, 0.0f};
+    float exp_pos[3] = {10.0f, 17.0f, 2.0f};
+    near3(orb.fwd, exp_fwd);
+    near3(orb.pos, exp_pos);
+
+    // Pitch orbit maintains constant arm radius (3.0 m) and keeps camera aimed at pivot.
+    CamPose pitched = cam;
+    assert(rotate_cam_late_3p(&pitched, 0.0f, 0.5f) == 1);
+    float arm[3] = {pitched.pos[0] - pitched.pivot[0], pitched.pos[1] - pitched.pivot[1],
+                    pitched.pos[2] - pitched.pivot[2]};
+    assert(fabsf(sqrtf(dot3(arm, arm)) - 3.0f) < 1e-5f);
+    float dot_aim = dot3(arm, pitched.fwd) / 3.0f;
+    assert(fabsf(dot_aim - (-1.0f)) < 1e-4f);
+
+    // Collision pullback safety (col_frac < 0.95): large flick clamped so camera cannot swing into wall.
+    CamPose tight = cam;
+    tight.pos[0] = 8.8f; // pulled in to 1.2 m
+    tight.arm_len = 1.2f;
+    tight.col_frac = 0.4f;
+    rotate_cam_late_3p(&tight, 2.5f, 0.0f);
+    float yaw_applied = atan2f(tight.fwd[1], tight.fwd[0]);
+    assert(fabsf(yaw_applied - 0.65f) < 1e-4f);
+    float tarm[3] = {tight.pos[0] - tight.pivot[0], tight.pos[1] - tight.pivot[1],
+                     tight.pos[2] - tight.pivot[2]};
+    assert(fabsf(sqrtf(dot3(tarm, tarm)) - 1.2f) < 1e-4f);
+
+    // 3P blend_mouse_cam: rotating prev around prev.pivot eliminates double-counting and snap-back.
+    CamPose cur = cam;
+    rotate_cam_late_3p(&cur, 0.8f, -0.25f);
+    for (int sub = 0; sub <= 4; sub++) {
+        CamPose out;
+        blend_mouse_cam(&cam, &cur, sub * 0.25f, 0.8f, -0.25f, &out);
+        near3(out.fwd, cur.fwd);
+        near3(out.up, cur.up);
+        near3(out.pos, cur.pos);
+    }
+
+    // A camera already steeper than the 3P limit must not jump back to it.
+    CamPose steep = cam;
+    rotate_cam_late(&steep, 0.0f, 1.45f);
+    CamPose held = steep;
+    assert(rotate_cam_late_3p(&held, 0.0f, 0.01f) == 0);
+    near3(held.fwd, steep.fwd);
+
+    // An observer update without the 3P join drops the pivot; one with it keeps it.
+    g_obs_pivot.valid = g_obs_seen = 1;
+    obs_update_done();
+    assert(obs_pivot_active());
+    obs_update_done();
+    assert(!obs_pivot_active());
+}
+
 int main(void) {
     test_trampoline_keeps_ymm();
     test_director_gating();
@@ -1010,6 +1078,7 @@ int main(void) {
     test_capped_fp_alignment();
     test_shader_time_and_wind_gust();
     test_wall_clock_alpha();
-    puts("rigid, particle attachment, pose ownership, packet reuse, ADS, wall-alpha and swipe interpolation passed");
+    test_third_person_orbit_late_latch();
+    puts("rigid, particle attachment, pose ownership, packet reuse, ADS, wall-alpha, 3P orbit and swipe interpolation passed");
     return 0;
 }

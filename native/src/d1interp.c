@@ -103,7 +103,7 @@ enum {
     VA_LAYER_PUBLISH    = 0x834080,
     VA_CLOCK_OVERRIDE   = 0x18DCAA4,  // 0 = wall-time accumulator, 1 = one tick per frame
 
-    CAM_POS = 0x46C, CAM_FWD = 0x494, CAM_UP = 0x4A0, CAM_FOV = 0x4AC,
+    CAM_COL_FRAC = 0x458, CAM_POS = 0x46C, CAM_FWD = 0x494, CAM_UP = 0x4A0, CAM_FOV = 0x4AC,
     CAM_DOF = 0x530, CAM_VIS_OFF = 0x550, CAM_FP_FOV = 0x554, CAM_VIS_LEN = 0x218,
     REC_SHARE = 0x08, REC_ACCEPTED = 0x0C, REC_DUE = 0x14, REC_FRESH = 0x29, REC_TICK = 0x2A, REC_LAST = 0x2B,
     PKT_ACCEPTED = 0x192E8,
@@ -130,7 +130,8 @@ enum HandlerId {
     H_PREVIEW_BEFORE, H_PREVIEW_AFTER, H_LAYER_BEFORE, H_LAYER_AFTER,
     H_LAYER_WRITE_BEFORE, H_LAYER_WRITE_AFTER, H_LAYER_CLEAR_BEFORE, H_LAYER_CLEAR_AFTER,
     H_PACKET_NEW, H_PACKET_NEW_AFTER, H_WORLD_FLIP, H_WORLD_FLIP_AFTER, H_QUEUE_RECORD, H_EMITTER, H_CLOTH_TICK,
-    H_X5_END, H_X6, H_Y6_END, H_DEQUEUE, H_READY, H_WIND_GUST
+    H_X5_END, H_X6, H_Y6_END, H_DEQUEUE, H_READY, H_WIND_GUST,
+    H_OBS_POST
 };
 
 enum SiteKind { K_ENTRY, K_ENTRY_SKIP, K_MID, K_WRAP, K_CALL_SKIP };
@@ -262,6 +263,13 @@ static const InterpSite k_layer_write = {
 static const InterpSite k_layer_clear = {
     "UI backdrop clear", 0xACD210, K_WRAP, H_LAYER_CLEAR_BEFORE, 5, {0xE8, 0x6B, 0x6E, 0xD6, 0xFF}, PRE_NONE, 0
 };
+// Build 56578: observer_update (0x8EFAB0) computes the exact world-space 3rd-person orbit
+// focus point ([rsp+0x120..0x128]) and focus distance ([rsp+0x12C]) at 0x8F0E2E..0x8F0E59,
+// runs the camera obstruction raycast (0x8DF240) and writes final post-collision cam.pos
+// (cam+0x46C) and pullback fraction (cam+0x458) before joining at 0x8F1935 (r13 = cam).
+static const InterpSite k_obs_post = {
+    "observer 3P pivot", 0x8F1935, K_MID, H_OBS_POST, 6, {0x41, 0xBF, 0xFF, 0xFF, 0xFF, 0xFF}, PRE_POST_COPY, 0x8F193B
+};
 #ifdef __linux__
 // Build 56578. Late-extraction hooks, optional and independent of interpolation.
 static const InterpSite k_flip_sites[] = {
@@ -291,15 +299,17 @@ static __thread int tl_preview_copy;
 static float g_preview_scale;
 static int g_interp_on;
 static int g_late_latch_on;
+static int g_late_latch_3p_on = 1;
 static int g_wall_alpha_on = 1;
 static int g_serial_ok;
 static int g_dir_exit_ok;
 static int g_phase2_fp_ok;
 static int g_wc_gate_ok;
 static int g_cloth_interp_ok;
+static int g_obs_pivot_ok;
 
 // Counters (relaxed atomics, logged every 10 s)
-static u64 c_frames, c_due[4], c_cam_blends, c_cam_snaps, c_cam_served, c_cam_late;
+static u64 c_frames, c_due[4], c_cam_blends, c_cam_snaps, c_cam_served, c_cam_late, c_cam_late_3p;
 static u64 c_order[3], c_order_held;
 static u64 c_skin_blends, c_skin_snaps, c_pose_misses, c_fp_calls, c_fp_blends, c_fp_snaps;
 static u64 c_rigid_blends, c_rigid_snaps, c_emitter_samples, c_emitter_blends;
@@ -399,7 +409,8 @@ static void maybe_report(u64 now) {
     u64 fr = cnt_take(&c_frames);
     if (!fr) return;
     u64 d0 = cnt_take(&c_due[0]), d1 = cnt_take(&c_due[1]), d2 = cnt_take(&c_due[2]), d3 = cnt_take(&c_due[3]);
-    u64 cb = cnt_take(&c_cam_blends), cs = cnt_take(&c_cam_snaps), cv = cnt_take(&c_cam_served), cl = cnt_take(&c_cam_late);
+    u64 cb = cnt_take(&c_cam_blends), cs = cnt_take(&c_cam_snaps), cv = cnt_take(&c_cam_served);
+    u64 cl = cnt_take(&c_cam_late), cl3 = cnt_take(&c_cam_late_3p);
     u64 o0 = cnt_take(&c_order[0]), o1 = cnt_take(&c_order[1]), o2 = cnt_take(&c_order[2]), oh = cnt_take(&c_order_held);
     u64 sb = cnt_take(&c_skin_blends), ss = cnt_take(&c_skin_snaps);
     u64 fc = cnt_take(&c_fp_calls), fb = cnt_take(&c_fp_blends), fs = cnt_take(&c_fp_snaps);
@@ -407,9 +418,10 @@ static void maybe_report(u64 now) {
     u64 lb = cnt_take(&c_light_blends), ls = cnt_take(&c_light_snaps);
     u64 cl_s = cnt_take(&c_cloth_steps), cl_i = cnt_take(&c_cloth_interps), cl_n = cnt_take(&c_cloth_snaps);
     u64 wr = cnt_take(&c_wc_runs), ws = cnt_take(&c_wc_skips);
-    d1_log("[interp] %.1f s: %lu frames (due 0/1/2/3+: %lu/%lu/%lu/%lu) | cam %lu blends %lu served %lu late %lu snaps (order %lu/%lu/%lu held %lu) | skin %lu/%lu fp %lu/%lu/%lu rigid %lu/%lu light %lu/%lu | cloth %lu/%lu/%lu | pose misses %lu | moving emitter blends %lu/%lu samples | wc %lu/%lu",
+    d1_log("[interp] %.1f s: %lu frames (due 0/1/2/3+: %lu/%lu/%lu/%lu) | cam %lu blends %lu served %lu late (%lu 3P) %lu snaps (order %lu/%lu/%lu held %lu) | skin %lu/%lu fp %lu/%lu/%lu rigid %lu/%lu light %lu/%lu | cloth %lu/%lu/%lu | pose misses %lu | moving emitter blends %lu/%lu samples | wc %lu/%lu",
            (double)(now - last) * 1e-9, (unsigned long)fr, (unsigned long)d0, (unsigned long)d1, (unsigned long)d2,
-           (unsigned long)d3, (unsigned long)cb, (unsigned long)cv, (unsigned long)cl, (unsigned long)cs, (unsigned long)o0,
+           (unsigned long)d3, (unsigned long)cb, (unsigned long)cv, (unsigned long)cl, (unsigned long)cl3,
+           (unsigned long)cs, (unsigned long)o0,
            (unsigned long)o1, (unsigned long)o2, (unsigned long)oh, (unsigned long)sb, (unsigned long)ss,
            (unsigned long)fc, (unsigned long)fb, (unsigned long)fs, (unsigned long)rb, (unsigned long)rs,
            (unsigned long)lb, (unsigned long)ls,
@@ -1936,12 +1948,24 @@ void d1_flip_submitted(u64 dcb_array, u64 gnm_ns) {
 #endif
 }
 
-// Phase 1: Camera + Shader time interpolation
-typedef struct { float pos[3], fwd[3], up[3], fov, fp_fov, dof[3]; } CamPose;
+// Phase 1: Camera + Shader time interpolation (FP + 3rd-person orbit pivot)
+typedef struct {
+    float pos[3], fwd[3], up[3], fov, fp_fov, dof[3];
+    float pivot[3], arm_len, col_frac;
+    int has_pivot;
+} CamPose;
+typedef struct {
+    float pivot[3], arm_len, col_frac;
+    int valid;
+} ObsPivot;
+static u8 g_obs_lock;
+static ObsPivot g_obs_pivot;
+static int g_obs_seen;  // game main thread only: the observer update passed its 3P join
 static CamPose g_cam_prev, g_cam_cur;
 static u32 g_cam_ticks, g_cam_snaps_seen, g_cam_span = 1, g_cam_tick;
-static int g_cam_have, g_cam_quarantine;
+static int g_cam_have, g_cam_quarantine, g_cam_was_fp;
 static float g_span_yaw, g_span_pitch;  // Stage 3: mouse angles absorbed into (g_cam_cur - g_cam_prev)
+static float g_3p_yaw_gain = 1.0f, g_3p_pitch_gain = 1.0f;
 static int g_build_lock;
 static __thread CamPose tl_blend, tl_live;
 static __thread struct {
@@ -1949,6 +1973,7 @@ static __thread struct {
     float yaw, pitch;
     u64 director;
     int refresh;
+    int is_3p;
 } tl_late;
 static __thread int tl_serve, tl_have_late;
 static __thread u64 tl_out[3];
@@ -1976,18 +2001,36 @@ static void rodrigues3(const float v[3], const float axis[3], float c, float s, 
 }
 
 // Return whether pitch actually moved after the hard stop.
-static int rotate_cam_late(CamPose* p, float dyaw, float dpitch) {
+static int rotate_cam_late_ex(CamPose* p, float dyaw, float dpitch, int orbit_pivot) {
     int pitched = 0;
+    float arm[3] = {0.0f, 0.0f, 0.0f};
+    float arm_len = 0.0f;
+    if (orbit_pivot && p->has_pivot) {
+        for (int i = 0; i < 3; i++) arm[i] = p->pos[i] - p->pivot[i];
+        arm_len = sqrtf(dot3(arm, arm));
+        if (!(arm_len > 0.05f && arm_len < 60.0f)) orbit_pivot = 0;
+        // When collision raycast pulled the camera in, bound per-frame late orbit delta
+        // so an extreme spike cannot swing behind nearby geometry before the next tick.
+        if (orbit_pivot && p->col_frac > 0.0f && p->col_frac < 0.95f) {
+            dyaw = clampf(dyaw, -0.65f, 0.65f);
+            dpitch = clampf(dpitch, -0.45f, 0.45f);
+        }
+    }
     if (fabsf(dyaw) > 1e-6f) {
         float c = cosf(dyaw), s = sinf(dyaw);
         float fx = p->fwd[0] * c - p->fwd[1] * s, fy = p->fwd[0] * s + p->fwd[1] * c;
         float ux = p->up[0]  * c - p->up[1]  * s, uy = p->up[0]  * s + p->up[1]  * c;
         p->fwd[0] = fx; p->fwd[1] = fy;
         p->up[0]  = ux; p->up[1]  = uy;
+        if (orbit_pivot) {
+            float ax = arm[0] * c - arm[1] * s, ay = arm[0] * s + arm[1] * c;
+            arm[0] = ax; arm[1] = ay;
+        }
     }
     if (fabsf(dpitch) > 1e-6f) {
-        const float k_max_pitch = 1.4922565f;
         float cur_p = asinf(clampf(p->fwd[2], -1.0f, 1.0f));
+        // A camera already past the 3P limit stays where it is instead of jumping back to it.
+        const float k_max_pitch = orbit_pivot ? fmaxf(1.35f, fabsf(cur_p)) : 1.4922565f;
         float new_p = clampf(cur_p + dpitch, -k_max_pitch, k_max_pitch);
         float dp = new_p - cur_p;
         if (fabsf(dp) > 1e-6f) {
@@ -2003,13 +2046,97 @@ static int rotate_cam_late(CamPose* p, float dyaw, float dpitch) {
             rodrigues3(p->up,  axis, c, s, nu);
             memcpy(p->fwd, nf, 12);
             memcpy(p->up,  nu, 12);
+            if (orbit_pivot) {
+                float na[3];
+                rodrigues3(arm, axis, c, s, na);
+                memcpy(arm, na, 12);
+            }
         }
     }
     norm3(p->fwd);
     float k = dot3(p->up, p->fwd);
     for (int i = 0; i < 3; i++) p->up[i] -= p->fwd[i] * k;
     norm3(p->up);
+    if (orbit_pivot) {
+        float cur_len = sqrtf(dot3(arm, arm));
+        if (cur_len > 1e-6f) {
+            float sc = arm_len / cur_len;
+            for (int i = 0; i < 3; i++) arm[i] *= sc;
+        }
+        float min_z = -arm_len * 0.96f;
+        if (arm[2] < min_z) arm[2] = min_z;
+        for (int i = 0; i < 3; i++) p->pos[i] = p->pivot[i] + arm[i];
+    }
     return pitched;
+}
+
+static int rotate_cam_late(CamPose* p, float dyaw, float dpitch) {
+    return rotate_cam_late_ex(p, dyaw, dpitch, 0);
+}
+
+static int rotate_cam_late_3p(CamPose* p, float dyaw, float dpitch) {
+    return rotate_cam_late_ex(p, dyaw, dpitch, 1);
+}
+
+static float wrap_angle_pi(float a) {
+    const float k_pi = 3.14159265358979323846f;
+    while (a > k_pi) a -= 2.0f * k_pi;
+    while (a < -k_pi) a += 2.0f * k_pi;
+    return a;
+}
+
+static int obs_pivot_active(void) {
+    spin_lock(&g_obs_lock);
+    int v = g_obs_pivot.valid;
+    spin_unlock(&g_obs_lock);
+    return v;
+}
+
+// Build 56578: observer_update (0x8EFAB0) joins at 0x8F1935 with r13 = *VA_CAMERA_PTR,
+// [guest_rsp + 0x120..0x128] = world-space 3P focus point, [guest_rsp + 0x12C] = focus distance,
+// and [r13 + CAM_COL_FRAC] = obstruction pullback fraction (0..1).
+static void on_obs_post(const InterpRegs* r) {
+    g_obs_seen = 1;
+    u64 cam = r->r13;
+    if (!cam || !d1_mem_valid(cam, CAM_VIS_OFF + CAM_VIS_LEN)) return;
+    u64 guest_rsp = (u64)(uintptr_t)r + (u64)sizeof(InterpRegs) + 128ull;
+    float focus[4] = {0};
+    memcpy(focus, (const void*)(uintptr_t)(guest_rsp + 0x120ull), sizeof focus);
+    float pos[3] = {0}, col_frac = 1.0f;
+    memcpy(pos, (const void*)(cam + CAM_POS), 12);
+    memcpy(&col_frac, (const void*)(cam + CAM_COL_FRAC), 4);
+    float dist = focus[3];
+    int ok = isfinite(focus[0]) && isfinite(focus[1]) && isfinite(focus[2]) &&
+             isfinite(dist) && dist > 0.05f && dist < 50.0f &&
+             isfinite(pos[0]) && isfinite(pos[1]) && isfinite(pos[2]);
+    float arm_len = 0.0f;
+    if (ok) {
+        float dx = pos[0] - focus[0], dy = pos[1] - focus[1], dz = pos[2] - focus[2];
+        arm_len = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (!(arm_len > 0.05f && arm_len <= dist + 2.0f)) ok = 0;
+    }
+    if (!isfinite(col_frac) || col_frac <= 0.0f || col_frac > 1.0f) col_frac = 1.0f;
+    spin_lock(&g_obs_lock);
+    if (ok) {
+        memcpy(g_obs_pivot.pivot, focus, 12);
+        g_obs_pivot.arm_len = arm_len;
+        g_obs_pivot.col_frac = col_frac;
+        g_obs_pivot.valid = 1;
+    } else {
+        g_obs_pivot.valid = 0;
+    }
+    spin_unlock(&g_obs_lock);
+}
+
+// An observer update that never reached the join has no 3P focus: a scripted or other
+// camera must not be turned around the last Guardian's pivot.
+static void obs_update_done(void) {
+    if (!g_obs_seen) {
+        spin_lock(&g_obs_lock);
+        g_obs_pivot.valid = 0;
+        spin_unlock(&g_obs_lock);
+    }
+    g_obs_seen = 0;
 }
 
 // Convert the camera's forward, left, up basis to an xyzw quaternion.
@@ -2062,18 +2189,35 @@ static void rotate_root(const float q[4], Xform* root) {
 }
 
 static void read_cam(u64 cam, CamPose* p) {
+    memset(p, 0, sizeof *p);
     memcpy(p->pos, (const void*)(cam + CAM_POS), 12);
     memcpy(p->fwd, (const void*)(cam + CAM_FWD), 12);
     memcpy(p->up,  (const void*)(cam + CAM_UP),  12);
     memcpy(&p->fov, (const void*)(cam + CAM_FOV), 4);
     memcpy(&p->fp_fov, (const void*)(cam + CAM_FP_FOV), 4);
     memcpy(p->dof, (const void*)(cam + CAM_DOF), 12);
+    p->col_frac = 1.0f;
+    if (g_obs_pivot_ok) {
+        spin_lock(&g_obs_lock);
+        if (g_obs_pivot.valid) {
+            memcpy(p->pivot, g_obs_pivot.pivot, 12);
+            p->arm_len = g_obs_pivot.arm_len;
+            p->col_frac = g_obs_pivot.col_frac;
+            p->has_pivot = 1;
+        }
+        spin_unlock(&g_obs_lock);
+    }
 }
 
 static int cam_finite(const CamPose* p) {
-    const float* v = (const float*)p;
-    for (unsigned i = 0; i < sizeof *p / sizeof(float); i++)
-        if (!isfinite(v[i])) return 0;
+    for (int i = 0; i < 3; i++)
+        if (!isfinite(p->pos[i]) || !isfinite(p->fwd[i]) || !isfinite(p->up[i]) || !isfinite(p->dof[i]))
+            return 0;
+    if (!isfinite(p->fov) || !isfinite(p->fp_fov)) return 0;
+    if (p->has_pivot) {
+        for (int i = 0; i < 3; i++) if (!isfinite(p->pivot[i])) return 0;
+        if (!isfinite(p->arm_len) || !isfinite(p->col_frac)) return 0;
+    }
     return 1;
 }
 
@@ -2105,6 +2249,17 @@ static void blend_cam(const CamPose* a, const CamPose* b, float t, CamPose* out)
     }
     out->fov = a->fov + (b->fov - a->fov) * t;
     out->fp_fov = (a->fp_fov > 0.0f && b->fp_fov > 0.0f) ? (a->fp_fov + (b->fp_fov - a->fp_fov) * t) : b->fp_fov;
+    if (a->has_pivot && b->has_pivot) {
+        for (int i = 0; i < 3; i++) out->pivot[i] = a->pivot[i] + (b->pivot[i] - a->pivot[i]) * t;
+        out->arm_len = a->arm_len + (b->arm_len - a->arm_len) * t;
+        out->col_frac = a->col_frac + (b->col_frac - a->col_frac) * t;
+        out->has_pivot = 1;
+    } else {
+        memcpy(out->pivot, b->pivot, 12);
+        out->arm_len = b->arm_len;
+        out->col_frac = b->col_frac;
+        out->has_pivot = b->has_pivot;
+    }
     if (dot3(out->fwd, out->fwd) < 1e-6f) memcpy(out->fwd, b->fwd, 12);
     if (dot3(out->up, out->up) < 1e-6f) memcpy(out->up, b->up, 12);
     norm3(out->fwd);
@@ -2125,11 +2280,17 @@ static int extract_order(u64 p, const u8* rec, u32 ticks_now) {
 // Advance the older endpoint by the full mouse rotation already consumed
 // by simulation. Only recoil, bob and other residual motion need blending.
 // Blending directions first and adding (1-t)*yaw afterwards is nonlinear and
-// can even pass through a zero vector on a half turn.
+// can even pass through a zero vector on a half turn. In 3rd-person, orbit
+// prev around prev.pivot so the Guardian/Sparrow remains centered.
 static void blend_mouse_cam(const CamPose* prev, const CamPose* cur, float t,
                             float yaw, float pitch, CamPose* out) {
     CamPose aligned = *prev;
-    if (yaw != 0.0f || pitch != 0.0f) rotate_cam_late(&aligned, yaw, pitch);
+    if (yaw != 0.0f || pitch != 0.0f) {
+        if (aligned.has_pivot && cur->has_pivot)
+            rotate_cam_late_3p(&aligned, yaw, pitch);
+        else
+            rotate_cam_late(&aligned, yaw, pitch);
+    }
     blend_cam(&aligned, cur, t, out);
 }
 
@@ -2142,6 +2303,8 @@ static void camera_update(u64 cam, const u8* rec, u32 ticks_now, float alpha, Fp
     CamPose now;
     read_cam(cam, &now);
     if (!cam_finite(&now)) return;
+    int is_fp = first_person_view(cam, now.fp_fov);
+    if (is_fp) now.has_pivot = 0;
     u64 p = __atomic_load_n(&g_dir_pub, __ATOMIC_ACQUIRE);
     u32 snaps = __atomic_load_n(&g_dir_snap_count, __ATOMIC_RELAXED);
     int order = extract_order(p, rec, ticks_now);
@@ -2149,6 +2312,7 @@ static void camera_update(u64 cam, const u8* rec, u32 ticks_now, float alpha, Fp
     if (__atomic_load_n(&g_dir_stalled, __ATOMIC_ACQUIRE)) {
         g_cam_have = 0;
         g_span_yaw = g_span_pitch = 0.0f;
+        g_3p_yaw_gain = g_3p_pitch_gain = 1.0f;
         d1_mouse_latch_tick(NULL, NULL, 1);
         return;
     }
@@ -2156,33 +2320,59 @@ static void camera_update(u64 cam, const u8* rec, u32 ticks_now, float alpha, Fp
     if (!g_cam_have) {
         g_cam_prev = g_cam_cur = now;
         g_cam_have = g_cam_quarantine = 1;
+        g_cam_was_fp = is_fp;
         g_cam_ticks = total; g_cam_tick = pub_tick(p); g_cam_snaps_seen = snaps; g_cam_span = 1;
         g_span_yaw = g_span_pitch = 0.0f;
+        g_3p_yaw_gain = g_3p_pitch_gain = 1.0f;
         d1_mouse_latch_tick(NULL, NULL, 1);
         cnt_add(&c_cam_snaps, 1);
     } else if (total != g_cam_ticks) {
         u32 span = (total - g_cam_ticks) & PUB_MASK;
         if (!span) span = 1;
-        if (snaps != g_cam_snaps_seen || cam_jumped(&g_cam_cur, &now, span)) {
+        int mode_changed = g_late_latch_3p_on && is_fp != g_cam_was_fp;
+        g_cam_was_fp = is_fp;
+        if (snaps != g_cam_snaps_seen || mode_changed || cam_jumped(&g_cam_cur, &now, span)) {
             g_cam_prev = g_cam_cur = now;
             g_cam_quarantine = 1;
             g_span_yaw = g_span_pitch = 0.0f;
+            g_3p_yaw_gain = g_3p_pitch_gain = 1.0f;
             d1_mouse_latch_tick(NULL, NULL, 1);
             cnt_add(&c_cam_snaps, 1);
         } else if (g_cam_quarantine) {
             g_cam_prev = g_cam_cur = now;
             g_cam_quarantine = 0;
             g_span_yaw = g_span_pitch = 0.0f;
+            g_3p_yaw_gain = g_3p_pitch_gain = 1.0f;
             d1_mouse_latch_tick(NULL, NULL, 1);
         } else {
             g_cam_prev = g_cam_cur;
             g_cam_cur = now;
             d1_mouse_latch_tick(&g_span_yaw, &g_span_pitch, 0);
-            // If pitch was clamped at the ceiling/floor (+-85.5 deg), cap g_span_pitch to the
-            // pitch change the camera actually made so pushing into the stop never overshoots.
             float cur_p = asinf(clampf(g_cam_cur.fwd[2], -1.0f, 1.0f));
-            if (fabsf(cur_p) > 1.47f) {
-                float act_dp = cur_p - asinf(clampf(g_cam_prev.fwd[2], -1.0f, 1.0f));
+            float prev_p = asinf(clampf(g_cam_prev.fwd[2], -1.0f, 1.0f));
+            float act_dp = cur_p - prev_p;
+            if (!is_fp && now.has_pivot && g_cam_prev.has_pivot) {
+                // Measure actual 3P camera tracking ratio against consumed mouse angles
+                // so spring-damped vehicle cameras (Sparrow) or tighter 3P pitch clamps
+                // never overshoot or snap back at 30 Hz tick boundaries.
+                float cur_y = atan2f(g_cam_cur.fwd[1], g_cam_cur.fwd[0]);
+                float prev_y = atan2f(g_cam_prev.fwd[1], g_cam_prev.fwd[0]);
+                float act_dy = wrap_angle_pi(cur_y - prev_y);
+                if (fabsf(g_span_yaw) > 0.015f) {
+                    float ry = clampf(act_dy / g_span_yaw, 0.0f, 1.0f);
+                    g_3p_yaw_gain = 0.5f * g_3p_yaw_gain + 0.5f * ry;
+                }
+                if (fabsf(g_span_pitch) > 0.015f) {
+                    float rp = clampf(act_dp / g_span_pitch, 0.0f, 1.0f);
+                    g_3p_pitch_gain = 0.5f * g_3p_pitch_gain + 0.5f * rp;
+                }
+                g_span_yaw *= g_3p_yaw_gain;
+                g_span_pitch *= g_3p_pitch_gain;
+            }
+            // If pitch was clamped at the ceiling/floor, cap g_span_pitch to the pitch
+            // change the camera actually made so pushing into the stop never overshoots.
+            float stop_lim = is_fp ? 1.47f : 0.90f;
+            if (fabsf(cur_p) > stop_lim) {
                 if ((g_span_pitch > 0.0f && cur_p > 0.0f && g_span_pitch > act_dp) ||
                     (g_span_pitch < 0.0f && cur_p < 0.0f && g_span_pitch < act_dp))
                     g_span_pitch = act_dp;
@@ -2204,18 +2394,23 @@ static void camera_update(u64 cam, const u8* rec, u32 ticks_now, float alpha, Fp
     // Mouse counts already consumed by the director belong in both views.
     // Pending and in-flight counts are applied once to the world view below.
     float late_y = 0.0f, late_p = 0.0f;
-    int is_fp = first_person_view(cam, now.fp_fov);
+    int is_3p_late = !is_fp && g_late_latch_3p_on && now.has_pivot;
     int mouse_active = 0;
     u64 generation = 0;
-    if (g_late_latch_on && is_fp && !g_cam_quarantine) {
+    if (g_late_latch_on && (is_fp || is_3p_late) && !g_cam_quarantine) {
         float py, pp, ify, ifp;
         generation = d1_mouse_pending_angles(&py, &pp, &ify, &ifp, &mouse_active);
         if (mouse_active) {
-            late_y = ify + py;
-            late_p = ifp + pp;
+            if (is_3p_late) {
+                late_y = (ify + py) * g_3p_yaw_gain;
+                late_p = (ifp + pp) * g_3p_pitch_gain;
+            } else {
+                late_y = ify + py;
+                late_p = ifp + pp;
+            }
         }
     }
-    int refresh = g_mouse_refresh && mouse_active && d1_render_cap() > 0;
+    int refresh = g_mouse_refresh && is_fp && mouse_active && d1_render_cap() > 0;
     if (have_blend) {
         blend_mouse_cam(&g_cam_prev, &g_cam_cur, t, mouse_active ? g_span_yaw : 0.0f,
                         mouse_active ? g_span_pitch : 0.0f, &tl_blend);
@@ -2231,7 +2426,7 @@ static void camera_update(u64 cam, const u8* rec, u32 ticks_now, float alpha, Fp
     tl_live = now;
     tl_serve = have_blend;
     tl_have_late = have_late;
-    if (tl_have_late) tl_late = (typeof(tl_late)){generation, late_y, late_p, p, refresh};
+    if (tl_have_late) tl_late = (typeof(tl_late)){generation, late_y, late_p, p, refresh, is_3p_late};
 }
 
 // 56578: the weapon view was copied at 0x814AD0. H_VIEW_FP (0x814ADD)
@@ -2250,9 +2445,13 @@ static int prepare_world_view(void) {
             cnt_add(&c_mouse_changed, 1);
     }
     if (fabsf(tl_late.yaw) <= 1e-6f && fabsf(tl_late.pitch) <= 1e-6f) return 0;
-    rotate_cam_late(&tl_blend, tl_late.yaw, tl_late.pitch);
+    if (tl_late.is_3p)
+        rotate_cam_late_3p(&tl_blend, tl_late.yaw, tl_late.pitch);
+    else
+        rotate_cam_late(&tl_blend, tl_late.yaw, tl_late.pitch);
     tl_serve = 1;
     cnt_add(&c_cam_late, 1);
+    if (tl_late.is_3p) cnt_add(&c_cam_late_3p, 1);
     return 1;
 }
 
@@ -3001,7 +3200,7 @@ static PS4_SYSV_ABI int interp_handler(InterpRegs* r, float* x, u32 id) {
     case H_CAM_VIS_CLEAR:    __atomic_store_n(&g_cam_vis_clear_pending, 1, __ATOMIC_RELEASE); return 0;
     case H_WORLD_CTRL:       return on_world_controller();
     case H_DIRCALL_BEFORE:   return 0;
-    case H_DIRCALL_AFTER:    publish_dir_run(); return 0;
+    case H_DIRCALL_AFTER:    obs_update_done(); publish_dir_run(); return 0;
     case H_FADE0:
     case H_FADE1:
     case H_FADE2:            set_xmm0(x, tick_h(NULL)); return 0;
@@ -3022,7 +3221,9 @@ static PS4_SYSV_ABI int interp_handler(InterpRegs* r, float* x, u32 id) {
             int active = frame_record()[REC_LAST] && !guest_paused();
             if (active && g_late_extract == 2) {
                 u64 cam = gptr_fast(VA_CAMERA_PTR, CAM_VIS_OFF + CAM_VIS_LEN);
-                active = cam && first_person_view(cam, *(const float*)(cam + CAM_FP_FOV));
+                int is_fp = cam && first_person_view(cam, *(const float*)(cam + CAM_FP_FOV));
+                int is_3p = cam && g_late_latch_3p_on && g_obs_pivot_ok && obs_pivot_active();
+                active = is_fp || is_3p;
             }
             extract_begin(active ? r->rdi : 0, (u64)(tick_h(NULL) * 1e9));
         }
@@ -3032,6 +3233,7 @@ static PS4_SYSV_ABI int interp_handler(InterpRegs* r, float* x, u32 id) {
     case H_X2_VIEW_AFTER: case H_VIEW_AFTER:
         tl_serve = tl_have_late = 0;
         return 0;
+    case H_OBS_POST:         on_obs_post(r); return 0;
     case H_PACKET_NEW:       input_packet_new(r->rdi); return 0;
     case H_PACKET_NEW_AFTER: return 0;
     case H_X5_END:           input_mark(r->rbx, EXTRACT_STAGE_X5_END); return 0;
@@ -3412,6 +3614,10 @@ int d1_interp_boot(void) {
     d1_log("[interp] monotonic wall-clock alpha: %s", g_wall_alpha_on ? "on" : "off");
     const char* ll = getenv("D1_LATE_LATCH");
     g_late_latch_on = g_interp_on && !(ll && *ll == '0');
+    const char* ll3 = getenv("D1_LATE_LATCH_3P");
+    g_obs_pivot_ok = g_late_latch_on && !(ll3 && *ll3 == '0') && install_site(&k_obs_post);
+    g_late_latch_3p_on = g_obs_pivot_ok;
+    d1_log("[interp] 3rd-person orbit late-latch: %s", g_obs_pivot_ok ? "on" : "off");
     g_mouse_refresh = g_set.mouse_refresh && g_late_latch_on && g_phase2_fp_ok;
     d1_log("[interp] mouse refresh at FP view switch: %s", g_mouse_refresh ? "capped only" : "off");
 #ifdef __linux__
