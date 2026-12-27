@@ -181,6 +181,9 @@ def run():
     pf_preset.po_event_dropship_multipoint.clear()
     sleep(30)  # open value, ours: whoever is left goes when the fight is long over
     for point in pf_point:
+        point.fades()
+    sleep(6)
+    for point in pf_point:
         point.clear()
     turn = turn + 1
     if turn == 3:

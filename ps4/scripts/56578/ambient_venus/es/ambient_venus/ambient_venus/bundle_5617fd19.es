@@ -10,6 +10,7 @@
 # Bungie's script.
 
 @activity_bundle(0x5617fd19)
+encounter_handle bundle_b63afda3
 static_array<ambient_venus_event_crews_3, 1> pf_event_dropship_multipoint_fallen
 int first_event = 465
 int next_event = 480
@@ -20,6 +21,7 @@ script sc_public_events():
         event.arm()
     sleep(first_event)
     while true:
-        for event in pf_event_dropship_multipoint_fallen:
-            event.run()
-            sleep(next_event)
+        bundle_b63afda3.make_room()
+        pf_event_dropship_multipoint_fallen[0].run()
+        bundle_b63afda3.event_is_over()
+        sleep(next_event)

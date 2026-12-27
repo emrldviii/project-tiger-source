@@ -4,6 +4,7 @@ world folder overlays only its own files, and, with a content export (D1_BUNDLES
 strike_starfish (D1_DEVILS_LAIR_SCRIPTS), Devil's Lair plays to its end against a simulated game. Nothing here says anything works in game."""
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -147,6 +148,53 @@ script sc_area():
             out = after(2.5, {**here, 'cookie': script['cookie'], 'pc': 3, 'failed': True})
             self.assertIn((2, {'placed': False, 'incarnation': trip}), out)
 
+    # The area's patrol, whose groups an event asks to make room.
+    PATROL = '@activity_bundle(0x5678)\nbool held = false\n\ndef make_room():\n    pass\n\ndef event_is_over():\n    pass\n'
+
+    def test_the_patrol_makes_room_for_a_public_event(self):
+        # The game has 40 enemies out at a time in an area, and the groups ask for more than that: some go while an event is on.
+        world, patrol, own = 'ambient_made_up', 0x1234, REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo'
+        text = (own / 'ambient_cosmo' / 'bundle_34e80eed.es').read_text(encoding='utf-8')
+        groups = {g: int(n) for n, g in re.findall(r'^ambient_cosmo_group_(\d) (\w+)$', text, re.M)}
+        first, second, *_, near = groups
+        names = [(f'{g}.{n}', t) for g in groups for n, t in (*((f'_squad[{i}]', 1) for i in range(groups[g])), ('_objective', 3), ('_trigger_volume', 58), ('_player_monitor', 28))]
+        rows = [{'name': n, 'typeId': t, 'typeIndex': i} for i, (n, t) in enumerate(names)]
+        event = '@activity_bundle(0x5678)\nencounter_handle bundle_34e80eed\n\n@startup()\nscript sc_event():\n    sleep(30)\n' \
+                '    bundle_34e80eed.make_room()\n    sleep(150)\n    bundle_34e80eed.event_is_over()\n'
+        said, out = [], {}
+        rt = Runtime(said.append, lambda line: None)
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            es = t / world / 'es' / world
+            (es / world).mkdir(parents=True)
+            for f in own.glob('*_group_*.esu'):
+                (es / f.name).write_bytes(f.read_bytes())
+            (es / world / 'bundle_34e80eed.es').write_text(text.replace('@activity_bundle(0x34e80eed)', f'@activity_bundle({patrol:#x})'), encoding='utf-8')
+            (es / world / 'an_event.es').write_text(event, encoding='utf-8')
+            (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
+            (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': patrol, 'rows': rows}]}), encoding='utf-8')
+            for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
+                      {'type': 'active_bundles', 'bundles': [0x5678, patrol]}, {'type': 'start'},
+                      {'type': 'player_monitor', 'bundle': patrol, 'type_index': dict((n, i) for i, (n, _) in enumerate(names))[f'{near}._player_monitor'], 'count': 1}):
+                rt.handle(m, [t / world])
+        seen, faded = {}, set()
+        for now in range(1, 2001):
+            rt.handle({'type': 'tick', 'now': now}, [])
+            for c in [c for m in said if m['type'] == 'rows' for c in m['changes']]:
+                if c['kind'] == 'squad' and c['state'].get('placedAt') is not None:
+                    group = names[c['item']['typeIndex']][0].split('.')[0]
+                    out[group] = c['state']['bodies']
+                    if c['state'].get('temperaments') == [fnv1('temper_despawn')] and out[group]:
+                        faded.add(group)
+            self.assertEqual([m for m in said if m['type'] == 'error' or 'missing' in m], [])
+            said.clear()
+            seen[now] = {g for g, n in out.items() if n}
+        self.assertEqual(seen[250], set(groups), 'all of them before it')
+        self.assertEqual(faded, {g for g in groups if g not in (first, second, near)}, 'the others are told to fade away first')
+        self.assertEqual(seen[400], {first, second, near}, 'the one with a player near it stays, and of the rest no more than make five squads')
+        self.assertEqual(seen[1700], seen[400], 'nobody comes back while it is on')
+        self.assertEqual(seen[1900], set(groups), 'and all of them after it')
+
     def event(self, crews, player=True, wait='5'):
         """ambient_cosmo's own extraction crews on made-up rows: what the event's objective was told, the lines that were said and the
         objects that went, when a player beats `crews` of them. The game answers the ship's orders and drops at once."""
@@ -172,13 +220,14 @@ script sc_area():
                 (es / f.name).write_bytes(f.read_bytes())
             text = (own / 'ambient_cosmo' / 'bundle_ed3c5b0a.es').read_text(encoding='utf-8')
             (es / world / 'area.es').write_text(text.replace('0xed3c5b0a', f'{bundle:#x}').replace('crews_3, 2>', 'crews_3, 1>'), encoding='utf-8')
+            (es / world / 'bundle_d7f68da0.es').write_text(self.PATROL, encoding='utf-8')
             (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
             (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
             tasks = [{'name': fnv1(n), 'influencer': i} for i, n in ((1, 'exit'), (2, 'task'))]
             (t / f'{world}.orders.json').write_text(json.dumps(
                 {str(bundle): [{'name': r['name'], 'typeIndex': r['typeIndex'], 'tasks': tasks} for r in rows if r['typeId'] == 3]}), encoding='utf-8')
             for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
-                      {'type': 'active_bundles', 'bundles': [bundle]}, {'type': 'start'}):
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}):
                 rt.handle(m, [t / world])
         objective, lines, gone, self.orders, self.moves = [], [], [], [], {}
         end = 4000
@@ -251,6 +300,121 @@ script sc_area():
         self.assertEqual(({o['state'] for o in objective}, lines), ({0, 1, 2}, ['announce']))
         self.assertFalse([o for o in objective if 'tier' in o])
 
+    def warsat(self, inside, deploys=True, full=None):
+        """ambient_cosmo's own Warsat, the one two factions fight over, on made-up rows: its objective, the lines that were said, what
+        its Warsat was told and each wave's bodies, when `inside(seconds)` players are in the circle that long after the Ghost went out and the game says after `full` seconds that the bar is."""
+        world, bundle, prefab, ghost = 'ambient_made_up', 0x1234, 'pf_event_countdown_2factions', 0x77
+        lines = ['announce', 'start', 'engage', 'update_time', 'update_progress', 'ending_time', 'ending_progress', 'complete_gold',
+                 'complete_silver', 'complete_bronze', 'complete_failure', 'music1']
+        names = [('pf_preset.po_event_countdown', 32), ('pf_preset.seq_intro_behavior', 5), *((f'pf_preset.seq_warsat_{n}', 5) for n in lines),
+                 *((f'pf_impact.seq_warsat_invis_impact{n}', 5) for n in range(1, 6)),
+                 *((f'pf_point[{p}].cps_dropship_point_{n}', 56) for p in range(4) for n in ('enter', 'exit')),
+                 *((f'sq_dropship_{s}__pilot', 2) for s in 'ab'), *((f'sq_side_{s}_wave[{i}]', 1) for s in 'ab' for i in range(4)), ('obj_event', 3),
+                 *((f'o_warsat_cover[{i}]', 4) for i in range(5)), ('o_event_countdown_object_spawner', 4), ('o_event_countdown_beacon', 4),
+                 ('o_event_countdown_ghost', 4), ('pm_event_countdown_sudden_death', 28), ('tv_warsat_pre_engage', 58), ('pt_engagement_volume', 29)]
+        rows = [{'name': f'{prefab}[0].{n}', 'typeId': t, 'typeIndex': i} for i, (n, t) in enumerate(names)]
+        at = {n: i for i, (n, _) in enumerate(names)}
+        said, now, due, out = [], 0, [], None
+        rt = Runtime(said.append, lambda line: None)
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, D1_SCRIPTHOST_EVENT_WAIT='5'):
+            t = Path(t)
+            es = t / world / 'es' / world
+            (es / world).mkdir(parents=True)
+            own = REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo'
+            for f in own.glob('*_event_warsat_*.esu'):
+                (es / f.name).write_bytes(f.read_bytes())
+            text = (own / 'ambient_cosmo' / 'bundle_d2c22dcf.es').read_text(encoding='utf-8')
+            (es / world / 'area.es').write_text(text.replace('0xd2c22dcf', f'{bundle:#x}'), encoding='utf-8')
+            (es / world / 'bundle_34e80eed.es').write_text(self.PATROL, encoding='utf-8')
+            (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
+            (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
+            tasks = [{'name': fnv1(n), 'influencer': i} for i, n in enumerate(('tsk_center_a', 'tsk_center_b', 'tsk_exit_a', 'tsk_exit_b'))]
+            (t / f'{world}.orders.json').write_text(json.dumps(
+                {str(bundle): [{'name': f'{prefab}[0].obj_event', 'typeIndex': at['obj_event'], 'tasks': tasks}]}), encoding='utf-8')
+            (t / f'{world}.ids.json').write_text(json.dumps({f'{ghost:#x}': [[bundle, at['o_event_countdown_ghost']]]}), encoding='utf-8')
+            for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}):
+                rt.handle(m, [t / world])
+        objective, lines, moves, waves, end = [], [], [], [], 6000
+        self.squads = []
+        while now < end:
+            now += 1
+            if objective and objective[-1]['state'] == 0:
+                end = min(end, now + 45)        # its objects are gone, the next one has not come
+            for m in [m for tick, m in due if tick == now]:
+                rt.handle({'bundle': bundle, **m}, [])
+            if out is not None:
+                rt.handle({'type': 'player_monitor', 'bundle': bundle, 'type_index': at['pm_event_countdown_sudden_death'], 'count': inside((now - out) / 10)}, [])
+            rt.handle({'type': 'tick', 'now': now}, [])
+            for c in [c for m in said if m['type'] == 'rows' for c in m['changes']]:
+                kind, index, state = c['kind'], c['item']['typeIndex'], c['state']
+                name = names[index][0]
+                if kind == 'playerObjective':
+                    objective.append({'now': now, **state})
+                elif kind == 'sequence' and state.get('playing') and 'seq_warsat_' in name and 'impact' not in name:
+                    lines.append(name.split('seq_warsat_')[1])
+                elif name == 'o_event_countdown_object_spawner' and 'device' in state:
+                    if (state['present'], state['device']['position']) not in moves:
+                        self.assertEqual(state['capturable']['locked'], state['device']['position'] == 0.1 or not deploys, 'open once a Ghost is deployed')
+                    if (state['present'], state['device']['position']) not in moves[-1:]:
+                        moves.append((state['present'], state['device']['position']))
+                    if state['device']['position'] == 0.2 and full is not None:
+                        sense = {'locked': False, 'lockStamp': 0, 'owner': -1, 'progressTenths': 10}
+                        due += [(now + 100, {'type': 'capturable', 'type_index': index, 'sense': {**sense, 'resetStamp': 0}}),      # of before the reset
+                                (now + 10 * full, {'type': 'capturable', 'type_index': index, 'sense': {**sense, 'resetStamp': state['capturable']['resetStamp']}})]
+                elif name == 'o_event_countdown_ghost' and (state.get('interactable') or {}).get('enabled') and state['present'] and deploys:
+                    due += [(now + 50, {'type': 'interaction', 'names': [0x99]}), (now + 100, {'type': 'interaction', 'names': [ghost]})]    # a chest first
+                    out = now + 100
+                elif kind == 'actor' and state['placed']:
+                    script, drop = state.get('commandScript'), state.get('drop')
+                    if script:
+                        due.append((now + 30, {'type': 'actor_state', 'type_index': index, 'generation': state['incarnation'], 'cookie': script['cookie'],
+                                               'pc': len(script['atoms']), 'failed': False}))
+                    if drop:
+                        due.append((now + 20, {'type': 'actor_drop_ack', 'type_index': index, 'drop_id': drop['id'], 'in_progress': False}))
+                elif kind == 'squad' and state.get('placedAt') is not None:
+                    self.squads.append((now, name, state['bodies'], state.get('temperaments', [])))
+                if kind == 'squad' and state.get('spawnMode') == 3:
+                    waves.append((now, name[8:].replace('_wave', ''), state['bodies'], state['task']))
+                    due += [(now + 25, {'type': 'squad_alive', 'type_index': index, 'count': 6}), (now + 180, {'type': 'squad_alive', 'type_index': index, 'count': 0})]
+            self.assertEqual([m for m in said if m['type'] == 'error' or 'missing' in m], [])
+            said.clear()
+        return objective, lines, moves, waves
+
+    def test_a_warsat_is_defended_by_whoever_stands_in_its_circle(self):
+        # Two players; nobody for 20 s in the middle. The game says when the bar is full, and that ends it.
+        objective, lines, moves, waves = self.warsat(lambda s: 0 if 30 <= s < 50 else 2, full=138)
+        clocks = [o['countdown']['duration'] for o in objective if o.get('countdown', {}).get('running')]
+        self.assertEqual(sorted(set(clocks)), [60.0, 240.0], 'a minute to deploy the Ghost, then four')
+        engaged = next(o['now'] for o in objective if o.get('progressItem', {}).get('typeId') == 4)
+        self.assertEqual(next(o['now'] for o in objective if o['state'] == 3) - engaged, 1380)
+        self.assertEqual((objective[-2]['state'], objective[-2]['tier'], objective[-1]['state']), (3, 3, 0))
+        self.assertEqual(lines, ['announce', 'start', 'engage', 'music1', 'update_progress', 'ending_progress', 'complete_gold'])
+        self.assertEqual(moves, [(True, 0.1), (True, 0.2), (True, 0.3), (False, 0.3), (False, 0.0)], 'as recorded, and back to rest for the next one')
+        self.assertEqual([w[1:] for w in waves[:4]], [('a[0]', 4, 0), ('b[0]', 4, 1), ('a[1]', 4, 0), ('b[1]', 4, 1)], 'both sides, each to its own place')
+        self.assertGreaterEqual(min(b[0] - a[0] for a, b in zip(waves, waves[1:])), 50, 'and never both at once')
+        self.assertIn('a[0]', [w[1] for w in waves[4:]], 'after the third wave the first comes again')
+        # What still stands when it is over goes with it: it is told to fade away, and then no one is asked for any more, by a row that says so.
+        over, everyone = engaged + 1380, {f'sq_side_{s}_wave[{i}]' for s in 'ab' for i in range(3)}
+        self.assertEqual({(name, bodies > 0) for now, name, bodies, told in self.squads if told == [0x1FFF4789] and now == over}, {(n, True) for n in everyone})
+        self.assertEqual({name: bodies for _, name, bodies, _ in self.squads}, dict.fromkeys(everyone, 0))
+        self.assertEqual({now for now, *_ in self.squads if now >= over}, {over, over + 60})
+
+    def test_a_warsat_whose_time_runs_out_pays_for_what_the_bar_has(self):
+        for alone, tier, line in ((130, 2, 'complete_silver'), (60, 1, 'complete_bronze'), (0, 0, 'complete_failure')):
+            objective, lines, _, _ = self.warsat(lambda s, alone=alone: int(s < alone))
+            self.assertEqual((objective[-2]['state'], objective[-2]['tier']), (3 if tier else 4, tier))
+            self.assertEqual((lines[-1], 'ending_time' in lines), (line, True))
+
+    def test_a_warsat_whose_full_bar_is_never_reported_ends_by_our_own_count(self):
+        objective, lines, _, _ = self.warsat(lambda s: 3)
+        self.assertEqual((objective[-2]['state'], objective[-2]['tier'], lines[-1]), (3, 3, 'complete_gold'))
+
+    def test_a_warsat_nobody_deploys_a_ghost_at_goes_without_a_result(self):
+        objective, lines, moves, waves = self.warsat(lambda s: 1, deploys=False)
+        self.assertEqual(({o['state'] for o in objective}, lines, waves), ({0, 1, 2}, ['announce', 'start'], []))
+        self.assertEqual(moves[:2], [(True, 0.1), (True, 0.3)])
+
     def test_an_objectives_countdown_stands_until_it_is_started_and_can_be_paused(self):
         rt = Runtime(lambda m: None, lambda line: None)
         po = PlayerObjective(rt, 7, 'po', (32, 0))
@@ -267,6 +431,28 @@ script sc_area():
         self.assertEqual((at(1000), po.m_timer_is_complete()), (0, True))
         po.m_timer_clear()
         self.assertNotIn('countdown', rt.changes[-1]['state'])
+
+    def test_a_patrols_squad_is_told_its_temperaments_while_it_is_out(self):
+        rt = Runtime(lambda m: None, lambda line: None)
+        rt.activity, squad = 'ambient_made_up', Squad(rt, 7, 'sq_a', (1, 0))
+        told = lambda: [c['state'].get('temperaments') for c in rt.changes]
+        squad.m_activate_temperament('temper_despawn')
+        self.assertEqual(told(), [], 'nobody is out')
+        squad.m_place()
+        squad.m_activate_temperament('0x1FFF4789')     # the same one, by its hash
+        self.assertEqual(told(), [[0x1FFF4789]])
+        wave = squad.wave
+        squad.m_deactivate_temperament('temper_despawn')
+        self.assertEqual((told()[-1], squad.wave), (None, wave), 'and it is still the same wave')
+        rt.activity = 'a_mission'
+        squad.m_activate_temperament('temper_despawn')
+        self.assertEqual(squad.temperaments, [], "a mission's are not sent")
+
+    def test_a_ship_of_the_warsats_can_come_straight_down_at_another_place(self):
+        text = (REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo/ambient_cosmo_event_warsat_ship_above.esu').read_text(encoding='utf-8')
+        elsewhere = text[text.index('command_script cs_comes_down_at'):text.index('command_script cs_leaves')]
+        self.assertLess(elsewhere.index('snap_to(way, marker)'), elsewhere.index('enter_90'))
+        self.assertNotIn('move_to', text[text.index('command_script cs_leaves'):text.index('def flying')], 'its own way out is somewhere else')
 
     def test_two_squads_let_out_at_once_are_one_drop(self):
         rt = Runtime(lambda m: None, lambda line: None)
