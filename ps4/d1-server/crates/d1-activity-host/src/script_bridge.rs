@@ -2865,8 +2865,6 @@ impl Whereabouts {
     }
 }
 
-/// A bridge that runs one public instance's ambient bundles: where its row changes go, and the
-/// bundles the scripts run for.
 /// What the scripts hear of a zone (PROTOCOL.md `capturable`). `owner` -1: the report does not say whose it is.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2878,6 +2876,8 @@ pub struct CaptureSense {
     pub reset_stamp: u32,
 }
 
+/// A bridge that runs one public instance's ambient bundles: where its row changes go, and the
+/// bundles the scripts run for.
 #[derive(Debug, Clone)]
 struct AmbientRun {
     /// The key the rows are routed under in [`public_row_links`] (see [`ambient_route_key`]).
@@ -3379,6 +3379,10 @@ impl ScriptBridge {
     }
 
     /// A member's game says a zone was captured: that of the event that is on. The report itself names none.
+    // shortcut: the first member's word ends the event for all of them, as won, whoever else is in the instance; and what the
+    // scripts count for silver and bronze is the members' monitor counts added up (`the_ambient_run_hears_the_members_monitor_counts_summed`),
+    // so if each game counts everybody it sees, two players count as four. Only one player was ever seen here: when two were, take the
+    // most any one of them reports if they do, and see that the word comes from all of them, before it is on for Our servers.
     pub fn on_event_capture(&mut self) {
         let Some(a) = self.ambient.as_ref().filter(|a| a.event_stage == 2) else { return };
         let Some(zone) = a.event_counts.as_ref().filter(|z| z.type_id == crate::row_encoders::KIND_OBJECT) else { return };

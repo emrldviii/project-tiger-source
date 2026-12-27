@@ -1852,9 +1852,10 @@ impl RowEncoders {
                 }
                 // The client takes over the cells that are counted here and keeps what it was last asked for in the others
                 // (56578 0x103792), which a new generation fills again: a squad of three cells that was taken away with the
-                // bodies alone came back with two. So the cells it once had are counted too, with no one.
+                // bodies alone came back with two. So the cells it once had are counted too, with no one. In public areas alone until
+                // it was seen in a mission or a strike, whose squads come and go the same way.
                 let counted = u32_at(&image, 0x2C).unwrap_or(0) as usize;
-                if (1..widest.min(SQUAD_CELLS)).contains(&counted) {
+                if self.public_area && (1..widest.min(SQUAD_CELLS)).contains(&counted) {
                     image[0x30 + 2 * counted..0x30 + 2 * SQUAD_CELLS].fill(0);
                     put_u32(&mut image, 0x2C, widest.min(SQUAD_CELLS) as u32);
                 }
@@ -3384,12 +3385,17 @@ mod squad_generation_tests {
 
     #[test]
     fn a_squad_that_is_taken_away_empties_all_its_cells() {
-        let mut e = run_of(7);
-        let mut counts = |state: Value| {
-            let i = image(&mut e, KIND_SQUAD, "squad", state).unwrap();
+        let counts = |e: &mut RowEncoders, state: Value| {
+            let i = image(e, KIND_SQUAD, "squad", state).unwrap();
             let n = u32_at(&i, 0x2C).unwrap() as usize;
             (u32_at(&i, 0x44).unwrap(), (0..n).map(|c| i16::from_le_bytes([i[0x30 + 2 * c], i[0x31 + 2 * c]])).collect::<Vec<_>>())
         };
+        let mut mission = run_of(7);
+        counts(&mut mission, json!({"wave": 0, "roster": [2, 1, 2], "placedAt": 5}));
+        assert_eq!(counts(&mut mission, json!({"wave": 0, "bodies": 0, "placedAt": 5})), (2, vec![0]), "outside public areas as before");
+        let mut e = run_of(7);
+        e.set_public_area(true);
+        let mut counts = |state: Value| counts(&mut e, state);
         assert_eq!(counts(json!({"wave": 0, "roster": [2, 1, 2], "placedAt": 5})), (1, vec![2, 1, 2]));
         assert_eq!(counts(json!({"wave": 0, "bodies": 0, "placedAt": 5})), (2, vec![0, 0, 0]), "removed");
         assert_eq!(counts(json!({"wave": 0, "bodies": 0, "placedAt": 5, "task": 3})), (2, vec![0, 0, 0]), "and stays so");

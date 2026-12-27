@@ -300,43 +300,61 @@ script sc_area():
         self.assertEqual(({o['state'] for o in objective}, lines), ({0, 1, 2}, ['announce']))
         self.assertFalse([o for o in objective if 'tier' in o])
 
-    def warsat(self, inside, deploys=True, full=None):
-        """ambient_cosmo's own Warsat, the one two factions fight over, on made-up rows: its objective, the lines that were said, what
+    # Each kind of Warsat: whose scripts, the area whose events are played, and the name of the event's rows.
+    WARSATS = {'2factions': ('ambient_cosmo', 'd2c22dcf', '34e80eed', 'pf_event_countdown_2factions'),
+               'only_3': ('ambient_mars', 'c46e75ef', 'e41428a3', 'pf_event_countdown_dropship_only'),
+               'drop_3': ('ambient_mars', '9f5429a5', '75179c09', 'pf_event_countdown_dropship'),
+               'drop_one': ('ambient_moon', '9f5429a5', '75179c09', 'pf_event_countdown_dropship')}
+
+    def warsat(self, inside, deploys=True, full=None, kind='2factions'):
+        """A Warsat of ours (the one two factions fight over, or one of WARSATS) on made-up rows: its objective, the lines that were said, what
         its Warsat was told and each wave's bodies, when `inside(seconds)` players are in the circle that long after the Ghost went out and the game says after `full` seconds that the bar is."""
-        world, bundle, prefab, ghost = 'ambient_made_up', 0x1234, 'pf_event_countdown_2factions', 0x77
+        area, events, patrol, prefab = self.WARSATS[kind]
+        world, bundle, ghost, two = 'ambient_made_up', 0x1234, 0x77, kind == '2factions'
         lines = ['announce', 'start', 'engage', 'update_time', 'update_progress', 'ending_time', 'ending_progress', 'complete_gold',
                  'complete_silver', 'complete_bronze', 'complete_failure', 'music1']
         names = [('pf_preset.po_event_countdown', 32), ('pf_preset.seq_intro_behavior', 5), *((f'pf_preset.seq_warsat_{n}', 5) for n in lines),
                  *((f'pf_impact.seq_warsat_invis_impact{n}', 5) for n in range(1, 6)),
                  *((f'pf_point[{p}].cps_dropship_point_{n}', 56) for p in range(4) for n in ('enter', 'exit')),
-                 *((f'sq_dropship_{s}__pilot', 2) for s in 'ab'), *((f'sq_side_{s}_wave[{i}]', 1) for s in 'ab' for i in range(4)), ('obj_event', 3),
+                 *(((f'sq_dropship_{s}__pilot', 2) for s in 'ab') if two else ((f'pf_point[{p}].sq_event_dropship_pilot__pilot', 2) for p in range(3))),
+                 *(((f'sq_side_{s}_wave[{i}]', 1) for s in 'ab' for i in range(4)) if two else ((f'sq_event_countdown_wave[{i}]', 1) for i in range(8))),
+                 ('obj_event' if two else 'obj_event_enemy_enter', 3),
                  *((f'o_warsat_cover[{i}]', 4) for i in range(5)), ('o_event_countdown_object_spawner', 4), ('o_event_countdown_beacon', 4),
                  ('o_event_countdown_ghost', 4), ('pm_event_countdown_sudden_death', 28), ('tv_warsat_pre_engage', 58), ('pt_engagement_volume', 29)]
         rows = [{'name': f'{prefab}[0].{n}', 'typeId': t, 'typeIndex': i} for i, (n, t) in enumerate(names)]
         at = {n: i for i, (n, _) in enumerate(names)}
+        orders = 'obj_event' if two else 'obj_event_enemy_enter'
         said, now, due, out = [], 0, [], None
         rt = Runtime(said.append, lambda line: None)
         with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, D1_SCRIPTHOST_EVENT_WAIT='5'):
             t = Path(t)
             es = t / world / 'es' / world
             (es / world).mkdir(parents=True)
-            own = REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo'
+            scripts = REPO / 'ps4/scripts/56578'
+            own = scripts / area / 'es' / area
             for f in own.glob('*_event_warsat_*.esu'):
                 (es / f.name).write_bytes(f.read_bytes())
-            text = (own / 'ambient_cosmo' / 'bundle_d2c22dcf.es').read_text(encoding='utf-8')
-            (es / world / 'area.es').write_text(text.replace('0xd2c22dcf', f'{bundle:#x}'), encoding='utf-8')
-            (es / world / 'bundle_34e80eed.es').write_text(self.PATROL, encoding='utf-8')
+            home = 'ambient_mars' if kind == 'drop_one' else area
+            text = (scripts / home / 'es' / home / home / f'bundle_{events}.es').read_text(encoding='utf-8')
+            if kind == 'drop_one':      # its own area has the crews as well: it takes the place of the one on Mars, with a way for each of its ships
+                point = f'{prefab}[0].pf_point'
+                ways = ''.join(f'    {point}[{n}].comes_from({point}[{n}].cps_dropship_point_enter, 0, {turns})\n' for n, turns in ((1, 'false'), (2, 'true')))
+                text = text.replace('ambient_mars_event_warsat_drop_3', 'ambient_moon_event_warsat_drop_one')
+                text = text.replace(f'    {point}[2].comes_short()\n', f'{ways}    {prefab}[0].ships(1, 2)\n')
+            (es / world / 'area.es').write_text(text.replace(f'0x{events}', f'{bundle:#x}'), encoding='utf-8')
+            (es / world / f'bundle_{patrol}.es').write_text(self.PATROL, encoding='utf-8')
             (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
             (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
-            tasks = [{'name': fnv1(n), 'influencer': i} for i, n in enumerate(('tsk_center_a', 'tsk_center_b', 'tsk_exit_a', 'tsk_exit_b'))]
+            names_of_tasks = [fnv1(n) for n in ('tsk_center_a', 'tsk_center_b', 'tsk_exit_a', 'tsk_exit_b')] if two else [0x4A8F6E4D, fnv1('inner')]
+            tasks = [{'name': n, 'influencer': i} for i, n in enumerate(names_of_tasks)]
             (t / f'{world}.orders.json').write_text(json.dumps(
-                {str(bundle): [{'name': f'{prefab}[0].obj_event', 'typeIndex': at['obj_event'], 'tasks': tasks}]}), encoding='utf-8')
+                {str(bundle): [{'name': rows[at[orders]]['name'], 'typeIndex': at[orders], 'tasks': tasks}]}), encoding='utf-8')
             (t / f'{world}.ids.json').write_text(json.dumps({f'{ghost:#x}': [[bundle, at['o_event_countdown_ghost']]]}), encoding='utf-8')
             for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
                       {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}):
                 rt.handle(m, [t / world])
         objective, lines, moves, waves, end = [], [], [], [], 6000
-        self.squads = []
+        self.squads, self.on_foot, came = [], [], set()
         while now < end:
             now += 1
             if objective and objective[-1]['state'] == 0:
@@ -347,11 +365,11 @@ script sc_area():
                 rt.handle({'type': 'player_monitor', 'bundle': bundle, 'type_index': at['pm_event_countdown_sudden_death'], 'count': inside((now - out) / 10)}, [])
             rt.handle({'type': 'tick', 'now': now}, [])
             for c in [c for m in said if m['type'] == 'rows' for c in m['changes']]:
-                kind, index, state = c['kind'], c['item']['typeIndex'], c['state']
+                what, index, state = c['kind'], c['item']['typeIndex'], c['state']
                 name = names[index][0]
-                if kind == 'playerObjective':
+                if what == 'playerObjective':
                     objective.append({'now': now, **state})
-                elif kind == 'sequence' and state.get('playing') and 'seq_warsat_' in name and 'impact' not in name:
+                elif what == 'sequence' and state.get('playing') and 'seq_warsat_' in name and 'impact' not in name:
                     lines.append(name.split('seq_warsat_')[1])
                 elif name == 'o_event_countdown_object_spawner' and 'device' in state:
                     if (state['present'], state['device']['position']) not in moves:
@@ -365,20 +383,25 @@ script sc_area():
                 elif name == 'o_event_countdown_ghost' and (state.get('interactable') or {}).get('enabled') and state['present'] and deploys:
                     due += [(now + 50, {'type': 'interaction', 'names': [0x99]}), (now + 100, {'type': 'interaction', 'names': [ghost]})]    # a chest first
                     out = now + 100
-                elif kind == 'actor' and state['placed']:
+                elif what == 'actor' and state['placed']:
                     script, drop = state.get('commandScript'), state.get('drop')
                     if script:
                         due.append((now + 30, {'type': 'actor_state', 'type_index': index, 'generation': state['incarnation'], 'cookie': script['cookie'],
                                                'pc': len(script['atoms']), 'failed': False}))
                     if drop:
                         due.append((now + 20, {'type': 'actor_drop_ack', 'type_index': index, 'drop_id': drop['id'], 'in_progress': False}))
-                elif kind == 'squad' and state.get('placedAt') is not None:
+                elif what == 'squad' and state.get('placedAt') is not None:
                     self.squads.append((now, name, state['bodies'], state.get('temperaments', [])))
-                if kind == 'squad' and state.get('spawnMode') == 3:
-                    waves.append((now, name[8:].replace('_wave', ''), state['bodies'], state['task']))
+                if what == 'squad' and state.get('bodies') and (name, state['placedAt']) not in came:
+                    came.add((name, state['placedAt']))
+                    if state.get('spawnMode') != 3:
+                        self.on_foot.append(len(waves))
+                    waves.append((now, name[8:].replace('_wave', '') if two else int(name[-2]), state['bodies'], state['task']))
                     due += [(now + 25, {'type': 'squad_alive', 'type_index': index, 'count': 6}), (now + 180, {'type': 'squad_alive', 'type_index': index, 'count': 0})]
             self.assertEqual([m for m in said if m['type'] == 'error' or 'missing' in m], [])
             said.clear()
+        taken = [n for n in rt.natives.values() if getattr(n, 'taken_at', None) is not None]
+        self.taken = {n.name.split('].', 1)[1]: n.m_held_down(1) for n in taken}
         return objective, lines, moves, waves
 
     def test_a_warsat_is_defended_by_whoever_stands_in_its_circle(self):
@@ -399,6 +422,20 @@ script sc_area():
         self.assertEqual({(name, bodies > 0) for now, name, bodies, told in self.squads if told == [0x1FFF4789] and now == over}, {(n, True) for n in everyone})
         self.assertEqual({name: bodies for _, name, bodies, _ in self.squads}, dict.fromkeys(everyone, 0))
         self.assertEqual({now for now, *_ in self.squads if now >= over}, {over, over + 60})
+        self.assertEqual(self.taken, dict.fromkeys(everyone, True), 'and a script that waits for one it took away waits for nothing')
+
+    def test_a_warsat_of_one_faction_brings_its_waves_by_ship_and_on_foot(self):
+        for kind, count, foot in (('only_3', 8, False), ('drop_3', 8, True), ('drop_one', 6, True)):
+            with self.subTest(kind):
+                objective, lines, moves, waves = self.warsat(lambda s: 1, full=220, kind=kind)
+                self.assertEqual((objective[-2]['state'], objective[-2]['tier'], objective[-1]['state'], lines[-1]), (3, 3, 0, 'complete_gold'))
+                self.assertEqual(sorted({o['countdown']['duration'] for o in objective if o.get('countdown', {}).get('running')}), [60.0, 240.0])
+                self.assertEqual(moves, [(True, 0.1), (True, 0.2), (True, 0.3), (False, 0.3), (False, 0.0)])
+                self.assertGreater(len(waves), count, 'and the first comes again')
+                self.assertEqual([w[1:3] for w in waves], [(i % count, 6) for i in range(len(waves))], 'one after the other')
+                self.assertEqual({w[3] for w in waves}, {int(kind == 'drop_one')}, 'each to the place its orders name')
+                self.assertEqual(self.on_foot, list(range(0, len(waves), 2)) if foot else [], 'every second one by ship, or all of them')
+                self.assertEqual({name: bodies for _, name, bodies, _ in self.squads}, {f'sq_event_countdown_wave[{i}]': 0 for i in range(count)}, 'nobody stays')
 
     def test_a_warsat_whose_time_runs_out_pays_for_what_the_bar_has(self):
         for alone, tier, line in ((130, 2, 'complete_silver'), (60, 1, 'complete_bronze'), (0, 0, 'complete_failure')):

@@ -214,7 +214,8 @@ class Squad(Row):
         return self.reported or self.absent() or self.assumed_dead()
 
     def m_held_down(self, seconds=0):
-        if self.absent() or self.assumed_dead():
+        # One the script itself took away is down at once (tools/script-host, comeAndGo): no count of it comes any more.
+        if self.absent() or self.assumed_dead() or self.taken_at is not None:
             return True
         return self.zero_since is not None and self.rt.tick - self.zero_since >= float(seconds) * self.rt.tick_hz
 
