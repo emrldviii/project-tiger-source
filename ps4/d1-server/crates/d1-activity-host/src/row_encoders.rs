@@ -298,6 +298,9 @@ pub const TAG_MARKER_COMMAND: u32 = 0x8080_2BA1;
 /// Where a player objective's value has a number the HUD's entry for it takes (56578 `0x40b01c` -> `0x992346`), 0 where nothing is
 /// told. Ours, by its likeness to the marker's: the kind of patrol mission, for the picture beside the text.
 pub const OBJECTIVE_PATROL: usize = 0x2C4;
+/// The kind of an objective's first waypoint, 0 to 15: 1 a mission's, which shows with the Ghost out, 3 a turn of the way there,
+/// 4 a public event's (by what the client does with it, and seen in the game on 27 Dec 2026).
+const OBJECTIVE_MARKER: usize = 0x40;
 /// Where an objective's first waypoint stands, three floats: its place while the nav point's area is not loaded.
 const OBJECTIVE_PLACE: usize = 0x50;
 /// And which of its definition's directives (title, text, look of the counter: 20 bytes each) it shows, 0 the first (56578 `0x40ae6d`).
@@ -1908,6 +1911,9 @@ impl RowEncoders {
                             };
                         image[0] = mode;
                         image[0x64] = n.kind;
+                        // What a public event's marker hangs on is an object, and it is of a kind of its own: the only one that shows
+                        // from everywhere without the Ghost out (56578 0x3d8464, 0x3d85ca).
+                        image[OBJECTIVE_MARKER] = if event && n.kind == KIND_OBJECT { 4 } else { 1 };
                         // Its place, if the script side knows it. The client takes the nav point's own while its area is
                         // loaded, and this one until then (56578 0x3d8a62): left zero, the marker stood at the world's
                         // origin (a Taken hunt on Venus: under the Citadel).
@@ -3403,6 +3409,19 @@ mod squad_generation_tests {
     }
 
     #[test]
+    fn a_squad_that_stands_through_its_member_asks_for_nobody_and_leaves_him_alone() {
+        // The Fallen Walker's: its member is made from his own row, and the squad has his orders.
+        let mut e = run_of(7);
+        let mut sent = |state: Value| {
+            let i = image(&mut e, KIND_SQUAD, "squad", state).unwrap();
+            (u32_at(&i, 0x44).unwrap(), i[0x74] as i8, u32_at(&i, 0x2C).unwrap(), u16::from_le_bytes([i[0x30], i[0x31]]), u32_at(&i, 0x6C).unwrap())
+        };
+        assert_eq!(sent(json!({"wave": 0, "roster": [0], "named": true, "placedAt": 5, "task": 2, "taskInfluencer": 3})), (1, -1, 1, 0, 2));
+        assert_eq!(sent(json!({"wave": 0, "roster": [0], "named": true, "placedAt": 5, "task": 0, "taskInfluencer": 1})), (1, -1, 1, 0, 0), "other orders");
+        assert_eq!(sent(json!({"wave": 1, "roster": [0], "named": true, "placedAt": 9, "task": 2, "taskInfluencer": 3})), (2, -1, 1, 0, 2), "the next one stays");
+    }
+
+    #[test]
     fn in_every_activity_a_named_member_leaves_once_it_is_removed_or_killed() {
         let mut e = run_of(7);
         let mut plain = RowEncoders::new();
@@ -3942,6 +3961,19 @@ mod tests {
         let place: Vec<f32> = some[0x50..0x60].chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
         assert_eq!(place, [10.5, -20.25, 30.75, 1.0]);
         assert_eq!((&some[..0x50], &some[0x5C..]), (&none[..0x50], &none[0x5C..]), "nothing else changes");
+    }
+
+    #[test]
+    fn a_public_events_marker_hangs_on_an_object_and_has_a_kind_of_its_own() {
+        let k = RowKey { group: 0x992B_B471, kind: 32, index: 7 };
+        let at = |public: bool, on: u8| {
+            let mut e = RowEncoders::new();
+            e.set_public_area(public);
+            let state = json!({"state": 2, "navPoints": [{"ref": {"bundle": 0x992B, "typeId": on, "typeIndex": 52}}]});
+            let i = image(&e.encode(k, "playerObjective", &state, None, CTX, &map)).to_vec();
+            (i[OBJECTIVE_MARKER], i[0x64])
+        };
+        assert_eq!((at(true, KIND_OBJECT), at(true, 0x2C), at(false, KIND_OBJECT)), ((4, KIND_OBJECT), (1, 0x2C), (1, KIND_OBJECT)));
     }
 
     #[test]

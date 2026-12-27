@@ -795,6 +795,10 @@ class Runtime:
             n, sense = self.natives.get((msg['bundle'], 4, msg.get('type_index', msg.get('typeIndex')))), msg.get('sense') or {}
             if isinstance(n, N.Object) and int(sense.get('resetStamp', 0)) >= n.resets:
                 n.captured = int(sense.get('owner', -1)) not in (-1, 255) or int(sense.get('progressTenths', 0)) >= 10
+        elif t == 'actor_health':
+            n = self.natives.get((msg['bundle'], 2, msg.get('type_index', msg.get('typeIndex'))))
+            if isinstance(n, N.Actor):
+                n.health = float(msg.get('fraction', 1))
         elif t == 'actor_drop_ack':
             # What a named member's unit was told to put down (udt 6 kind 2, B +0x30 and +0x34): it took that drop, or is done.
             n = self.natives.get((msg['bundle'], 2, msg.get('type_index', msg.get('typeIndex'))))

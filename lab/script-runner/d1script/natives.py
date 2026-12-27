@@ -77,6 +77,7 @@ class Squad(Row):
         self.spawn_mode = 0     # how it comes: 0 placed by itself, CARRIED, LET_GO (Actor.m_drop_squad)
         self.taken_at = None    # its last placement, once remove() took it away
         self.temperaments = []  # names (hashes) its members are told (_temperament)
+        self.stands_by_members = False  # a named member of it was placed by itself (Actor.m_place)
 
     def _send(self):
         st = {'wave': self.wave, 'placedAt': self.placed_at}
@@ -106,7 +107,10 @@ class Squad(Row):
             st['spawnMode'] = self.spawn_mode
         if knob('D1S_LAB_NO_SPAWN') == '1':
             n = 0          # LAB ONLY (lab.json): placed with no one, to walk a strike's phases without enemies
-        if self.placed_at is not None and n > 0:
+        if self.stands_by_members and self.placed_at is not None:
+            # its members come from their own rows (Actor.m_place): no bodies of its own, and the host counts it as placed
+            st['roster'], st['named'] = [0], True
+        elif self.placed_at is not None and n > 0:
             sc = getattr(self.rt, 'squad_cells', {})
             cells = int(sc.get(f'{self.bundle:#010x}:{self.name}', sc.get(self.name, 0)) or 0)
             # A squad with as many
@@ -372,6 +376,7 @@ class Actor(Row):
         self.script = None
         self.cookie = 0
         self.state = None          # the client's last report: (incarnation, cookie, pc, failed)
+        self.health = 1.0
         self.drop, self.drop_tick = None, 0     # what it was told to put down: {'id', 'squads': [Squad]}, open until the client is done
         self.dropping = False
 
@@ -393,10 +398,20 @@ class Actor(Row):
         return s.m_was_reported_alive() if s else False
 
     def m_place(self, *_):
-        """Its unit: a new one each time."""
+        """Its unit: a new one each time. On an ambient world the squad goes out placed with it, without bodies of its own, if the
+        script gave it orders: they are the member's too (tools/script-host/src/named_members.mjs does the same)."""
+        self.health = 1.0
         self.incarnation += 1
         self.enabled, self.state, self.script, self.drop, self.dropping = True, None, None, None, False
         self._send()
+        squad = self._squad()
+        if self.rt.ambient and squad and getattr(squad, 'objective', None):
+            squad.stands_by_members = True
+            squad._place()
+
+    def m_get_health_fraction(self, *_):
+        """How much health its unit has left, 0 to 1, by the client's last report (`actor_health`); 1 before any."""
+        return self.health
 
     def m_remove(self, *_):
         """Take its unit away."""
@@ -540,6 +555,8 @@ class Passenger(Row):
 
     def m_unload(self, *_):
         self.m_load(None)
+
+    m_seat, m_release = m_load, m_unload    # the names tools/script-host has for them
 
     def m_holds(self, who=None, *_):
         who = who if isinstance(who, Row) else self.rider
@@ -786,8 +803,10 @@ class PlayerObjective(Row):
 
     def m_nav_point_activate(self, np=None, *_):
         r = np.ref() if hasattr(np, 'ref') else None
-        # Its place goes with it: the client has it from the reference only while the nav point's area is loaded.
-        at = self.rt.nav_places.get((r['bundle'], r['typeIndex'])) if r else None
+        # Its place goes with it: the client has it from the reference only while the nav point's area is loaded. A public event's
+        # hangs on an object (56578 0x109880 finds where any of a dozen kinds stands), which only the client knows the place of.
+        an_events = self.rt.ambient and r and KIND_OF_TYPE.get(r['typeId']) == 'object'
+        at = self.rt.nav_places.get((r['bundle'], r['typeIndex'])) if r and not an_events else None
         self.nav = [{'ref': r, **dict(zip('xyz', at or ()))}] if r else []
         self._send()
 

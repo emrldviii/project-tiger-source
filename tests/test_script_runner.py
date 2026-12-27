@@ -16,7 +16,7 @@ RUNNER = REPO / 'lab' / 'script-runner'
 sys.path.insert(0, str(RUNNER))
 from d1script import lang as L  # noqa: E402
 from d1script.interp import Env, fnv1  # noqa: E402
-from d1script.natives import Actor, PlayerObjective, Squad  # noqa: E402
+from d1script.natives import Actor, Object, PlayerObjective, Row, Squad  # noqa: E402
 from d1script.runtime import SCRIPT_EXT, Runtime  # noqa: E402
 
 
@@ -404,6 +404,19 @@ script sc_area():
         self.taken = {n.name.split('].', 1)[1]: n.m_held_down(1) for n in taken}
         return objective, lines, moves, waves
 
+    def test_only_a_public_events_marker_goes_without_a_known_place(self):
+        rt = Runtime(lambda m: None, lambda line: None)
+        rt.nav_places = {(0x1234, 7): [1.5, -2.5, 3]}
+        objective = PlayerObjective(rt, 0x1234, 'po', (32, 0))
+        point, thing = Row(rt, 0x1234, 'ap', (44, 7)), Object(rt, 0x1234, 'o', (4, 7))
+        placed = {}
+        for rt.activity in ('mission_made_up', 'ambient_made_up'):
+            for on in (point, thing):
+                objective.m_nav_point_activate(on)
+                self.assertEqual(objective.nav[0]['ref'], on.ref())
+                placed[rt.activity[:7], on.name] = 'x' in objective.nav[0]
+        self.assertEqual(placed, {('mission', 'ap'): True, ('mission', 'o'): True, ('ambient', 'ap'): True, ('ambient', 'o'): False})
+
     def test_a_warsat_is_defended_by_whoever_stands_in_its_circle(self):
         # Two players; nobody for 20 s in the middle. The game says when the bar is full, and that ends it.
         objective, lines, moves, waves = self.warsat(lambda s: 0 if 30 <= s < 50 else 2, full=138)
@@ -451,6 +464,107 @@ script sc_area():
         objective, lines, moves, waves = self.warsat(lambda s: 1, deploys=False)
         self.assertEqual(({o['state'] for o in objective}, lines, waves), ({0, 1, 2}, ['announce', 'start'], []))
         self.assertEqual(moves[:2], [(True, 0.1), (True, 0.3)])
+
+    def walker(self, health, came=True):
+        """ambient_moon's own Walker on made-up rows: its objective, the lines that were said, what the seat was told and each squad's
+        last orders, when the Walker's health goes to `health` in steps over two minutes (0: it falls)."""
+        world, bundle, prefab = 'ambient_made_up', 0x1234, 'pf_event_tank_drop'
+        lines = ['announce_generic', 'engage', 'update_health', 'ending_time', 'ending_health', 'complete_gold_generic', 'complete_silver_generic',
+                 'complete_bronze_generic', 'complete_failure_generic', 'music1']
+        squads = ['sq_tank', 'sq_tank_minions', 'sq_tank_fodder', 'sq_tank_fodder_hard']
+        names = [('pf_preset.po_event_tank', 32), ('pf_preset.seq_intro_behavior', 5), *((f'pf_preset.seq_tank_{n}', 5) for n in lines),
+                 *((f'pf_skiffs[{i}].seq_dropship_skiff', 5) for i in range(7)), *((n, 1) for n in squads), ('obj_tank', 3),
+                 *((n, 2) for n in ('sq_tank__tank', 'sq_tank_dropship__pilot', 'sq_fodder_dropship__pilot')), ('dropship_passenger', 37),
+                 *((n, 4) for n in ('o_ketch_intro', 'o_event_fiction_device_temp', 'o_event_dropship_beacon_pt', *(f'o_dropship_cov[{i}]' for i in range(4)))),
+                 ('tv_engagement', 58), ('pt_engagement', 29),
+                 *((f'ps_{n}', 56) for n in ('tank_dropship_enter', 'tank_dropship_exit', *(f'fodder_dropship_{w}_{k}' for w in ('enter', 'exit') for k in ('initial', 'reinforce'))))]
+        rows = [{'name': f'{prefab}[0].{n}', 'typeId': t, 'typeIndex': i} for i, (n, t) in enumerate(names)]
+        at = {n: i for i, (n, _) in enumerate(names)}
+        said, now, due = [], 0, []
+        rt = Runtime(said.append, lambda line: None)
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, D1_SCRIPTHOST_EVENT_WAIT='5'):
+            t = Path(t)
+            es = t / world / 'es' / world
+            (es / world).mkdir(parents=True)
+            own = REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo'
+            for f in (*own.glob('*_event_walker*.esu'), own / 'ambient_cosmo_event_crews_skiff.esu'):
+                (es / f.name).write_bytes(f.read_bytes())
+            text = (own / 'ambient_cosmo' / 'bundle_7c2845cf.es').read_text(encoding='utf-8')
+            text = re.sub(r' +sleep\(next_event\)\n +bundle_\w+\.make_room\(\)\n +pf_event_tank_drop\[[12]\]\.run\(\)\n +bundle_\w+\.event_is_over\(\)\n', '', text)
+            (es / world / 'area.es').write_text(text.replace('0x7c2845cf', f'{bundle:#x}').replace('walker, 3>', 'walker, 1>'), encoding='utf-8')
+            (es / world / 'bundle_eb6a66ed.es').write_text(self.PATROL, encoding='utf-8')
+            (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
+            (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
+            tasks = [{'name': fnv1(n), 'influencer': i + 1} for i, n in enumerate(('retreat_task', 'fodder_task', 'tank_task'))]
+            (t / f'{world}.orders.json').write_text(json.dumps(
+                {str(bundle): [{'name': f'{prefab}[0].obj_tank', 'typeIndex': at['obj_tank'], 'tasks': tasks}]}), encoding='utf-8')
+            for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}):
+                rt.handle(m, [t / world])
+        objective, lines, seat, orders, drops = [], [], [], {}, []
+        while now < 5000 and not (objective and objective[-1]['state'] == 0):
+            now += 1
+            for m in [m for tick, m in due if tick == now]:
+                rt.handle({'bundle': bundle, **m}, [])
+            rt.handle({'type': 'tick', 'now': now}, [])
+            for c in [c for m in said if m['type'] == 'rows' for c in m['changes']]:
+                kind, index, state = c['kind'], c['item']['typeIndex'], c['state']
+                name = names[index][0]
+                if kind == 'playerObjective':
+                    objective.append({'now': now, **state})
+                elif kind == 'sequence' and state.get('playing') and 'seq_tank_' in name:
+                    lines.append(name.split('seq_tank_')[1])
+                elif kind == 'passenger':
+                    seat.append((now, state['passenger'] and names[state['passenger']['typeIndex']][0]))
+                elif kind == 'playerTrigger' and state['enabled'] and came:
+                    due.append((now + 100, {'type': 'trigger', 'type_index': index}))
+                elif kind == 'actor' and state['placed']:
+                    script, drop = state.get('commandScript'), state.get('drop')
+                    if script:
+                        due.append((now + 60, {'type': 'actor_state', 'type_index': index, 'generation': state['incarnation'], 'cookie': script['cookie'],
+                                               'pc': len(script['atoms']), 'failed': False}))
+                    if drop:
+                        due.append((now + 20, {'type': 'actor_drop_ack', 'type_index': index, 'drop_id': drop['id'], 'in_progress': False}))
+                    if name == 'sq_tank__tank' and not drop:
+                        due.append((now + 10, {'type': 'squad_alive', 'type_index': at['sq_tank'], 'count': 1}))
+                        steps = [1 - (1 - health) * k / 10 for k in range(1, 11)] if came else []
+                        due += [(now + 200 + 100 * k, {'type': 'actor_health', 'type_index': index, 'fraction': f}) for k, f in enumerate(steps) if f > 0]
+                        # its squad's count blinks while it stands, as it did in the game; its own health says when it falls
+                        due += [(now + 300 + 5 * k, {'type': 'squad_alive', 'type_index': at['sq_tank'], 'count': k}) for k in (0, 1)]
+                        due += [(now + 1100, {'type': 'actor_health', 'type_index': index, 'fraction': 0})] * (came and health == 0)
+                elif kind == 'squad' and state.get('placedAt') is not None:
+                    orders[name] = {k: state.get(k) for k in ('task', 'bodies', 'roster', 'temperaments')}
+                if kind == 'squad' and state.get('spawnMode') == 3:
+                    drops.append((name, state['bodies']))
+                    due += [(now + 25, {'type': 'squad_alive', 'type_index': index, 'count': 3}), (now + 250, {'type': 'squad_alive', 'type_index': index, 'count': 0})]
+            self.assertEqual([m for m in said if m['type'] == 'error' or 'missing' in m], [])
+            said.clear()
+        return objective, lines, seat, orders, drops
+
+    def test_a_walker_comes_under_its_skiff_and_is_worth_gold_when_it_falls_in_time(self):
+        objective, lines, seat, orders, drops = self.walker(0)
+        self.assertEqual([who for _, who in seat], ['sq_tank__tank', None], 'it rides from the start, and is let go')
+        self.assertGreaterEqual(seat[1][0] - seat[0][0], 60, 'once the Skiff is there')
+        shown = next(o for o in objective if o['state'] == 2)
+        self.assertFalse('progress' in shown or 'progressItem' in shown, 'no counter: its content has none')
+        self.assertEqual([p['ref']['typeId'] for p in shown['navPoints']], [4], 'its marker hangs on the beacon at the drill')
+        self.assertEqual(objective[-2]['navPoints'], [], 'until it is over')
+        self.assertEqual({o['countdown']['duration'] for o in objective if 'countdown' in o}, {300.0})
+        self.assertEqual((objective[-2]['state'], objective[-2]['tier'], objective[-1]['state']), (3, 3, 0))
+        self.assertEqual(lines, ['announce_generic', 'engage', 'music1', 'update_health', 'ending_health', 'complete_gold_generic'], 'in the recorded order')
+        self.assertEqual(drops[0], ('sq_tank_fodder', 6))
+        self.assertEqual([n for n, _ in drops].count('sq_tank_minions'), 2, 'its Shanks come out of it twice')
+        self.assertEqual({n: o['bodies'] for n, o in orders.items() if n != 'sq_tank'}, dict.fromkeys(('sq_tank_minions', 'sq_tank_fodder', 'sq_tank_fodder_hard'), 0))
+        self.assertEqual(orders['sq_tank'], {'task': 2, 'bodies': None, 'roster': [0], 'temperaments': None}, 'the squad has no body but its member')
+
+    def test_a_walker_that_is_not_beaten_in_time_leaves_and_pays_for_what_it_lost(self):
+        for health, tier, line in ((0.1, 2, 'complete_silver_generic'), (0.8, 1, 'complete_bronze_generic')):
+            objective, lines, _, orders, _ = self.walker(health)
+            self.assertEqual((objective[-2]['state'], objective[-2]['tier']), (3, tier))
+            self.assertEqual(lines[-1], line)
+            self.assertEqual({o['task'] for o in orders.values()}, {0}, 'everybody is told to retreat')
+        objective, lines, _, _, _ = self.walker(1, came=False)
+        self.assertEqual((lines, [o for o in objective if 'tier' in o]), (['announce_generic'], []), 'nobody came: no result')
 
     def test_an_objectives_countdown_stands_until_it_is_started_and_can_be_paused(self):
         rt = Runtime(lambda m: None, lambda line: None)

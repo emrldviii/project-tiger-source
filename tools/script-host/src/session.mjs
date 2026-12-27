@@ -264,7 +264,7 @@ export class ActivitySession {
     // With the generations off no member row may go out that did not before.
     this.gateGlow = comeAndGo() ? new GateGlow(this.bundles, this.types) : undefined;
     this.runtime = new Runtime({
-      bundles: this.bundles,
+      bundles: /^ambient_/.test(this.activity.name) ? this.bundles.map((t) => this.pointsAtObjects(t)) : this.bundles,
       clock: { activityTicks: () => this.now },
       log: (line) => this.log(line),
       // The activity host encodes only the reference of navPoints[0]; the export has no positions, so none are given.
@@ -558,6 +558,15 @@ export class ActivitySession {
       name_hash: known?.hash ?? this.api.fnv1("activity_complete") >>> 0,
       type: "activity_complete",
     });
+  }
+
+  // A public event's marker hangs on an object of it (nav_point_activate): the client finds where one stands by its reference
+  // (56578 0x109880), as with a nav point's below, and the export has no places.
+  pointsAtObjects(tag) {
+    const { bundle } = tag;
+    const rows = tag.rows.map((r) => (r.typeId !== this.types.Object || r.objectPosition ? r
+      : { ...r, objectPosition: { ref: { bundle, typeId: r.typeId, typeIndex: r.typeIndex } } }));
+    return { ...tag, rows };
   }
 
   // The runtime sends seat/release actions. Build 56578 applies a fresh generation for each.

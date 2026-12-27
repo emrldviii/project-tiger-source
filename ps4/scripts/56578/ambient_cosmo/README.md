@@ -66,9 +66,9 @@ the written groups (dropships), and:
 | 88 | pf_event_patrol[0] | 1 | no objective of its own |
 | 88 | pf_event_patrol[1] | 1 | no objective of its own |
 | 88 | pf_event_pike_gang[0] | 1 | no objective of its own |
-| 96 | pf_event_tank_drop[0] | 6 | no objective of its own |
-| 96 | pf_event_tank_drop[1] | 6 | no objective of its own |
-| 96 | pf_event_tank_drop[2] | 6 | no objective of its own |
+| 96 | pf_event_tank_drop[0] | 6 | a public event: written, in the bundle's own script (events.mjs) |
+| 96 | pf_event_tank_drop[1] | 6 | a public event: written, in the bundle's own script (events.mjs) |
+| 96 | pf_event_tank_drop[2] | 6 | a public event: written, in the bundle's own script (events.mjs) |
 | 96 | mini_taken_invasion_core | 1 | no objective of its own |
 | 96 | taken_invasion_party[0] | 5 | no objective of its own |
 | 96 | taken_invasion_party[1] | 5 | no objective of its own |

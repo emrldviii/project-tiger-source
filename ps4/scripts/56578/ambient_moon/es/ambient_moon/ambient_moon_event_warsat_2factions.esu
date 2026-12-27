@@ -194,7 +194,9 @@ def falls():
     _zone.lock()  # until a Ghost is deployed
     for cover in o_warsat_cover:
         cover.create()
-    sleep(13)
+    sleep(1)  # the marker hangs on the Warsat, and the game has to have it first
+    pf_preset.po_event_countdown.nav_point_activate(o_event_countdown_object_spawner)
+    sleep(12)
     pf_impact.stops()
     move(0.1)
     o_event_countdown_beacon.create()
@@ -247,6 +249,7 @@ def defend():
     return filled
 
 def over():
+    pf_preset.po_event_countdown.nav_point_clear()
     move(0.3)
     o_event_countdown_beacon.set_device_position(1)
     _use.disable_all_players()

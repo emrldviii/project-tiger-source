@@ -61,6 +61,17 @@ export const DRILLS = {
 };
 const PREFAB = "pf_event_dropship_multipoint_fallen";
 
+// The Fallen Walker.
+export const TIME = 300; // players' notes: five minutes to destroy it
+export const NEARLY = 0.25; // open value (ours): with so much health left when the time is up it is silver ("almost"), with more bronze
+export const SHANKS = [0.7, 0.35]; // open values (ours): the Walker lets its Shanks out with so much health left; the content has places for three
+export const FODDER = [6, 4]; // open values (ours): enemies that a ship brings, of the light squad and of the one with a Captain or a Servitor
+export const BETWEEN = 60; // open value (ours): the longest wait from one ship with enemies to the next
+export const PAUSE = 15; // open value (ours): and the shortest, once the last ones are beaten
+// by world and bundle: how many places it has for it
+export const WALKERS = { ambient_cosmo: { "7c2845cf": 3 }, ambient_moon: { c37ff456: 1 }, ambient_venus: { "5617fd19": 1 } };
+const WALKER = "pf_event_tank_drop";
+
 // The Warsats by world and bundle: the prefab, how many of it, its ships and the order that has a wave come close (content).
 // `only`: ships bring every wave; else every second one, and the others have a place of their own on the ground.
 const [SKIFF, HARVESTER, TOMB_SHIP, CLOUD] = ["skiff", "harvester", "tomb_ship", "cloud"];
@@ -115,7 +126,7 @@ const OURS = "Generated (tools/script-host/tools/story-gen/events.mjs). Row: the
 // Whether a group of a bundle's squads is an event written here (ambient.mjs says so in its README).
 export function isWritten(world, hex, group) {
   const at = /^(\w+)\[(\d+)\]$/.exec(group);
-  const count = at?.[1] === PREFAB ? DRILLS[world]?.[hex]?.length : WARSATS[world]?.[hex]?.find((w) => w.prefab === at?.[1])?.count;
+  const count = at?.[1] === PREFAB ? DRILLS[world]?.[hex]?.length : at?.[1] === WALKER ? WALKERS[world]?.[hex] : WARSATS[world]?.[hex]?.find((w) => w.prefab === at?.[1])?.count;
   return Number(at?.[2]) < (count ?? 0);
 }
 const kind = (world, sites) => `${world}_event_crews_${sites.length}`;
@@ -344,6 +355,8 @@ def run():
     sleep(${COMING})
     while going and number < 3:
         pf_point[site].mark()
+        sleep(1)  # the marker hangs on it, and the game has to have it first
+        pf_preset.po_event_dropship_multipoint.nav_point_activate(pf_point[site].o_event_dropship_beacon_pt)
         land()
         if number == 0:
             pf_preset.po_event_dropship_multipoint.progress_activate(0, 3)
@@ -360,6 +373,7 @@ def run():
         else:
             pf_preset.seq_glimmer_update_wave_generic.start()
             going = fight(${CREWS[1]})
+        pf_preset.po_event_dropship_multipoint.nav_point_clear()
         pf_point[site].over(not going or number == 2)
         if going:
             crews = crews + 1
@@ -771,7 +785,9 @@ def falls():
     _zone.lock()  # until a Ghost is deployed
     for cover in o_warsat_cover:
         cover.create()
-    sleep(${FALLS})
+    sleep(1)  # the marker hangs on the Warsat, and the game has to have it first
+    pf_preset.po_event_countdown.nav_point_activate(o_event_countdown_object_spawner)
+    sleep(${FALLS - 1})
     pf_impact.stops()
     move(${LIES})
     o_event_countdown_beacon.create()
@@ -824,6 +840,7 @@ def defend():
     return filled
 
 def over():
+    pf_preset.po_event_countdown.nav_point_clear()
     move(${GONE})
     o_event_countdown_beacon.set_device_position(${BEACON_OUT})
     _use.disable_all_players()
@@ -855,6 +872,338 @@ ${inner(of.all(`        sq.remove()\n        sq.deactivate_temperament("${FADES}
 `;
 }
 
+// ---- the Walker ----
+
+function walkerPreset(world) {
+  return `${head(world, `${world}_event_walker_preset.esu`)}${comment(`What is said and shown of the Fallen Walker (rows <event>.pf_preset.*): the objective, the Ghost's lines and the music. Recorded (one event, on Venus, won with gold): which lines there are at the announcement, as somebody comes, while it loses health and at the end. ${OURS}`)}
+
+player_objective po_event_tank
+sequence seq_intro_behavior
+sequence seq_tank_announce_generic
+sequence seq_tank_engage
+sequence seq_tank_update_health
+sequence seq_tank_ending_time
+sequence seq_tank_ending_health
+sequence seq_tank_complete_gold_generic
+sequence seq_tank_complete_silver_generic
+sequence seq_tank_complete_bronze_generic
+sequence seq_tank_complete_failure_generic
+sequence seq_tank_music1
+
+def announce():
+    po_event_tank.set_incoming()
+    seq_intro_behavior.start()
+    seq_tank_announce_generic.start()
+
+# The content has no counter for it: the HUD shows the clock and "Engage at Will", as it did in the original.
+def lands():
+    seq_intro_behavior.stop()
+    po_event_tank.set_active()
+    po_event_tank.timer_activate(${TIME})
+    po_event_tank.timer_start()
+
+def engage():
+    seq_tank_engage.start()
+    seq_tank_music1.start()
+
+# The original's tiers: destroyed in time gold, nearly silver, else bronze (0 none, 1 bronze, 2 silver, 3 gold; the split is ours).
+def result(tier):
+    seq_tank_music1.stop()
+    po_event_tank.set_public_event_tier(tier)
+    po_event_tank.set_complete()
+    if tier == 3:
+        seq_tank_complete_gold_generic.start()
+    elif tier == 2:
+        seq_tank_complete_silver_generic.start()
+    else:
+        seq_tank_complete_bronze_generic.start()
+
+def over():
+    seq_intro_behavior.stop()
+    seq_tank_music1.stop()
+    po_event_tank.clear()
+`;
+}
+
+// A ship's way in and out: two markers each (content), as the crews' Skiffs fly theirs.
+const wayIn = (name, set, doors) => `command_script ${name}():
+    snap_to(${set}, 0)
+    ability("dropship", "enter_45")
+    move_to(${set}, 1, true)
+${doors ? '    set_channel_scalar("doors", 1)\n' : ""}`;
+const wayOut = (name, set, doors) => `command_script ${name}():
+${doors ? '    set_channel_scalar("doors", 0)\n' : ""}    move_to(${set}, 0, false)
+    move_to(${set}, 1, false)
+    ability("dropship", "exit_25")
+`;
+
+function walkerText(world) {
+  const everyone = ["sq_tank_fodder", "sq_tank_fodder_hard", "sq_tank_minions"];
+  const each = (squads, text) => squads.map((sq) => `    ${sq}.${text}\n`).join("");
+  return `${head(world, `${world}_event_walker.esu`)}${comment(`"Destroy the Fallen Walker" (rows <event>.*). A Ketch passes and its Skiffs look for Glimmer; then one Skiff brings a Walker to their drill, hanging from it, and another one its Fallen. The Walker has to be destroyed in ${TIME / 60} minutes; more Fallen come by ship, and Shanks out of the Walker. Players' notes of 2014: the minutes, a Walker at a drill, Shanks, Dregs, Vandals, Captains and Servitors with it. Content: the seat under the Skiff, the ships' ways, the three orders. Recorded: the lines, what the drill, its cover and the Ketch are told. ${OURS}`)}
+
+${world}_event_walker_preset pf_preset
+static_array<${world}_event_crews_skiff, 7> pf_skiffs
+squad sq_tank
+squad_member sq_tank__tank
+squad_member sq_tank_dropship__pilot
+passenger dropship_passenger
+squad_member sq_fodder_dropship__pilot
+squad sq_tank_minions
+squad sq_tank_fodder
+squad sq_tank_fodder_hard
+objective obj_tank
+object o_ketch_intro
+static_array<object, 4> o_dropship_cov
+object o_event_fiction_device_temp
+object o_event_dropship_beacon_pt
+trigger_volume tv_engagement
+player_trigger pt_engagement bind(tv_engagement)
+control_point_set ps_tank_dropship_enter
+control_point_set ps_tank_dropship_exit
+control_point_set ps_fodder_dropship_enter_initial
+control_point_set ps_fodder_dropship_exit_initial
+control_point_set ps_fodder_dropship_enter_reinforce
+control_point_set ps_fodder_dropship_exit_reinforce
+
+bool passing = false
+bool comes = false
+bool landed = false
+bool fighting = false
+bool leaving = false
+
+def arm():
+    ready()
+    sc_ketch.wake()
+    sc_walker.wake()
+    sc_fodder.wake()
+    sc_gone.wake()
+
+# The objective has three orders, by name (content): the Walker's, the others' and one to retreat.
+def ready():
+    sq_tank.set_objective(obj_tank)
+    sq_tank.set_task("tank_task")
+    sq_tank_minions.set_objective(obj_tank)
+    sq_tank_minions.set_task("tank_task")
+    sq_tank_fodder.set_objective(obj_tank)
+    sq_tank_fodder.set_task("fodder_task")
+    sq_tank_fodder_hard.set_objective(obj_tank)
+    sq_tank_fodder_hard.set_task("fodder_task")
+
+script sc_ketch():
+    while true:
+        sleep_until(passing)
+        passing = false
+        o_ketch_intro.create()
+        for skiff in pf_skiffs:
+            skiff.seq_dropship_skiff.start()
+            sleep(1)
+        sleep(40)  # open value, ours
+        o_ketch_intro.set_device_position(${KETCH_OUT})
+        sleep(${LEAVE})
+        o_ketch_intro.delete_object()
+        o_ketch_intro.set_device_position(0)
+
+${wayIn("cs_walker_comes", "ps_tank_dropship_enter")}
+${wayOut("cs_walker_ship_goes", "ps_tank_dropship_exit")}
+def walker_ship_flies():
+    return ${FLYING("sq_tank_dropship__pilot")}
+
+# The Walker sits in the Skiff's seat from the moment there are both, and falls when the seat lets go of it.
+script sc_walker():
+    while true:
+        sleep_until(comes)
+        comes = false
+        sq_tank_dropship__pilot.place()
+        sq_tank_dropship__pilot.execute(cs_walker_comes())
+        dropship_passenger.seat(sq_tank__tank)
+        sq_tank__tank.place()
+        sleep(2)
+        sleep_until_timeout(not walker_ship_flies(), 40)
+        sleep(1)
+        dropship_passenger.release()
+        landed = true
+        sleep(3)
+        sq_tank_dropship__pilot.execute(cs_walker_ship_goes())
+        sleep(2)
+        sleep_until_timeout(not walker_ship_flies(), 40)
+        sq_tank_dropship__pilot.remove()
+
+${wayIn("cs_comes_first", "ps_fodder_dropship_enter_initial", true)}
+${wayOut("cs_goes_first", "ps_fodder_dropship_exit_initial", true)}
+${wayIn("cs_comes_again", "ps_fodder_dropship_enter_reinforce", true)}
+${wayOut("cs_goes_again", "ps_fodder_dropship_exit_reinforce", true)}
+def fodder_ship_flies():
+    return ${FLYING("sq_fodder_dropship__pilot")}
+
+# The first ones have a way of their own in the content. The longest waits (40 s for a flight, 12 s for the drop) are ours.
+def brings(sq, enemies, first):
+    sq_fodder_dropship__pilot.place()
+    if first:
+        sq_fodder_dropship__pilot.execute(cs_comes_first())
+    else:
+        sq_fodder_dropship__pilot.execute(cs_comes_again())
+    sleep(2)
+    sleep_until_timeout(not fodder_ship_flies(), 40)
+    if fighting:
+        sq_fodder_dropship__pilot.drop_squad(sq, enemies)
+        sleep(2)
+        sleep_until_timeout(not sq_fodder_dropship__pilot.is_dropping(), 12)
+        sleep(2)
+    if first:
+        sq_fodder_dropship__pilot.execute(cs_goes_first())
+    else:
+        sq_fodder_dropship__pilot.execute(cs_goes_again())
+    sleep(2)
+    sleep_until_timeout(not fodder_ship_flies(), 40)
+    sq_fodder_dropship__pilot.remove()
+
+# The two squads in turn: the next one ${PAUSE} s after the last one is beaten or after ${BETWEEN} s, unless it still stands itself.
+script sc_fodder():
+    while true:
+        sleep_until(fighting)
+        first = true
+        hard = false
+        light_out = false
+        hard_out = false
+        while fighting:
+            if hard:
+                sleep_until(not fighting or not hard_out or sq_tank_fodder_hard.held_down(1))
+                if hard_out:
+                    sq_tank_fodder_hard.remove()
+                    sleep(1)
+                if fighting:
+                    brings(sq_tank_fodder_hard, ${FODDER[1]}, first)
+                    hard_out = true
+                sleep_until_timeout(not fighting or sq_tank_fodder_hard.held_down(1), ${BETWEEN - PAUSE})
+            else:
+                sleep_until(not fighting or not light_out or sq_tank_fodder.held_down(1))
+                if light_out:
+                    sq_tank_fodder.remove()
+                    sleep(1)
+                if fighting:
+                    brings(sq_tank_fodder, ${FODDER[0]}, first)
+                    light_out = true
+                sleep_until_timeout(not fighting or sq_tank_fodder.held_down(1), ${BETWEEN - PAUSE})
+            sleep_until_timeout(not fighting, ${PAUSE})
+            first = false
+            hard = not hard
+
+script sc_gone():
+    while true:
+        sleep_until(leaving)
+        leaving = false
+        sleep(${LEAVE})  # open value, ours
+        o_event_dropship_beacon_pt.delete_object()
+        o_event_dropship_beacon_pt.set_device_position(0)
+        o_event_fiction_device_temp.delete_object()
+        o_event_fiction_device_temp.set_device_position(0)
+        for cover in o_dropship_cov:
+            cover.delete_object()
+            cover.set_device_position(0)
+
+def drill_leaves():
+    pf_preset.po_event_tank.nav_point_clear()
+    o_event_dropship_beacon_pt.set_device_position(${BEACON_OUT})
+    o_event_fiction_device_temp.set_device_position(${LAST_PACKS_UP})
+    for cover in o_dropship_cov:
+        cover.set_device_position(${LAST_PACKS_UP})
+    pt_engagement.disable()
+    leaving = true
+
+# Until the Walker is destroyed or the time is up: its health at the end, 0 when it is destroyed, or 2 when nobody came. Its own
+# health says so, not the count of its squad: in the game that blinked to 0 while it stood, and another time never came.
+def fight():
+    engaged = false
+    shanks = 0
+    half = false
+    low = false
+    late = false
+    health = 1
+    while health > 0 and not pf_preset.po_event_tank.timer_is_complete():
+        sleep(1)
+        health = sq_tank__tank.get_health_fraction()
+        if not engaged and (pt_engagement.is_triggered() or health < 1):
+            engaged = true
+            pf_preset.engage()
+        if health > 0:
+            if shanks == 0 and health <= ${SHANKS[0]}:
+                shanks = 1
+                sq_tank__tank.drop_squad(sq_tank_minions, 3)
+            elif shanks == 1 and health <= ${SHANKS[1]} and sq_tank_minions.held_down(1):
+                shanks = 2
+                sq_tank_minions.remove()
+                sleep(1)
+                sq_tank__tank.drop_squad(sq_tank_minions, 3)
+            if not half and health <= 0.5:
+                half = true
+                pf_preset.seq_tank_update_health.start()
+            elif not low and health <= 0.2:
+                low = true
+                pf_preset.seq_tank_ending_health.start()
+            elif engaged and not late and not low and pf_preset.po_event_tank.timer_get_current() <= 60:
+                late = true
+                pf_preset.seq_tank_ending_time.start()
+    if not engaged:
+        return 2
+    return health
+
+def fades(sq):
+    sq.activate_temperament("${FADES}")
+
+def gone(sq):
+    sq.remove()
+    sq.deactivate_temperament("${FADES}")
+
+def run():
+    ready()
+    landed = false
+    pf_preset.announce()
+    passing = true
+    sleep(${COMING})
+    o_event_fiction_device_temp.create()
+    for cover in o_dropship_cov:
+        cover.create()
+    o_event_dropship_beacon_pt.create()
+    comes = true
+    sleep(1)  # the marker hangs on it, and the game has to have it first
+    pf_preset.po_event_tank.nav_point_activate(o_event_dropship_beacon_pt)
+    sleep(3)  # the two ships come nearly the same way
+    fighting = true
+    sleep_until_timeout(landed, 60)
+    o_event_fiction_device_temp.set_device_position(${WORKS})
+    pt_engagement.reset()
+    if landed:
+        pf_preset.lands()
+        health = fight()
+    else:  # its ship never got there
+        health = 2
+    fighting = false
+    drill_leaves()
+    if health <= 0:
+        pf_preset.result(3)
+    elif health <= ${NEARLY}:
+        pf_preset.result(2)
+    elif health <= 1:
+        pf_preset.result(1)
+    else:  # nobody came: it goes as it came, with no result
+        pf_preset.over()
+    if health > 0:
+        sq_tank.set_task("retreat_task")
+${each(everyone, 'set_task("retreat_task")').replace(/^/gm, "    ").trimEnd()}
+        sleep(${LEAVE})
+        fades(sq_tank)
+${everyone.map((sq) => `    fades(${sq})
+`).join("")}    sleep(${FADING})
+    sq_tank__tank.remove()  # not its squad: the next Walker is a new one of the same
+    sq_tank.deactivate_temperament("${FADES}")
+${everyone.map((sq) => `    gone(${sq})
+`).join("")}    if health <= 1:
+        sleep(${SHOWN - FADING})
+        pf_preset.over()
+`;
+}
+
 // A bundle's events, the kinds in turn: [array, its class, how many].
 function rotation(arrays) {
   const longest = Math.max(...arrays.map(([, , n]) => n));
@@ -867,15 +1216,16 @@ function bundleText(world, place, hex, regions, patrol) {
   const warsats = WARSATS[world]?.[hex] ?? [];
   const classes = [...new Set(drills.map((s) => kind(world, s)))];
   if (classes.length > 1) throw new Error(`${world} ${hex}: variations of different sizes`);
-  const arrays = [...warsats.map((w) => [w.prefab, warsatKind(world, w), w.count]), ...(drills.length ? [[PREFAB, classes[0], drills.length]] : [])];
+  const walkers = WALKERS[world]?.[hex] ?? 0;
+  const arrays = [...warsats.map((w) => [w.prefab, warsatKind(world, w), w.count]), ...(drills.length ? [[PREFAB, classes[0], drills.length]] : []), ...(walkers ? [[WALKER, `${world}_event_walker`, walkers]] : [])];
   const lands = warsats.filter((w) => w.lands).flatMap((w) => w.lands.map((ships, i) => ships
     .map(([ship, way, marker, turns = false]) => `    ${w.prefab}[${i}].pf_point[${ship}].comes_from(${way}, ${marker}, ${turns})\n`).join("")
     + `    ${w.prefab}[${i}].ships(${ships[0][0]}, ${ships.at(-1)[0]})\n`)).join("");
   const others = warsats.filter((w) => w.others).flatMap((w) => w.others.flatMap((ships, i) => ships
     .map(([ship, how, ...at]) => `    ${w.prefab}[${i}].pf_point[${ship}].${how}(${at.join(", ")})\n`))).join("");
-  const said = [...(warsats.length ? [`the Warsat, ${warsats.reduce((n, w) => n + w.count, 0)}`] : []), ...(drills.length ? [`the extraction crews, ${drills.length}`] : [])];
+  const said = [...(warsats.length ? [`the Warsat, ${warsats.reduce((n, w) => n + w.count, 0)}`] : []), ...(drills.length ? [`the extraction crews, ${drills.length}`] : []), ...(walkers ? [`the Fallen Walker, ${walkers}`] : [])];
   const one = said.length === 1 && said[0].endsWith(" 1");
-  return `${head(world, `${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: its public events (bundle 0x${hex}), one after the other: ${said.join(", and ")} ${one ? "variation" : "variations"}. Capture: the first comes ${FIRST} s after the area's start. Ours: the order, and ${NEXT} s from one's end to the next. Not written: the bundle's other events. ${OURS}`)}
+  return `${head(world, `${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: its public events (bundle 0x${hex}), one after the other: ${said.length > 1 ? `${said.slice(0, -1).join(", ")}, and ${said.at(-1)}` : said[0]} ${one ? "variation" : "variations"}. Capture: the first comes ${FIRST} s after the area's start. Ours: the order, and ${NEXT} s from one's end to the next. Not written: the bundle's other events. ${OURS}`)}
 
 @activity_bundle(0x${hex})
 ${patrol.map((b) => `encounter_handle bundle_${b}\n`).join("")}${arrays.map(([name, cls, n]) => `static_array<${cls}, ${n}> ${name}\n`).join("")}int first_event = ${FIRST}
@@ -889,7 +1239,7 @@ ${rotation(arrays).map((e) => `${patrol.map((b) => `        bundle_${b}.make_roo
 }
 
 // The bundles of a world that have public events written here.
-export const eventBundles = (world) => [...new Set([...Object.keys(DRILLS[world] ?? {}), ...Object.keys(WARSATS[world] ?? {})])];
+export const eventBundles = (world) => [...new Set([...Object.keys(DRILLS[world] ?? {}), ...Object.keys(WARSATS[world] ?? {}), ...Object.keys(WALKERS[world] ?? {})])];
 
 // The files of a world's public events: [path below es/<world>, text]. `regions(hex)`: the slice sets a bundle is in; `patrol(hex)`: the
 // bundles with squad groups that share one of them.
@@ -911,6 +1261,10 @@ export function eventFiles(world, place, regions, patrol) {
       [`${world}_event_warsat_impact.esu`, impactText(world)],
       ...[...new Set(warsats.filter((w) => w.ship).map((w) => w.from))].map((from) => [`${shipClass(world, from)}.esu`, warsatShip(world, ships[0], from, [LOWER, AT, SHORT].filter((how) => warsats.some((w) => w.from === from && w.others?.flat().some(([, h]) => h === how))))]),
       [`${world}_event_warsat_point.esu`, warsatPoint(world)],
+    ] : []),
+    ...(WALKERS[world] ? [
+      [`${world}_event_walker_preset.esu`, walkerPreset(world)],
+      [`${world}_event_walker.esu`, walkerText(world)],
     ] : []),
     ...[...classes].map(([name, text]) => [`${name}.esu`, text]),
     ...bundles.map((hex) => [`${world}/bundle_${hex}.es`, bundleText(world, place, hex, regions(hex), patrol(hex))]),
