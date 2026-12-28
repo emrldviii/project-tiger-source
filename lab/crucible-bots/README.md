@@ -137,7 +137,7 @@ else asks it. The addresses are the same in both clients.
 
 | | With the emulator | Without it (`native/`) |
 |---|---|---|
-| Windows | played, before `guest.py`; with it only tried against a stand-in for the game | the same code; not tried with a match yet |
+| Windows | played, before `guest.py`; with it only tried against a stand-in for the game | played: a Skirmish on The Anomaly with five bots (27 Dec) |
 | Linux | written; not tried in the game | every hook goes into the real program and it runs on, tried without a level; no match yet |
 | macOS | written; never run. Needs `sudo`, and an emulator that lets itself be opened | (there is no such client) |
 
@@ -390,6 +390,7 @@ a row says otherwise.
 | `raid/sidecar.mjs`, `raid/raid_state.mjs`, `raid/raid_people.mjs`, `raid/raid_hands.mjs` | The raid's way in: the project's script sidecar with the bots' view of the raid, the volumes' counts, who carries what and the party's death |
 | `raid/bundletags.py`, `raid/raid_places.py`, `raid/point_sets.py`, `raid/nav_from_packages.py`, `raid/bundle_volumes.py` | Your own places, patrol ways and walking map out of your packages |
 | `bodylab/bodyops.c`, `bodylab/bodyops.py` | Writes into bodies, made by the game's own thread between two frames. The second carries the first compiled; `tests/test_crucible_bots_bodyops.py` runs both on a made-up world and compares |
+| `bodylab/yourprompts.py` | Only what you can use puts a prompt on your screen, not what a bot stands at. Put in with the first bot |
 | `bodylab/guardcac.py`, `bodylab/crashcatch.py` | A guard for a crash at an area change; who called whom when the game ends (`CB_CRASHCATCH=1`) |
 | `bodylab/floorspot.py` | Where the bots are put beside you: only where there is floor |
 | `bodylab/navmerge.py` | Scans the loaded world's nav mesh again when you are off the kept one (a raid's next region) and adds the new tiles |
@@ -403,6 +404,7 @@ a row says otherwise.
 | `bodylab/brainsrun.py` | Runs a match on an open game |
 | `bodylab/goto.py`, `bodylab/shot.py`, `bodylab/noafk.py` | Positions, window screenshots, the inactivity kick |
 | `lab/lab.py`, `director/director.py`, `perf/sampler.py`, `unlock/unlock_crucible.py` | Shared helpers: the game attach, entity probes, frame timing, the memory reader loader |
+| `bodylab/gamelog.py` | Where you are, by the game's log |
 | `bodylab/navscan.py`, `bodylab/navmesh.py` | The nav-data memory scan and routes (Rusted Lands only so far) |
 | `bodylab/guard*.py` | Crash guards (code caves) for client crashes seen in bot sessions |
 | `bodylab/godaim.py` | Lab-only aim probe: chains into the action cave, patches no game code itself |

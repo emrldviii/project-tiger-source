@@ -7,15 +7,17 @@
 # squads (the left, right and mid squads and the two wizards) and the two dropship prefabs
 # (sp_drop_a and sp_drop_b: each one squad and its dropship). The order is ours (inferred from the
 # names: the left and right squads first, the mid squads and the wizards next, the dropships
-# last). Not written: the door object, the prefabs' objectives, monitors, volumes and paths, the
-# enemy objective, the squad groups, the firing areas and influencer sets: nothing says what
-# places them.
+# last). The door object is opened at the start (ours): without an order it stands shut in front
+# of the party. Not written: the prefabs' objectives, monitors, volumes and paths, the enemy
+# objective, the squad groups, the firing areas and influencer sets: nothing says what places
+# them.
 
 @activity_bundle(0x94725a35)
 bool front_done = false
 bool rest_done = false
 squad sq_left_1_a
 squad sq_right_1_a
+object door_object
 objective main_objective
 squad sq_left_1_b
 squad sq_right_1_b
@@ -255,6 +257,10 @@ def fight(squads, groups):
 def wait_fall(boss):
     sleep_until_timeout(boss.is_alive(), 30)  # open value: ours
     sleep_until(not boss.is_alive())
+
+def open_door():
+    door_object.create()
+    door_object.set_device_position(1)
 
 def begin_front():
     sc_front.wake()

@@ -31,7 +31,7 @@ PUT_SITES = (0xBA9E8F, 0x9067BD)                             # the calls of it: 
 # A game takes one player of a console and no more: "player control collision" if the machine and the seat, or the controller,
 # are somebody's already (0xBA973A), and the watcher waits with one whose controller another of his console has (0xBA6EFB).
 ONE_EACH = (0xBA96F1, '0f85de040000', 'e9df04000090'), (0xBA6EFB, '7414', '9090')
-GUARDS = 'guard7d', 'guard829', 'guardbe10', 'guard65b', 'guard65c', 'guard7de', 'guard82b', 'guard2fa', 'guard13d', 'guardcac'
+GUARDS = 'guard7d', 'guard829', 'guardbe10', 'guard65b', 'guard65c', 'guard7de', 'guard82b', 'guard2fa', 'guard13d', 'guardcac', 'yourprompts'
 TRAMP = 0x18D4740                                            # code padding behind the guards' (guardcac.py has 0x18D4700)
 ADD, OUT, LOOK, MOST = 1, 2, 3, 20
 MANY = 11                                                    # bots of one console (together.c: BOTS)

@@ -433,12 +433,16 @@ static void test_cui_focus_and_modals(void) {
     // Offset Infusion popup container at (100, 80) containing [Esc] Dismiss at local (40, 500) -> (140, 580).
     float bx = 100.0f, by = 80.0f, ldx = 40.0f, ldy = 500.0f;
     memcpy(&box_props[1], &bx, 4); memcpy(&box_props[2], &by, 4);
+    float shown = 1.0f; // alpha
+    memcpy(&box_props[0], &shown, 4); memcpy(&inf_dis_props[0], &shown, 4);
     w_inf_box[CUI_WIDGET_FLAGS] = 0x01;
+    *(u32*)(w_inf_box + CUI_SCREEN_FLAGS) = 0x02u; // visible (0x98ecdb)
     *(u64*)(w_inf_box + CUI_WIDGET_PROPS) = (u64)(uintptr_t)box_props;
     memcpy(&inf_dis_props[1], &ldx, 4); memcpy(&inf_dis_props[2], &ldy, 4);
     memcpy(&inf_dis_props[3], &bw, 4);  memcpy(&inf_dis_props[4], &bh, 4);
     *(u64*)w_inf_dismiss = EB + CUI_TEXT_VT;
     w_inf_dismiss[CUI_WIDGET_FLAGS] = 0x01;
+    *(u32*)(w_inf_dismiss + CUI_SCREEN_FLAGS) = 0x02u; // visible (0x98ecdb)
     *(u64*)(w_inf_dismiss + CUI_WIDGET_PROPS) = (u64)(uintptr_t)inf_dis_props;
     *(u64*)(w_inf_dismiss + CUI_TEXT_RICH) = (u64)(uintptr_t)rich_dis;
     u64 run_dis_node = (u64)(uintptr_t)(run_dis + 0x10);

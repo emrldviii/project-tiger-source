@@ -54,6 +54,18 @@ def shad_log():
     return guest.log_path(GAME['client'], SHAD)
 
 
+LOG = [None]
+
+
+def worlds():
+    """How many worlds the game has loaded, since this was first asked (gamelog.py)."""
+    import gamelog
+    path = shad_log()
+    if LOG[0] is None or LOG[0].path != path:
+        LOG[0] = gamelog.GameLog(path)
+    return LOG[0].read()[2]
+
+
 def client():
     """(last state, last world) from the emulator log's tail."""
     try:
@@ -528,7 +540,8 @@ def one_pve(world, kind, h):
     env = dict(os.environ, CB_MAP_KEY=world, **({'CB_SHARED_BOTS': '1'} if shared else {}))
     ensure_mesh(world, world)
     rec = None
-    if cfg.get('record_pve', True) and not cfg.get('record') and not recorder_running():
+    if cfg.get('record_pve', True) and not cfg.get('record') and not recorder_running() \
+            and os.path.exists(os.path.join(MOD, 'recorder', 'recorder.py')):          # (it is not in the repository)
         try:
             stop_ = os.path.join(MOD, 'training', 'stop')
             if os.path.exists(stop_):
@@ -632,6 +645,7 @@ def main():
                 return
             time.sleep(10); continue
         st, world = client()
+        came = worlds()
         # a matchmade search with nobody to find. With "solo_matchmaking" (prepare.py) the game starts it by itself
         # within seconds; solo_launch (off) was the old memory skip. A search still running after 45 s is worth a line.
         if st == 'setup:matchmaking':
@@ -691,7 +705,7 @@ def main():
                 if once:
                     return
                 st, world = client()
-        last = st
+        last = st if worlds() == came else None           # (you left while the bots played, and are back in a world already: that is a new one)
         time.sleep(1 if st and st.startswith("setup:") else 3)   # 17:45: the lobby is re-read every second in orbit
 
 

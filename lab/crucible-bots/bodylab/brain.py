@@ -17,6 +17,8 @@ kept the target in front) and prefers what worked (epsilon-greedy), saved to bod
 """
 import json, math, os, random, re, struct, time
 import actions
+import gamelog
+import guest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MEM = os.path.join(HERE, 'brain-memory.json')
@@ -5614,19 +5616,26 @@ def match_report(i, incidents, say):
         f.write(f'crucible-bot-report {BOT_ID | i:#x} ' + ' '.join(str(t) for t in incidents) + '\n')
 
 
-_SHAD_LOG = os.environ.get('CB_SHAD_LOG') or os.path.normpath(os.path.join(HERE, '..', '..', '..', 'd1reimagined', 'app', 'bin', 'shadPS4', 'user', 'log', 'shad_log.txt'))
+_SHAD_LOG = os.environ.get('CB_SHAD_LOG')      # else the one the running client writes (guest.py), looked for once
+_USUAL_LOG = os.path.normpath(os.path.join(HERE, '..', '..', '..', 'd1reimagined', 'app', 'bin', 'shadPS4', 'user', 'log', 'shad_log.txt'))
 
 
 def _game_state():
     """The client's last 'Entering state' from the emulator log (as hudtest.py reads it); None when unknown."""
-    try:
-        with open(_SHAD_LOG, 'rb') as f:
-            f.seek(0, 2); n = f.tell(); f.seek(max(0, n - 400000))
-            d = f.read().replace(b'\0', b'')
-        i = d.rfind(b"Entering state '")
-        return d[i + 16:d.index(b"'", i + 16)].decode() if i >= 0 else None
-    except (OSError, ValueError):
-        return None
+    return _game_log()[0]
+
+
+def _game_log():
+    """(state, world, how many worlds were loaded) as the game's log has it (gamelog.py)."""
+    global _SHAD_LOG
+    if _SHAD_LOG is None:
+        _SHAD_LOG = guest.log_path(guest.find(), _USUAL_LOG)
+    if GAMELOG[0] is None or GAMELOG[0].path != _SHAD_LOG:
+        GAMELOG[0] = gamelog.GameLog(_SHAD_LOG)
+    return GAMELOG[0].read()
+
+
+GAMELOG = [None]
 
 
 CONTROL = None             # 15 Dec: ControlZones when CB_CONTROL is set (Control mode: take and hold zones)
@@ -6357,7 +6366,7 @@ def run_team(game, bots, say, secs=60, hz=None, shot_every=0, shot_dir=None, sho
     ammo_cache, last_refill = {}, 0.0      # bot -> (unit handle, ammo slots); refilled every 3 s (08:59: they ran dry)
     import firetest
     ctl = os.path.join(HERE, 'brain-control.txt')     # write 'stop' into it to end a run early
-    _state_check = [0.0, None]
+    _state_check = [0.0, None, _game_log()[2]]
     _drops, _teardown = [], [0.0]
     try:
         if not JOINED_EARLY[0]:
@@ -6385,7 +6394,10 @@ def run_team(game, bots, say, secs=60, hz=None, shot_every=0, shot_dir=None, sho
                 # them then made salt-less bodies (handle 0xN), which crashed the game before. Stop the brains.
                 if now >= _state_check[0]:
                     _state_check[0] = now + 2.0
-                    st_ = _game_state()
+                    st_, _, loads_ = _game_log()
+                    if loads_ != _state_check[2]:
+                        say('brains: you left the map, and are in another (or back): brains stop')
+                        break
                     if st_ is not None and st_ != 'activity:in_world':
                         if _state_check[1] is None:
                             _state_check[1] = now

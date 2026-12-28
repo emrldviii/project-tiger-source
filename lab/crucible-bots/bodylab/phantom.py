@@ -12,9 +12,12 @@ definition, +0x644 biped handle, and the biped's position.
 """
 import os
 import struct, time
-import goto
+import goto, yourprompts
 
 FLAG, COUNTER = 0x2F6AF40, 0x2F6AF44  # 56578 eboot address, unverified
+SEATS = 0x14                 # of them, as the client registers the block (below)
+MOST = 16                    # bots. In the Tower on 27 Dec 16 walked about at 60 frames a second, 17 stood there for 12 s, and with 18 the game ended itself
+#                              at once, twice ("__stack_chk_fail: the game detected stack corruption"): some list of its own is shorter than the table
 PLAYERS = 0x273EA80          # "players" block pointer in OUR eboot (01.33: registered by 0x90C710 -> 0x23F290("players", 0x14, 0x2AF0)). | 56578, unverified
                              # The d1reimagined docs say 0x2725700, but that is the 01.29 eboot.
 STRIDE = 0x2AF0
@@ -381,9 +384,13 @@ def add_bot(game, say, index=None, at=None):
     st = players(game)
     used = int(st['bits'], 16)
     if index is None:
-        index = next(i for i in range(1, 20) if not used >> i & 1)
+        index = next((i for i in range(1, SEATS) if not used >> i & 1), None)
+    if index is None or not 0 < index <= MOST:
+        raise OSError(f'no more than {MOST} bots: the game does not stand more players')
+    yourprompts.install(game, say)
     rec, src, _ = build_record(game, salt=index)
-    add_live(game, index, rec, say)
+    if add_live(game, index, rec, say) == 0xFFFFFFFF:      # (and nobody to dress: that would write past the players' table)
+        raise OSError('the game has no room for another player')
     dress(game, index, say)
     ang = index * 2.4
     # players 1-2: the ring offset (both landed on open floor); 3+: offsets from you that bots walked across

@@ -61,6 +61,8 @@ def say(m=''):
 
 
 def variants():
+    if not os.path.exists(os.path.join(VDIR, 'variants.json')):     # the lab's own files, for the enemy bodies alone: never in the repository
+        return []
     meta = json.load(open(os.path.join(VDIR, 'variants.json')))
     out = []
     for name in sorted(meta):
@@ -262,6 +264,8 @@ def main():
     sampler.start(game, 'body lab')
     vs = variants()
     try:   # the enemy definition matters only for the enemy-body commands; the Guardian commands work without it
+        if not vs:
+            raise SystemExit('there are no variants here')
         obj = def_object(game)
         open(os.path.join(HERE, 'live-def.bin'), 'wb').write(game.p.read(obj, len(vs[0][1])))
         cur, info = current(game, vs)
@@ -291,6 +295,8 @@ def main():
         try:
             if cmd[0] == 'q':
                 break
+            elif cmd[0] in ('v', 'use', 's', 't') and not vs:
+                say(f'{cmd[0]}: an enemy-body command, and there are no variants here (bodylab/variants)')
             elif cmd[0] == 'v':
                 cur, _ = current(game, vs)
                 for i, (name, _, meta) in enumerate(vs):

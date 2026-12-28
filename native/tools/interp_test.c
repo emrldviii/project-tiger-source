@@ -852,6 +852,8 @@ static void test_shader_time_and_wind_gust(void) {
     float r_neg = -0.015f;
     assert(wind_gust_threshold(-0.025f, freq, r_neg) < r_neg);
     assert(wind_gust_threshold(0.0f, freq, 0.0f) < 0.0f);
+}
+
 static void test_wall_clock_alpha(void) {
     const float h = 1.0f / 30.0f;
     const u64 ms = 1000000ull;
