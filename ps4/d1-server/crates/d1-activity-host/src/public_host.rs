@@ -1871,7 +1871,7 @@ impl PublicHost {
                     self.claim_membership(host_id);
                     let joined = self.registry.lock().ok().map(|mut r| {
                         crate::public_registry::sync_with_responder(&mut r);
-                        let j = r.attach(host_id, key, self.identity.clone(), now);
+                        let j = self.arrive(&mut r, host_id, key, now);
                         crate::public_registry::sync_with_responder(&mut r);
                         j
                     });
@@ -1994,7 +1994,7 @@ impl PublicHost {
         self.claim_membership(host_id);
         let joined = self.registry.lock().ok().map(|mut r| {
             crate::public_registry::sync_with_responder(&mut r);
-            let j = r.attach(host_id, key, self.identity.clone(), now);
+            let j = self.arrive(&mut r, host_id, key, now);
             crate::public_registry::sync_with_responder(&mut r);
             j
         });
@@ -2123,6 +2123,16 @@ impl PublicHost {
             return Some(frame);
         }
         None
+    }
+
+    /// This connection's player is at `key`. With `D1_AH_PUBLIC_AMBIENT` on every connection's end is told to the registry
+    /// ([`Self::leave_registry`]), so he stays in the area he came from until his game lets go of it.
+    fn arrive(&self, registry: &mut PublicRegistry, host_id: u64, key: InstanceKey, now: Instant) -> JoinKind {
+        if self.ambient.is_some() {
+            registry.attach_beside(host_id, key, self.identity.clone(), now)
+        } else {
+            registry.attach(host_id, key, self.identity.clone(), now)
+        }
     }
 
     /// This connection leaves the registry. With `D1_AH_PUBLIC_AMBIENT` on, the instance's ambient run
@@ -2966,6 +2976,24 @@ mod tests {
     }
 
     #[test]
+    fn the_areas_scripts_run_on_for_a_player_whose_game_has_the_next_area_open() {
+        let (template, log, _bridge, _sidecar) = ambient_template(true);
+        let (here, next) = (0xD1A0_0000_0000_0B41, 0xD1A0_0000_0000_0B42);
+        let (mut a, mut b, mut a_next) = (template.clone(), template.clone(), template.clone());
+        enter(&mut a, &log, 0xD1A0_0000_0000_0B43, 1, here, 0);
+        enter(&mut b, &log, 0xD1A0_0000_0000_0B44, 2, here, 1);
+        enter(&mut a_next, &log, 0xD1A0_0000_0000_0B43, 1, next, 0);
+        b.on_leave(Instant::now());
+        let running = |h| template.ambient_runs.lock().unwrap().runs.contains_key(&h);
+        assert_eq!((running(here), running(next)), (true, true), "he is still here");
+        a.on_leave(Instant::now());
+        assert_eq!((running(here), running(next)), (false, true), "he went over");
+        a_next.on_leave(Instant::now());
+        assert!(!running(next));
+        assert!(template.registry().lock().unwrap().instances().all(|i| i.player_count() == 0));
+    }
+
+    #[test]
     fn a_join_between_the_leave_and_the_stop_keeps_the_ambient_run() {
         let (template, log, _bridge, sidecar) = ambient_template(true);
         let host = 0xD1A0_0000_0000_0B51;
@@ -3149,7 +3177,6 @@ mod tests {
         let (mut a, mut other, mut z, mut moved) = (template.clone(), template.clone(), template.clone(), template.clone());
         enter(&mut a, &log, 0xD1A0_0000_0000_0BE3, 1, first, 0);
         enter(&mut other, &log, 0xD1A0_0000_0000_0BE4, 2, first, 1);
-        // The second instance exists already, so attaching to it does not leave the first.
         enter(&mut z, &log, 0xD1A0_0000_0000_0BE5, 3, second, 0);
         enter(&mut moved, &log, 0xD1A0_0000_0000_0BE3, 1, second, 1);
         a.on_leave(Instant::now());
