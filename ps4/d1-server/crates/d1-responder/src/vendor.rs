@@ -1087,6 +1087,7 @@ pub fn on_equip(req: Vec<u8>) {
             publish(st, None, &format!("equip: {what}"), None)?;
             Ok((what, instance))
         })();
+        let applied = result.as_ref().ok().map(|r| r.1);
         match result {
             Ok((what, instance)) => {
                 tracing::warn!("      ⭐⭐ EQUIP APPLIED: {what}; profile push written");
@@ -1099,6 +1100,10 @@ pub fn on_equip(req: Vec<u8>) {
                 }
             }
             Err(e) => tracing::warn!("      ⛔ equip NOT applied: {e}"),
+        }
+        drop(guard);
+        if let Some(instance) = applied {
+            crate::investment::starter_quest::on_equipped(instance);
         }
     });
 }

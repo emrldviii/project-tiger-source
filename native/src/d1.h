@@ -94,6 +94,8 @@ void d1_gpu_gone(const char* what, int vk_result) __attribute__((noreturn));   /
 void d1_guards_install(void);       // d1guard.c
 void d1_ammo_install(void);         // d1ammo.c: using an Ammo Synthesis fills that ammunition
 int d1_local_entity(u32* entity);   // d1tele.c: the local Guardian's entity handle
+int d1_local_unit(u64* player, u64* unit);  // d1tele.c: where the local player's record and Guardian lie
+int d1_object(u32 handle, u64* at);  // d1tele.c: where the object with this handle lies
 void d1_tele_install(void);         // d1tele.c: Game:Main tick hook for queued teleports
 void d1_tele_note_tick_hook(void);  // d1tele.c: notes an existing Game:Main tick caller
 int d1_tele_tick(void);             // d1tele.c: applies any queued teleport on Game:Main

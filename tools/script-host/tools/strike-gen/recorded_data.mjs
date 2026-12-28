@@ -965,6 +965,7 @@ export const LEFT_OUT = {
     "switched on and back to 0 some five minutes later": "act_mars_m05_warbase:specops_warbase_key.o_cable",
     "switched on mid-fight and off again 84 seconds later": "act_moon_m6_reactor:o_capacitor_b",
     "on it raises a wall across the way, lowered again 84 seconds later; no step of ours is either moment": "mars_portal_3_com01:d_door_x1",
+    "shut by the original for the boss; left open, as no order opens it again and the way out is behind it": "mission_deja:boss_door_object",
     "ordered in the secret branch's clear-ketch objective, which we do not script": "mission_deja:entrance_door_device mission_deja:exit_door_device",
     "a console the script runs; a position written before its use is not known to be harmless": "strike_overlord:o_device_control_1 strike_overlord:o_device_control_2 strike_overlord:o_device_control_3 strike_overlord:o_device_control_4 strike_overlord:o_device_control_5 strike_overlord:o_device_control_6",
     "the progress of a scan, driven through partial positions": "act_cosmo_m4_dome_c:o_terminal_invis_device",

@@ -50,28 +50,30 @@ export const className = (world) => `${world}_squadwait`;
 // Ours: the live captures (51539) show these squads never reach a terminal state in the original (Queen's Ransom's cloud squads and
 // sq_boss_skiff01/02 cycle their members and never end; Enemy of My Enemy's sq_cabal_dropship; Ishtar Collective's vex clouds) and some were
 // never placed there (Ishtar Collective sq_fallen_dropship1/2, The Coming War's dropship_squad, Fear of the Pact's sq_ds_fallen_entrance01).
-export const TRANSPORT_ARCHETYPES = Object.freeze(["dropship", "pilot", "skiff", "cloud"]);
+export const TRANSPORT_ARCHETYPES = Object.freeze(["dropship", "pilot", "skiff", "cloud", "cutter", "harvester"]);
 // The archetype of the Vex clouds of The Buried City and A Rising Tide, whose name is not known: the eight squads of the export that have it
 // are all named *cloud*, one member each. The client never reports them gone after their drop (hosted sessions, 22 December 2026): the
 // station fight of A Rising Tide waited for its cloud forever.
 const VEX_CLOUD = 0xf4ade490;
 const TRANSPORT_HASHES = new Set([...TRANSPORT_ARCHETYPES.map((n) => fnv1(n)), VEX_CLOUD]);
-const TRANSPORT_VEHICLES = new Set([...["dropship", "skiff", "cloud"].map((n) => fnv1(n)), VEX_CLOUD]);
+const TRANSPORT_VEHICLES = new Set([...["dropship", "skiff", "cloud", "cutter", "harvester"].map((n) => fnv1(n)), VEX_CLOUD]);
 
-// A transport squad: it has members, every one is a transport archetype, and the squad is a vehicle: its archetypes include a dropship, a skiff
-// or a cloud, or its name holds dropship, drop, skiff, cutter, hawk, cloud or harvester. `pilot` alone is not enough (a pike rider is an enemy that is
-// killed). Whatever the archetype, a name with pike, tank, cyclops, boss, minion or anchor is never a transport (no evidence that those are
-// not waited on in the original); the exceptions are a name that holds cloud, and a boss squad that is a skiff (sq_boss_skiff01/02, shown cycling in the capture) or, ours by
-// the same reading, a dropship (King of the Mountain's sq_boss_dropship_1 to _4, whose only member is the pilot).
+// A transport squad: every member is a transport archetype, and one of them is a ship or a cloud, or the squad's name says so (dropship, drop,
+// ship, skiff, cutter, hawk, cloud, harvester). It leaves and is never killed, whatever it brings: a hosted run of 28 December 2026 (Fallen
+// S.A.B.E.R.) waited for two tomb ships (`cutter`) for good, and the last fight of mission_fireworks waits for sq_skiff_tank_dropper_1 and _2.
+// `pilot` alone is not enough (a pike rider is an enemy that is killed), nor is `drop` or `hawk` beside pike, tank, cyclops, minion or anchor.
+// A boss is not one, unless it is a skiff (sq_boss_skiff01/02, shown cycling in the capture) or, ours by the same reading, a dropship (King of
+// the Mountain's sq_boss_dropship_1 to _4, whose only member is the pilot).
+const SHIP_NAME = /(^|_)(drop_?)?ship(?!per|yard|ment|room)|dropship|skiff|cutter|harvester/i;
 export const transportTest = () => (row) => {
   if (!row || (row.memberNames ?? []).length === 0 || !row.memberNames.every((h) => TRANSPORT_HASHES.has(h >>> 0))) return false;
   const name = row.name.split(".").pop();
   // a cloud is the Vex's transport whatever it brings (sq_cloud_minions): a hosted run of 27 December 2026 has it reported standing and never
   // gone, and the last fight of The Black Garden waited for it
   if (/cloud/i.test(name)) return true;
-  // a Harvester is the Cabal's dropship, and its only member is the pilot: sq_harvester_tank is the one that brings the tank
-  if ((/pike|tank|cyclops|minion|anchor/i.test(name) && !/harvester/i.test(name)) || (/boss/i.test(name) && !/skiff|dropship/i.test(name))) return false; // sq_boss_skiff01/02: the capture shows their members cycling
-  return row.memberNames.some((h) => TRANSPORT_VEHICLES.has(h >>> 0)) || /dropship|drop|skiff|cutter|hawk|cloud|harvester/i.test(name);
+  if (/boss/i.test(name) && !/skiff|dropship/i.test(name)) return false;
+  if (row.memberNames.some((h) => TRANSPORT_VEHICLES.has(h >>> 0)) || SHIP_NAME.test(name)) return true;
+  return /drop|hawk/i.test(name) && !/pike|tank|cyclops|minion|anchor/i.test(name);
 };
 
 // A squad the rules track at all: it has at least one member archetype in the export. A squad without any (a spawn owner, an empty set) keeps the

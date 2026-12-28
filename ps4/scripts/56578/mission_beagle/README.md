@@ -61,10 +61,10 @@ Order is inferred (above): the phase names. The objectives of a phase are listed
 | 1 | `phase_highway_intro` | `highway` (88, the start) | none (inferred) | none | ready; ends at once |
 | 2 | `phase_highway_gameplay` | `highway` (88) | `obj_goto_breach` | `bundle_d7bf1a45` | the highway squads; the objective's trigger (inferred) |
 | 3 | `phase_goto_graveyard` | `breach` (16) | `obj_goto_graveyard` | `bundle_e5211e7b` | the breach squads; the objective's trigger (inferred) |
-| 4 | `phase_scan_graveyard` | `graveyard` (56) | `obj_scannables` | `bundle_2abcc44b` | the scan objects; the cutter squads; the scan trigger (inferred) |
+| 4 | `phase_scan_graveyard` | `graveyard` (56) | `obj_scannables` | `bundle_2abcc44b` | the scan objects; the cutter squads; the scan trigger, then a Ghost's scan (inferred) |
 | 5 | `phase_goto_rocketyard` | `graveyard` (56) | `obj_goto_rocketyard` | none | the objective's trigger (inferred) |
 | 6 | `phase_rocketyard_boss` | `rocketyard` (112) | `obj_kill_hive` | `bundle_9cf102d4` | the Hive squads, done once dead (ours) |
-| 7 | `phase_siva_reveal` | `rocketyard` (112) | `obj_sensor_grid`, `obj_clear_out_hostiles` | `bundle_9cf102d4` | a 10 s wait (open value, ours); the Fallen groups, done once dead (ours); a 3 s wait, `set_activity_complete()`, the lifetime's `end_game(30)` |
+| 7 | `phase_siva_reveal` | `rocketyard` (112) | `obj_sensor_grid`, `obj_clear_out_hostiles` | `bundle_9cf102d4` | a Ghost's scan of the sensor grid; the Fallen groups, done once dead (ours); a 3 s wait, `set_activity_complete()`, the lifetime's `end_game(30)` |
 
 Regions: a phase's region is the slice set its objective's destination or its bundle is served in (inferred).
 
@@ -77,7 +77,7 @@ The test also checks that every declared member (81 of them) is a row of its bun
 
 - 15 s: how long an objective's incoming and completion lines may hold it (`*_objective*.esu`, `*_goto*.esu`). Open value, placeholder of ours.
 - 30 s: how long a boss's `is_alive()` is waited on before its death is (so a boss killed before it is seen standing does not hang a phase). Ours.
-- 10 s: what completes the sensor grid. Open value, placeholder of ours.
+- 300 s: the longest wait for the scans of the stalk and the sensor grid. Open value, placeholder of ours.
 - 3 s: the wait before the activity completes. Open value, ours.
 - Which phase and objective each squad belongs to and that the steps are sequential are ours.
 
@@ -91,7 +91,7 @@ Everything the scripts do about them is ours and labelled so above. Where a sect
 
 - The dialogue and music sequences (`0xdf5c1ea0` and the phase bundle's own), the objectives' own incoming and completion lines beyond waiting on them.
 - The breach's seven sniper squads and five hall squads (names shared with public bundles of the world), the bundles' objectives, the rocketyard's laser wall, blocker and Hive attack object.
-- The siva-stalk ghost link and the highway's dialogue trigger.
+- The highway's dialogue trigger.
 - The squad groups (the rows list no children).
 - Checkpoints and rewards: not in the rows.
 

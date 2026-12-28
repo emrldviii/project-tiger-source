@@ -59,6 +59,8 @@ pub struct Snapshot {
     pub attributes: BTreeMap<String, Value>,
     /// Instance SOIDs reserved from the store for this exchange (new items take them in order).
     pub minted: Vec<u64>,
+    /// Instances given in this exchange: the client does not hold them yet.
+    pub given: Vec<u64>,
     /// Reputation `(progress, rank)` by progression name, as the store keeps it (904 reads it).
     pub reputation: BTreeMap<String, (u64, u32)>,
     /// Bounty records the store keeps, by item hash: `(objective progress, completed)`.
@@ -67,6 +69,8 @@ pub struct Snapshot {
     /// bounty records turned in.
     pub reputation_grants: Vec<(String, u32)>,
     pub bounties_done: Vec<u32>,
+    /// The activities the character has completed.
+    pub completions: std::collections::BTreeSet<u16>,
     pub log: Vec<Touch>,
 }
 
@@ -263,6 +267,7 @@ impl Snapshot {
             crate::rewards::item_instance::fill_absent_grid(&mut element, &crate::rewards::item_instance::ExportedIndex).map_err(|e| format!("{e:#}"))?;
         }
         self.elements.insert(soid, element);
+        self.given.push(soid);
         self.touch(Touch::Item(soid));
         Ok(soid)
     }
@@ -284,8 +289,12 @@ impl Snapshot {
         }
         self.elements.remove(&instance);
         self.log.retain(|t| *t != Touch::Item(instance));
-        // A deletion goes first, as the live pushes put a consumed engram or a dismantled item.
-        self.log.insert(0, Touch::Deleted(instance));
+        // Given and gone in one exchange (a quest that moves several steps): told to delete an instance it
+        // never had, the client leaves the game ("pony").
+        if !self.given.contains(&instance) {
+            // A deletion goes first, as the live pushes put a consumed engram or a dismantled item.
+            self.log.insert(0, Touch::Deleted(instance));
+        }
         Ok(())
     }
 
@@ -405,6 +414,7 @@ pub mod tests {
         s.minted.insert(0, soid);
         s.give_instance(content, element).unwrap();
         s.log.clear();
+        s.given.clear();
     }
 
     pub fn equip(s: &mut Snapshot, index: usize, soid: u64) {
@@ -472,5 +482,10 @@ pub mod tests {
         assert_eq!(s.locate(0x401), None);
         assert!(s.equipped().is_empty(), "a destroyed item is unequipped");
         assert_eq!(s.log.first(), Some(&Touch::Deleted(0x401)), "a deletion leads the push");
+        // One given and removed in the same exchange (a quest that moves on twice) leaves no trace.
+        s.log.clear();
+        let new = s.give_instance(rifle, vec![0; element::BYTES]).unwrap();
+        s.remove_instance(new).unwrap();
+        assert!(!s.log.iter().any(|t| matches!(t, Touch::Item(_) | Touch::Deleted(_))), "the client never had it: {:?}", s.log);
     }
 }

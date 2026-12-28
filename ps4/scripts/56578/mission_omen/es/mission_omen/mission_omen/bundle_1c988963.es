@@ -8,8 +8,8 @@
 # room's floor fodder and phalanx, the mid room's catwalk legionary and under-catwalk fodder, the
 # final room's lure psions, the terminal phalanx and core and the terminal psions. Not written:
 # the front room's psions and nook fodder, the mid room's catwalk anchor, the second-tier squads
-# (_t2), the terminal object and its ghost link, the four room triggers and the objective row: one
-# run of the live capture does not show them change and what places them is not in the rows.
+# (_t2), the four room triggers and the objective row: one run of the live capture does not show
+# them change and what places them is not in the rows.
 
 @activity_bundle(0x1c988963)
 bool hold_done = false
@@ -22,6 +22,8 @@ squad _sq_final_room_lure_psions
 squad _sq_final_room_terminal_phalanx
 squad _sq_final_room_terminal_core
 squad _sq_final_room_terminal_psions
+object o_cabal_terminal
+interactable_incident_listener il_terminal
 mission_omen_squadwait cw_0
 mission_omen_squadwait cw_1
 mission_omen_squadwait cw_2
@@ -245,6 +247,17 @@ script sc_fight():
 
 def fight_cleared():
     return hold_done
+
+def show_terminal():
+    o_cabal_terminal.create()
+    il_terminal.bind_scan("0x1C988963", "gl_cabal_terminal")
+    il_terminal.start_scan()
+
+def terminal_scanned():
+    return il_terminal.is_scanned()
+
+def hide_terminal():
+    il_terminal.stop_scan()
 
 # The host makes a bundle active only for a slice set the client is in: this one answers that the party is here.
 def entered():

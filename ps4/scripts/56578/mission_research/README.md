@@ -82,7 +82,7 @@ The test also checks that every declared member (92 of them) is a row of its bun
 
 - 15 s: how long an objective's incoming and completion lines may hold it (`*_objective*.esu`). Open value, placeholder of ours.
 - 30 s: how long a boss's `is_alive()` is waited on before its death is (so a boss killed before it is seen standing does not hang a phase). Ours.
-- 10 s three times: what completes the console, the workshop and the turret activation. 3 s: the pause before the end. Open values, ours.
+- 300 s: the longest wait for the scans of the console, the weapons table and the turret board. 3 s: the pause before the end. Open values, ours.
 - Which squads belong to which bomb and wave, and the order of the groups, are ours.
 
 ## Not observable (open)

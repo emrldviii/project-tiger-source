@@ -241,6 +241,12 @@ pub fn ambient_world_of(d: Destination) -> Option<&'static str> {
     }
 }
 
+/// The world whose tables hold a destination's public regions. The Plaguelands' ambient world is
+/// here only: its scripts do not run in a public instance ([`ambient_world_of`]).
+fn table_world_of(d: Destination) -> &'static str {
+    ambient_world_of(d).unwrap_or("ambient_cosmo_plaguelands")
+}
+
 /// The region's grown list: the first list's rows (their records unchanged), then the rows of the
 /// slice set's authoritative bundle tags (the tags after its global ones) that name this bubble or
 /// every bubble (`lookup_bubble` -1) and carry an A value type (`:10` or `:11`), the mission group
@@ -248,7 +254,7 @@ pub fn ambient_world_of(d: Destination) -> Option<&'static str> {
 /// region the tables do not have.
 pub fn grown_list(list: &PublicRegionList, worlds: &crate::generated::GeneratedWorlds) -> Option<Vec<SensorClientRef>> {
     let InstanceKey::Bubble { destination, region } = list.key else { return None };
-    let world = ambient_world_of(destination)?;
+    let world = table_world_of(destination);
     let set = worlds.slices.get(&(world.to_string(), region))?;
     let bubble = (region / 8) as i32;
     let mut out = list.clients.clone();
@@ -275,6 +281,33 @@ pub fn grown_list(list: &PublicRegionList, worlds: &crate::generated::GeneratedW
         }
     }
     Some(out)
+}
+
+/// Add a list for every public region of the world tables that has no recorded one (most of the
+/// Dreadnaught, all of the Plaguelands): the 16 player records and the region's grown rows. Without
+/// a list its instance serves nothing, so its doors never get the mission script's orders. The one
+/// recorded Dreadnaught list holds the same groups with the same shapes as the tables give. Returns
+/// how many were added.
+pub fn add_unrecorded(lists: &mut Vec<PublicRegionList>, worlds: &crate::generated::GeneratedWorlds) -> usize {
+    let had = lists.len();
+    for destination in Destination::ALL {
+        let world = table_world_of(destination);
+        let mut regions: Vec<u32> = worlds.slices.iter().filter(|((w, _), s)| w == world && s.public).map(|((_, r), _)| *r).collect();
+        regions.sort_unstable();
+        for region in regions {
+            let key = InstanceKey::Bubble { destination, region };
+            if lists.iter().any(|l| l.key == key) {
+                continue;
+            }
+            let players: String = (0..PUBLIC_PLAYER_RECORDS).map(|n| format!("{PUBLIC_PLAYERS_GROUP:#x} 0xc {n} 1 1\n")).collect();
+            let mut list = PublicRegionList::parse(key, "the world tables", &players);
+            if let Some(rows) = grown_list(&list, worlds) {
+                list.clients = rows;
+                lists.push(list);
+            }
+        }
+    }
+    lists.len() - had
 }
 
 /// Fill every bubble list's [`PublicRegionList::grown`] from the world tables. Returns how many
@@ -3540,6 +3573,27 @@ mod tests {
         }
         p.set_interactable(interactable);
         (p, log, lists)
+    }
+
+    /// A public region without a recorded list gets the world tables' own, its doors with it: the
+    /// mission script's door orders reach the client only through a list that names them.
+    #[test]
+    fn every_public_region_of_the_tables_has_a_list() {
+        let mut lists = load_public_table(&fixtures().join("public-table.txt")).unwrap();
+        let recorded: Vec<_> = lists.iter().map(|l| (l.key, l.clients.len())).collect();
+        let worlds = crate::generated::GeneratedWorlds::load(&worlds_dir()).unwrap();
+        // Dreadnaught 72 and 152, seven of the Plaguelands, Mars 128
+        assert_eq!(add_unrecorded(&mut lists, &worlds), 10);
+        assert_eq!(add_unrecorded(&mut lists, &worlds), 0, "no region twice");
+        assert_eq!(lists.iter().take(recorded.len()).map(|l| (l.key, l.clients.len())).collect::<Vec<_>>(), recorded);
+        let at = |destination, region| lists.iter().find(|l| l.key == InstanceKey::Bubble { destination, region }).unwrap();
+        let has = |l: &PublicRegionList, group, index| l.clients.iter().any(|c| (c.name_hash, c.name_i8, c.name_sub) == (group, 0x16, index));
+        assert!(has(at(Destination::Dreadnaught, 152), 0x3fb9_9687, 0), "the Mausoleum's bow door");
+        assert!(has(at(Destination::Plaguelands, 112), 0xb2b8_5b56, 108), "a door of the Plaguelands");
+        for l in &lists[recorded.len()..] {
+            assert_eq!(l.groups()[0], (PUBLIC_PLAYERS_GROUP, PUBLIC_PLAYER_RECORDS), "{:?}", l.key);
+            assert!(l.clients.len() > PUBLIC_PLAYER_RECORDS, "{:?}", l.key);
+        }
     }
 
     const VENUS: &str = "ambient_venus";

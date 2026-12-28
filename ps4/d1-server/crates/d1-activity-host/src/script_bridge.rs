@@ -249,6 +249,8 @@ pub enum HostMsg {
     SquadDropAck { bundle: u32, type_index: i16, drop_id: i32, in_progress: bool },
     /// `D1_AH_SCRIPTS_HOP_ONS`: a hop-on's effect is on something, or no longer on anything.
     HopOn { bundle: u32, type_index: i16, active: bool },
+    /// `D1_AH_SCRIPTS_HOP_ONS`: a ghost link's report: a Ghost has scanned it, and the number of the scan it is of.
+    GhostScan { bundle: u32, type_index: i16, done: bool, epoch: i32 },
     /// In a public area's run: a zone the scripts bound a `capturable` to is captured (the client's incident 1338).
     Capturable { bundle: u32, type_index: i16, sense: CaptureSense },
     /// `D1_AH_SCRIPTS_OBJECT_STATES`: an object the scripts made stands in the client's world, or stopped standing.
@@ -2764,6 +2766,8 @@ pub struct ScriptBridge {
     sense_link: Option<(u64, SenseQueue)>,
     /// `D1_AH_SCRIPTS_OBJECT_STATES` ([`object_states_knob`]).
     object_states: bool,
+    /// Whether an object stands goes to the scripts of every activity; the rest of `object_states` only where the rows are.
+    object_alive: bool,
     /// The object states and the hard wipe as their knobs say; `D1_AH_SCRIPTS_ROWS_ACTIVITIES` can keep them to some activities.
     rows_wanted: (bool, bool),
     pub frames_sent: u64,
@@ -2778,6 +2782,8 @@ pub struct ScriptBridge {
     wipe_joined: bool,
     /// Whose game finished the restart's area change (see [`Self::restart_arrived`]).
     restart_arrivals: std::collections::BTreeSet<Option<[u8; 8]>>,
+    /// The tick of the last of them.
+    restart_arrived_at: u32,
     /// Who was in the activity when the restart began: whoever joins later loads the new world by itself.
     restart_party: std::collections::BTreeSet<Option<[u8; 8]>>,
     /// The squads and named members the scripts wrote in this phase: a wipe takes them away.
@@ -3007,6 +3013,7 @@ struct RowReports {
     /// The messages last sent for a squad and the generation they were of: an update that changes none of them sends none.
     squads: HashMap<RowKey, (u32, Vec<HostMsg>)>,
     hop_ons: HashMap<RowKey, bool>,
+    ghost_links: HashMap<RowKey, (bool, i32)>,
     /// The incarnation an object was last reported standing with.
     standing: HashMap<RowKey, u32>,
     held: HashMap<RowKey, Option<[u8; 8]>>,
@@ -3029,6 +3036,7 @@ impl RowReports {
         self.tallies.remove(key);
         self.squads.remove(key);
         self.hop_ons.remove(key);
+        self.ghost_links.remove(key);
         self.standing.remove(key);
         self.held.remove(key);
         self.zones.remove(key);
@@ -3234,6 +3242,7 @@ impl ScriptBridge {
             public_sense: on(public_sense_knob()),
             sense_link: None,
             object_states: object_states_knob(),
+            object_alive: object_states_knob(),
             rows_wanted: (object_states_knob(), on(hard_wipe_knob())),
             frames_sent: 0,
             hard_wipe: on(hard_wipe_knob()),
@@ -3244,6 +3253,7 @@ impl ScriptBridge {
             wipe_back: false,
             wipe_joined: false,
             restart_arrivals: Default::default(),
+            restart_arrived_at: 0,
             restart_party: Default::default(),
             phase_enemies: Default::default(),
             restart: None,
@@ -3567,6 +3577,7 @@ impl ScriptBridge {
     /// Lab/tests: replaces the knob (`D1_AH_SCRIPTS_OBJECT_STATES`).
     pub fn set_object_states(&mut self, on: bool) {
         self.object_states = on;
+        self.object_alive = on;
         self.rows_wanted.0 = on;
     }
 
@@ -4534,6 +4545,7 @@ impl ScriptBridge {
     /// `D1_AH_SCRIPTS_MEMBER_STATES`: the client's member and passenger seat reports to the sidecar (and the log).
     pub fn on_row_states(&mut self, rows: &[crate::sense::RowStateSense]) {
         self.on_hop_ons(rows);
+        self.on_ghost_links(rows);
         self.on_objects(rows);
         self.on_zones(rows);
         if member_states_knob() {
@@ -4680,12 +4692,36 @@ impl ScriptBridge {
         }
     }
 
+    /// `D1_AH_SCRIPTS_HOP_ONS`: a ghost link's report, on a change.
+    fn on_ghost_links(&mut self, rows: &[crate::sense::RowStateSense]) {
+        if !self.encoders.effects() {
+            return;
+        }
+        for r in rows.iter().filter(|r| r.kind == crate::row_encoders::KIND_GHOST_LINK && r.image.len() >= 12) {
+            let Some(run) = self.run.as_mut() else { return };
+            let key = RowKey { group: r.group, kind: r.kind, index: r.index };
+            let word = |at: usize| u32::from_le_bytes([r.image[at], r.image[at + 1], r.image[at + 2], r.image[at + 3]]);
+            let (scanning, progress, epoch) = (r.image[0] & 1 == 1, f32::from_bits(word(4)), word(8) as i32);
+            let was = run.reports.ghost_links.get(&key).copied();
+            // Done stays done for its number: the client may empty the bar after it.
+            let now = (progress >= 0.999 || was == Some((true, epoch)), epoch);
+            tracing::debug!("ghost link {key}: scanning {scanning} progress {progress} epoch {epoch}");
+            if run.reports.ghost_links.insert(key, now) == Some(now) {
+                continue;
+            }
+            tracing::info!("ghost link {key} epoch {epoch}: {}", if now.0 { "scanned" } else { "not scanned" });
+            let bundle = run.activity.bundle_of(r.group);
+            self.send(HostMsg::GhostScan { bundle, type_index: r.index, done: now.0, epoch: now.1 });
+        }
+    }
+
     /// `D1_AH_SCRIPTS_OBJECT_STATES`: an object's report (B `0x80800387`: `+0` the incarnation it is of, `+4` it stands,
     /// `+0x20` its components). It stopped standing only if it stood with the incarnation the scripts last made.
     fn on_objects(&mut self, rows: &[crate::sense::RowStateSense]) {
-        if !self.object_states {
+        if !self.object_alive {
             return;
         }
+        let holders = self.object_states;
         for r in rows.iter().filter(|r| r.kind == crate::row_encoders::KIND_OBJECT) {
             let key = RowKey { group: r.group, kind: r.kind, index: r.index };
             let Some(up) = self.encoders.object_up(&key) else { continue };
@@ -4707,7 +4743,7 @@ impl ScriptBridge {
                 run.reports.standing.remove(&key);
                 out.push(HostMsg::ObjectAlive { bundle, type_index: r.index, alive: false });
             }
-            if run.reports.held.insert(key, holder).flatten() != holder {
+            if holders && run.reports.held.insert(key, holder).flatten() != holder {
                 out.push(HostMsg::ObjectHeld { bundle, type_index: r.index, held: holder.is_some(), key: held_key });
             }
             for m in out {
@@ -6068,21 +6104,25 @@ impl ScriptBridge {
         tracing::info!("script bridge: world restart {}: state {}, area {:?} (D1_AH_HARD_WIPE)", r.epoch, r.state(), r.area.map(|a| a.0));
     }
 
-    /// The reporting member's game finished the area change of the restart `epoch`.
-    pub fn restart_arrived(&mut self, epoch: u8) {
+    /// The reporting member's game finished the area change of the restart `epoch`, and its membership without the
+    /// request goes out now.
+    pub fn restart_arrived(&mut self, epoch: u8, now: Instant) {
         if self.restart.is_some_and(|r| r.epoch == epoch) {
             self.restart_arrivals.insert(self.reporter);
+            self.restart_arrived_at = self.rows.tick(now);
         }
     }
 
     /// Whether the reset list's repeat still waits for a player: a game that is changing areas drops the list, and
-    /// without it the Guardian never comes back (lab kf160re: 3.1 s for the change, the repeat after 1.5 s).
-    fn restart_waits(&self, late: u32) -> bool {
+    /// without it the Guardian never comes back (lab kf160re: 3.1 s for the change, the repeat after 1.5 s). So does one
+    /// that gets the list together with the membership that lets it out of its black screen: hence the gap after that.
+    fn restart_waits(&self, late: u32, tick: u32) -> bool {
         let missing = |p: &Option<[u8; 8]>| self.restart_party.contains(p) && !self.restart_arrivals.contains(p);
         late < WIPE_ARRIVAL_DEADLINE
             && self.restart.is_some_and(|r| r.area.is_some())
-            && self.present().map(player_key_bytes).any(|p| missing(&p))
-            && !(self.restart_party.len() < 2 && !self.restart_arrivals.is_empty())
+            && (tick < self.restart_arrived_at + WIPE_LIST_GAP && !self.restart_arrivals.is_empty()
+                || self.present().map(player_key_bytes).any(|p| missing(&p))
+                    && !(self.restart_party.len() < 2 && !self.restart_arrivals.is_empty()))
     }
 
     /// The latest a countdown can start and its try still end inside [`WIPE_WINDOW`].
@@ -6124,7 +6164,7 @@ impl ScriptBridge {
             if w.step == WIPE_REPEAT {
                 let late = tick - w.start - after;
                 // Nor does it wait so long that the wipe would end outside its window.
-                if self.restart_waits(late) && tick < self.wipe_latest_start() + WIPE_STEPS[WIPE_REPEAT] {
+                if self.restart_waits(late, tick) && tick < self.wipe_latest_start() + WIPE_STEPS[WIPE_REPEAT] {
                     break;
                 }
                 // The rest of the wipe keeps its distances to the repeat.
@@ -7471,6 +7511,9 @@ const WIPE_HOLD: u32 = 50;
 /// (ours; the 56578 client gives a wipe 120 s).
 const WIPE_REPEAT: usize = 2;
 const WIPE_ARRIVAL_DEADLINE: u32 = 600;
+/// Deciseconds between the last player's release from the black screen and the repeat (ours). Of 34 wipes on the servers
+/// nobody who had been let out 0.45 s or more before the list stayed behind; of those who got both at once, many did.
+const WIPE_LIST_GAP: u32 = 5;
 /// `(deciseconds after the restart's tick, state)`. Six recorded raid wipes: state 1 with the wipe's incidents, 2 with
 /// the reset list, 3 with that list's repeat (1.8-3.2 s after the reset), 4 at 6.4-6.7 s, 0 at 7.0-7.5 s.
 pub const RESTART_STEPS: [(u32, u8); 5] = [(0, 1), (2, 2), (20, 3), (67, 4), (73, 0)];
@@ -11163,7 +11206,7 @@ pub(crate) mod tests {
         };
         let who = [7u8, 8].map(|n| character_id(&CharacterRef { identity: vec![n; 0x28] }));
         let paid = |c: &crate::encounter_framework::ChestDef| {
-            let items: Vec<u32> = c.rewards.iter().flat_map(|r| r.items.iter().copied()).collect();
+            let items = crate::encounter_framework::paid_in(&c.rewards, def.activity_hashes[0]);
             who.map(|character| vec![Effect::Rewards { character, encounter: c.id.clone(), items: items.clone() }]).to_vec()
         };
         let locked = |c: &crate::encounter_framework::ChestDef| who.map(|character| vec![Effect::RewardsLocked { character, encounter: c.id.clone() }]).to_vec();
@@ -11894,6 +11937,28 @@ pub(crate) mod tests {
         assert_eq!(report(&mut b, 0), sent(false));
     }
 
+    #[test]
+    fn a_ghost_link_reports_its_changes() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let mut b = bridge(&shared, false);
+        let mut t = Instant::now();
+        b.on_client_message(&join(5), 165, HOST, t);
+        run_for(&mut b, &mut t, 0.5, &mut Vec::new());
+        b.encoders.set_hop_ons(true);
+        let report = |b: &mut ScriptBridge, scanning: u8, progress: f32| {
+            shared.lock().unwrap().sent.clear();
+            let image = [&[scanning, 0, 0, 0][..], &progress.to_le_bytes(), &1i32.to_le_bytes()].concat();
+            b.on_row_states(&[crate::sense::RowStateSense { group: 0x9243_DFFB, kind: 63, index: 2, image }]);
+            shared.lock().unwrap().sent.clone()
+        };
+        let sent = |done| vec![HostMsg::GhostScan { bundle: 0x9243_DFFB, type_index: 2, done, epoch: 1 }];
+        assert_eq!(report(&mut b, 0, 0.0), sent(false));
+        assert!(report(&mut b, 1, 0.7).is_empty(), "a Ghost is at it");
+        assert!(report(&mut b, 0, 0.0).is_empty(), "let go");
+        assert_eq!(report(&mut b, 1, 1.0), sent(true));
+        assert!(report(&mut b, 0, 0.0).is_empty(), "still done");
+    }
+
     /// A member's health goes out once it stands, and again when it changes.
     #[test]
     fn a_members_health_goes_out_when_it_changes() {
@@ -11973,6 +12038,10 @@ pub(crate) mod tests {
             HostMsg::ObjectAlive { bundle, type_index, alive: false },
             HostMsg::ObjectHeld { bundle, type_index, held: false, key: None },
         ]);
+        // Outside the raids' activities: whether it stands, not who carries it.
+        b.object_states = false;
+        assert_eq!(report(&mut b, row(3, 1, Some([9; 8]))), vec![HostMsg::ObjectAlive { bundle, type_index, alive: true }]);
+        assert_eq!(report(&mut b, row(3, 0, None)), vec![HostMsg::ObjectAlive { bundle, type_index, alive: false }]);
     }
 
     /// A safe zone says how many objects are inside, a player monitor whether everybody is; both on a change only.
@@ -13431,13 +13500,18 @@ pub(crate) mod tests {
             if arrives {
                 assert!(rig.frames().iter().all(|f| !f.3), "no repeat into a game that is changing areas");
                 assert_eq!(rig.b.world_restart().unwrap().state(), 2);
-                rig.b.restart_arrived(rig.b.world_restart().unwrap().epoch.wrapping_add(1));
+                let epoch = rig.b.world_restart().unwrap().epoch.wrapping_add(1);
+                rig.b.restart_arrived(epoch, rig.t);
                 assert!(rig.b.restart_arrivals.is_empty(), "another restart's arrival");
-                rig.b.restart_arrived(rig.b.world_restart().unwrap().epoch);
+                let epoch = rig.b.world_restart().unwrap().epoch;
+                rig.b.restart_arrived(epoch, rig.t);
             }
             rig.step(0.8 + if late == 0 { 1.3 } else { 0.0 }, &shared);
             let full: Vec<u32> = rig.frames().iter().filter(|f| f.3).map(|f| f.0).collect();
             assert_eq!(full.len(), 1, "one repeat, {late} late");
+            if arrives {
+                assert!(full[0] >= rig.b.restart_arrived_at + WIPE_LIST_GAP, "never together with the release");
+            }
             assert_eq!(rig.b.world_restart().unwrap().state(), 3);
             rig.step(1.0, &shared);
             let three = rig.frames().iter().find(|f| f.4 == Some(3)).expect("the lifetime 3").0;
@@ -13458,7 +13532,7 @@ pub(crate) mod tests {
             rig.b.restart = Some(WorldRestart { epoch: 1, step: 1, tick: 0, area: Some((120, 7)), request: 0 });
             rig.b.players = there.iter().map(|&i| all[i].clone()).collect();
             (rig.b.restart_party, rig.b.restart_arrivals) = (keys(&[a, b]), keys(arrived));
-            rig.b.restart_waits(0)
+            rig.b.restart_waits(0, 100)
         };
         assert!(party(&mut rig, &[a, b], &[a]), "B is still on the way");
         assert!(!party(&mut rig, &[a, b], &[a, b]));
@@ -13467,10 +13541,10 @@ pub(crate) mod tests {
         assert!(!party(&mut rig, &[a], &[a]), "B left");
         assert!(party(&mut rig, &[a, b], &[a]));
         rig.b.on_client_message(&join(8), 165, HOST, rig.t);
-        assert!(!rig.b.restart_waits(0), "B joined again");
+        assert!(!rig.b.restart_waits(0, 100), "B joined again");
         assert!(party(&mut rig, &[a, b], &[b]));
         rig.b.on_client_message(&join(8), 165, HOST, rig.t);
-        assert!(rig.b.restart_waits(0), "B arrived and joined again; A is still on its way");
+        assert!(rig.b.restart_waits(0, 100), "B arrived and joined again; A is still on its way");
     }
 
     #[test]

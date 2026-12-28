@@ -101,7 +101,7 @@ A section that waits on an in-game trigger whose condition is inferred from its 
 ## Not written
 
 - The music row and the objectives' own incoming and completion lines beyond waiting on them.
-- The secret door device (the strength and launch-tubes doors are ordered, as are the boss door, the first to fourth doors and their locks; the device rows need D1_AH_SCRIPTS_DEVICE_ROWS=1), the nav points and the quarantine, third-door, approaching-surface, approaching-arena, secret-door and trans-to-selection volumes (no phase prefix) and the secret door trigger.
+- The secret door device (the strength and launch-tubes doors are ordered, as are the first to fourth doors and their locks; the boss door is left open, ours; the device rows need D1_AH_SCRIPTS_DEVICE_ROWS=1), the nav points and the quarantine, third-door, approaching-surface, approaching-arena, secret-door and trans-to-selection volumes (no phase prefix) and the secret door trigger.
 - The lower citadel's AI objective and volumes; the strength bundle's other ambient squads, keys, receptacles and monitor; the selection's crystal and blight objects, spawners, performances and triggers; the launch tubes' F suppressor, E suppressors, E and F triggers.
 - The secret-path bundles and the two unused bundles.
 - The squad groups and firing areas (the rows list no children).
@@ -132,7 +132,7 @@ Ours: phases 1, 2, 5, 6 ended on a spot on the way out. That wait now also ends 
 Written by `tools/script-host/tools/strike-gen/recorded.mjs`. This replaces anything above that calls these rows not written. The
 rows and their opening are recorded; the phase or step they are given in is ours. None is closed again: a door the original shuts
 again later stays open, as an open door blocks nothing. Recorded rows that are not ordered, and why: `recorded_data.mjs`
-(`LEFT_OUT`). In all worlds: 90 rows are written this way, in 35 worlds; of 1038 recorded rows, 447 are ordered by a script and 591 are left out.
+(`LEFT_OUT`). In all worlds: 90 rows are written this way, in 35 worlds; of 1038 recorded rows, 445 are ordered by a script and 593 are left out.
 
 - start of `strength_escape_b_phase`: `secret_door_device`
 - start of `goto_selection_phase`: `o_door_dummy`

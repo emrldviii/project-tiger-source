@@ -18,12 +18,15 @@ import { namedCommandAtoms } from "./command_atoms.mjs";
 import { keepEarlyTriggers } from "./early_triggers.mjs";
 import { loadSandboxApi, runSandbox } from "./sandbox.mjs";
 import { recordedTempers, withRecorded } from "./recorded_temperaments.mjs";
+import { spawnPlaces } from "./spawn_places.mjs";
 import { bindCues, bindDeviceReset, bindSquadReports, installNatives56578, missingNativeOf } from "./natives56578.mjs";
 import { NamedMembers, comeAndGo } from "./named_members.mjs";
 import { keepVerbs } from "./verb_names.mjs";
 import { Carriers, carriersOn, dropsRunOn } from "./carriers.mjs";
 import { ConsoleScans } from "./console_scans.mjs";
+import { DoorOpens } from "./door_opens.mjs";
 import { Players, installPlayerVerbs } from "./players.mjs";
+import { GhostScans, installGhostScanVerbs } from "./ghost_scans.mjs";
 import { RowReports, installChannelVerbs, installLeaveVerbs, installRowReportVerbs, installZoneVerbs, rowsOn, splitSquad } from "./row_reports.mjs";
 import { aliasContent, annotateContent, parseBundles, standInBundles } from "./scripts.mjs";
 import {
@@ -111,6 +114,7 @@ export class ActivitySession {
     installZoneVerbs(bs);
     installLeaveVerbs(bs);
     installChannelVerbs(bs);
+    installGhostScanVerbs(bs);
     if (rowsOn()) installRowReportVerbs(bs);
     installPlayerVerbs(bs);
     this.activity =
@@ -372,7 +376,11 @@ export class ActivitySession {
     // The Ghost comes back at every console (src/console_scans.mjs).
     this.consoles = this.standIn ? undefined : new ConsoleScans(bs, this.runtime, this.bundles, this.types,
       this.closure.map((path) => scripts.byPath.get(path)?.text ?? ""), (line) => this.log(line));
+    this.doors = this.standIn || process.env.D1_AH_SCRIPTS_DEVICE_ROWS !== "1" ? undefined
+      : new DoorOpens(bs, this.runtime, this.bundles, this.types, this.activity.name, (line) => this.log(line));
+    this.spawnFrom = spawnPlaces(this.api.itemKey, this.types.Squad); // squad key -> the squad whose spawn places it uses
     bindSquadReports(this.runtime, this.squadReports, this.api.itemKey, this.assistReports, {
+      spawnFrom: this.spawnFrom,
       down: this.squadDown, lost: this.squadLost, said: this.eventSaid, calls: this.eventCalls, up: this.squadUp, memberDown: this.memberDown, members: this.members, lastCounts: this.lastCounts, zeros: this.zeros, squadPlaced: this.squadPlaced, entered: this.entered, areas: this.areas, passed: this.passed, flow: this.reportFlow, stateOnly: this.stateOnly, gone: this.gone, goneMembers: this.goneMembers, named: this.namedMembers,
       publicArea: /^ambient_/.test(this.activity.name),
     });
@@ -385,6 +393,7 @@ export class ActivitySession {
       runtime: this.runtime,
       types: this.types,
     });
+    this.scans = new GhostScans(this.runtime, this.bundles, this.api.itemKey);
     // Only in the activities of D1_AH_SCRIPTS_ROWS_ACTIVITIES: what the client reports of a row beyond what BullShcript keeps,
     // a killed thread that runs no more, and a player who lives again (lives()).
     if (rowsOn()) {
@@ -521,7 +530,7 @@ export class ActivitySession {
       // incidents for an import identifier and have no row in any bundle; the
       // content export confirms it), so they are listed apart, not as gaps.
       host_side: this.runtime.unresolvedBindings.filter((p) => this.hostSide(p)),
-      unresolved: this.runtime.unresolvedBindings.filter((p) => !this.hostSide(p) && !this.rowReports?.boundHere.has(p)),
+      unresolved: this.runtime.unresolvedBindings.filter((p) => !this.hostSide(p) && !this.rowReports?.boundHere.has(p) && !this.scans.bound.has(p)),
     });
   }
 
@@ -545,6 +554,7 @@ export class ActivitySession {
   phaseStarted(decl) {
     const name = this.phaseRowOf.get(decl) ?? decl;
     const authored = this.activity.phases.find((p) => p.name === name);
+    this.doors?.phase(name);
     this.out.push({
       decl,
       index: this.runtime.phaseIndex,
@@ -611,6 +621,8 @@ export class ActivitySession {
       }
       if (this.carriers) this.changes = [...this.letGo.splice(0), ...this.carriers.apply(this.changes, this.now / this.tickHz)];
       const changes = this.changes.map((change) => {
+        const spawnFrom = change.kind === "squad" && change.item && this.spawnFrom?.get(this.api.itemKey(change.item.bundle, change.item.typeIndex));
+        if (spawnFrom) change = { ...change, state: { ...change.state, spawnFrom } };
         // Here, after named_members.mjs has said which squads are placed.
         if (change.kind === "squad" && this.tempers) return withRecorded(change, this.tempers);
         if (change.kind === "playerObjective" && change.state.progress && progressCounters()) {
@@ -775,6 +787,7 @@ export class ActivitySession {
         r.tick();
         this.rowReports?.lateTimers();
         this.consoles?.tick(this.endedSent || r.activityEnded);
+        this.doors?.tick();
         this.assist?.scan();
         this.ticks += 1;
         this.collect();
@@ -930,6 +943,9 @@ export class ActivitySession {
         break;
       case "object_alive":
         r.reportObjectAlive(item(msg), Boolean(msg.alive));
+        break;
+      case "ghost_scan":
+        this.scans.take(msg, item(msg));
         break;
       case "squad_at_area":
       case "squad_engaged":

@@ -38,7 +38,8 @@ const WORLDS = (() => {
     const inTurn = (phase) => at(phase, 0x63e75cfa, [45, 40, 50, 55, 41], 1);
     return [
       ...strength("goto_selection_phase"),
-      ...at("selection_entrance_phase", 0x72133705, [0], 0), ...at("selection_boss_phase", 0x72133705, [0], 1),
+      // The original orders 1 (shut) in selection_boss_phase. Ours leaves it open: no order opens it again and the way out is behind it.
+      ...at("selection_entrance_phase", 0x72133705, [0], 0),
       ...strength("selection_escape_phase"), ...at("selection_escape_phase", 0x63e75cfa, [45, 50, 55], 0.1),
       ...strength("strength_escape_a_phase"), ...inTurn("strength_escape_a_phase"), ...at("strength_escape_a_phase", 0xff0bf112, [5], 1),
       ...inTurn("strength_escape_b_phase"), ...at("strength_escape_b_phase", 0xff0bf112, [5], 1),

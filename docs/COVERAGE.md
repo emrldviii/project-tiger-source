@@ -128,11 +128,11 @@ exists but stream K's replay did not cover the world.
 | Wolves' Gambit | 223, 224, 615 | story | `quest_safari` | cross-checked | written | 3/5, no end | completes with lab assist only (not a played mission) (mw223d, 4 Dec) |
 | Tenebrous Tunnels | 225 | quest | `quest_apollo` | generated | authored (story batch 14) | offline only, with the lab assist | none |
 | Shadows at Twilight | 226 | quest (solo) | `pvp_city_defense_carbon` | generated | authored (story batch 11) | offline only, with the lab assist | completes with lab assist only (not a played mission) (qb11c, 10 Dec) |
-| Entropy's Pinnacle | 227, 228, 535 | quest | `quest_catalyst` | generated | none (start-only stub) | – | none |
+| Entropy's Pinnacle | 227, 228, 535 | quest | `quest_catalyst` | generated | authored (story batch 14) | offline only, with the lab assist | none |
 | Hangar Stakes | 229 | credits | `cine_hangar` | cross-checked | written | 1/1, ends | whole in game, launched by the client from the Director and ended on its own cinematic incidents, no lab assist in its part of the run (one run, dc166c, 6 Dec; build 56578, emulator fork d1 5fc3a74b) |
 | Lost to Light | 230, 238, 239, 537, 594 | cinematic | `mission_deja` | cross-checked | written (the project's own script) | – | none |
 | The Coming War | 234, 235, 236, 536, 593 | cinematic | `mission_darksnow` | cross-checked | written | 7/7, ends | in game, 5 Dec: the launch gate needs player flag 435 (pg235a1, pg235a2); with it, wh235b ran phases 0 and 1, then the emulator ended on a Vulkan device loss; retry pending |
-| Dread Patrol | 237 | quest | `quest_deadflower` | cross-checked | none | – | none |
+| Dread Patrol | 237 | quest | `quest_deadflower` | cross-checked | authored (story batch 14) | offline only, with the lab assist | none |
 | Summoner's Circle | 240 | story | `mission_destroyer` | generated | written (the project's own script) | – | none |
 | Cayde's Stash | 241, 242, 538, 595 | story | `mission_elevator` | cross-checked | written | 4/5, no end | completes with lab assist only (not a played mission) (cs1, 4 Dec, permission flags seeded in the lab store) |
 | Shadow Call | 243 | quest (solo) | `quest_helium` | generated | authored (story batch 14) | offline only, with the lab assist | none |
@@ -151,13 +151,13 @@ exists but stream K's replay did not cover the world.
 | The First Firewall | 263 | quest | `quest_radium` | generated | authored (story batch 14) | offline only, with the lab assist | none |
 | A March of Fire | 264 | quest (solo) | `quest_rock` | generated | authored (story batch 14) | offline only, with the lab assist | none |
 | A Ranger Lost | 265 | quest (solo) | `quest_scissors` | generated | authored (story batch 14) | offline only, with the lab assist | none |
-| Kings of Decay | 266, 267, 544 | quest | `quest_sightline` | generated | none (start-only stub) | – | none |
+| Kings of Decay | 266, 267, 544 | quest | `quest_sightline` | generated | authored (story batch 14) | offline only, with the lab assist | none |
 | Last Rites | 268, 269, 545, 597 | story | `mission_souvenir` | cross-checked | written | – | the opening only: arrival in the abyss, the bridge, the hand-over to the next area (abyss268d, 23 Dec, lab) |
 | Outbound Signal | 270, 271, 272, 546 | story | `mission_toaster` | generated | none (start-only stub) | – | none |
 | Regicide | 273, 274, 547, 598 | story | `mission_topknot` | cross-checked | written | – | completes with lab assist only (not a played mission), 37 releases (regicide273c, 22 Dec) |
 | The Dreadnaught | 275, 276, 548, 599 | story | `mission_touchdown` | cross-checked | written | 4/6, no end | none |
 | The Promethean Code | 277, 278, 279, 549, 600 | story | `mission_turing` | cross-checked | none | – | none |
-| Pretender to the Throne | 339 | quest | `mission_rook` | generated | none (start-only stub) | – | none |
+| Pretender to the Throne | 339 | quest | `mission_rook` | generated | authored (story batch 14) | offline only, with the lab assist | none |
 | - | 382 | cinematic | `cinematic_peace` | generated | none (start-only stub) | – | none |
 | - | 384 | cinematic | `cinematic_fall` | generated | none (start-only stub) | – | none |
 | King of the Mountain | 387, 388, 601 | story | `mission_pug` | generated | start seen in game (run kotm-b, 17 December) | – | none |

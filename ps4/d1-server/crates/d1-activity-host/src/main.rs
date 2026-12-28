@@ -1304,8 +1304,9 @@ fn main() -> anyhow::Result<()> {
                         Ok(dir) => {
                             let worlds = d1_activity_host::generated::GeneratedWorlds::load(std::path::Path::new(&dir))
                                 .map_err(|e| anyhow::anyhow!("D1_AH_PUBLIC_GROW: D1_AH_WORLDS {dir}: {e:#}"))?;
+                            let added = d1_activity_host::public_host::add_unrecorded(&mut lists, &worlds);
                             let n = d1_activity_host::public_host::attach_grown(&mut lists, &worlds);
-                            tracing::info!("⭐ D1_AH_PUBLIC_GROW=1 - {n} public lists have a grown list");
+                            tracing::info!("⭐ D1_AH_PUBLIC_GROW=1 - {n} public lists have a grown list, {added} more are the world tables' own");
                         }
                         Err(_) => tracing::warn!("⚠ D1_AH_PUBLIC_GROW=1 needs D1_AH_WORLDS (the world tables); no list grows"),
                     }

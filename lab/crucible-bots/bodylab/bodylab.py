@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.join(MOD, 'lab'))
 sys.path.insert(0, os.path.join(MOD, 'director'))
 import lab  # noqa: E402
 import goto  # noqa: E402  (go: move your Guardian next to a bot)
+import session  # noqa: E402  (what the host is told)
 import phantom  # noqa: E402  (a second Guardian through the player pipeline)
 import actions  # noqa: E402  (player actions for the second Guardian)
 import brain  # noqa: E402  (the bot's brain)
@@ -171,8 +172,7 @@ def spawn(game, gen, count, row=None):
         return
     lst = os.path.join(run, 'crucible-bots-bodylab.txt')
     open(lst, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n')
-    with open(control, 'a', encoding='utf-8') as f:
-        f.write(f'clients {FRAME:#x} {lst}\n')
+    session.order(control, f'clients {FRAME:#x} {lst}\n')
     say(f'spawn gen {gen}: {count} per squad, rows {picked}')
 
 
@@ -184,8 +184,7 @@ def despawn(game):
         lines.append(f'{c["h"]:#010x} {c["kind"]:#x} {c["sub"]} {int(c["A"] != 0xFFFFFFFF)} {int(c["B"] != 0xFFFFFFFF)}')
     lst = os.path.join(run, 'crucible-bots-bodylab.txt')
     open(lst, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n')
-    with open(control, 'a', encoding='utf-8') as f:
-        f.write(f'clients {FRAME:#x} {lst}\n')
+    session.order(control, f'clients {FRAME:#x} {lst}\n')
     say('despawn sent')
 
 

@@ -77,6 +77,7 @@ it names unlicensed paths). Where this document differs, the difference is marke
 | `squad_engaged` | `…, engaged` | udt 6, B image `+0x1A` (`D1_AH_SCRIPTS_SQUAD_GENERATION`) | `is_engaged()`: a member has seen somebody |
 | `squad_drop_ack` | `…, drop_id, in_progress` | udt 6 kind 1, B image `+0x14` and `+0x18` (`D1_AH_SCRIPTS_SQUAD_GENERATION`) | the squad its members put down last (`<squad>.drop_squad(squad[, n])`), and whether they are still at it; at the end that squad stands by itself |
 | `hop_on` | `…, active` | udt 6 kind 0x18, B image `+4` (`D1_AH_SCRIPTS_HOP_ONS`) | `is_active()`: the effect is on something |
+| `ghost_scan` | `…, done, epoch` | udt 6 kind 0x3F, B image `+4` full, `+8` (`D1_AH_SCRIPTS_HOP_ONS`, every activity) | `is_scanned()`: a Ghost has scanned the ghost link since `start_scan()` |
 | `squad_kill` | `ident, at?` | kill incidents | a kill credited to the squads with that identifier |
 | `kill` | `details` (BullShcript's `KillFilterDetails`) | kill incidents | kill listeners |
 | `object_alive` | `…, alive` | udt 6 kind 4, B image `+4`, of the incarnation the scripts last made (`D1_AH_SCRIPTS_OBJECT_STATES`) | `is_alive()` |
@@ -217,6 +218,7 @@ BullShcript's scheduler is left as it is.
 | `machine` | `performance`, `cues[]` | `start_performance(name, over)`, `cue_performance(name[, of])`, `stop_performance()` | `{generation, name, override}`: a performance by name and the one that is to follow it, and the cues given since |
 | `objectFilter` | `predicates[]` | `add_player`, `add_status`, `leave_out_status`, `leave_out(volume)`, `keep_in(volume)` | besides BullShcript's: `{kind: "player", item: {player}}`, `{kind: "status", statusNameHash, remove}`, `{kind: "volume", item, inside, remove}`, applied one after the other |
 | `hopOn` | `players`, `volume`, `once` | `set_all_players()`, `keep_all_players()`, `set_volume(volume)`, `set_filter_once(filter)` | whom the effect goes on besides what a filter names; `once`: the client does not put it back on whoever has lost it |
+| `ghostLink` | `enabled`, `epoch` | `start_scan()`, `stop_scan()` | what a Ghost scans: `epoch` is the number of the scan, one more with each start |
 | `lifetime` | `quarantine` | `set_quarantine(slice_set, volume, name)`, `clear_quarantine()` | `{sliceSet, volume, name}`: where the party has to be; the client puts whoever stays out of the volume at the spawn points of that name. `null` = nowhere again; absent = as it was |
 | `lifetime` | `respawnPoint` | `set_respawn_point(slice_set, name)`, `clear_respawn_point()` | `{sliceSet, name}`: the named spawn points the party comes back at. `null` = none again; absent = as it was |
 | `objective` | `slots[]`, `unk1` | `reset()` | one value for every task the objective has (BullShcript changes the first one's) and the count of resets |

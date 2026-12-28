@@ -75,7 +75,7 @@ Order is inferred (above): the phase names and the regions' geography. The objec
 | 4 | `subway_phase` | `subway` (176) | none | `bundle_d2857cbb` | the lead thrall, primary and anchor, thrall squads; the two catacombs triggers or the squads dead |
 | 5 | `catacombs_phase` | `catacombs` (32) | `chase_shade_objective` | `bundle_19c643d9` | the Shade and five chase groups, each after the one before is dead (ours) |
 | 6 | `uppergarden_phase` | `uppergarden` (200) | `kill_taken_objective` | `bundle_fa1c069f` | the Shade and turrets, three waves, the boss |
-| 7 | `uppergarden_scan_phase` | `uppergarden` | `scan_gate_objective` | `bundle_fa1c069f` | the warp gate's squad; a 10 s hold and a 3 s wait (open values, ours); `set_activity_complete()` and the lifetime's `end_game(30)` |
+| 7 | `uppergarden_scan_phase` | `uppergarden` | `scan_gate_objective` | `bundle_fa1c069f` | the warp gate's squad; a Ghost's scan of the gate; a 3 s wait (open value, ours); `set_activity_complete()` and the lifetime's `end_game(30)` |
 
 Regions: the world has 29 slice sets; the phases use five of them.
 
@@ -88,19 +88,19 @@ The test also checks that every declared member (84 of them) is a row of its bun
 
 - 15 s: how long an objective's incoming and completion lines may hold it (`*_objective*.esu`). Open value, placeholder of ours.
 - 30 s: how long a boss's `is_alive()` is waited on before its death is (so a boss killed before it is seen standing does not hang a phase). Ours.
-- 10 s: the hold of the scan objective, whose end the rows do not give. Open value, ours.
+- 300 s: the longest wait for the scan of the gate. Open value, ours.
 - 3 s: the pause before the end. Open value, ours.
 - The order and grouping of the squads, which objective belongs to which phase and what each trigger does are ours.
 
 ## Not observable (open)
 
 Sequences, music and cinematic playback, trigger conditions, what causes a transition, counters, the objectives (there is no capture), failure and retry, checkpoints and rewards are in the rows only as names.
-Open: everything about the order and the groups (the way to confirm it is a lab run); what completes the gate scan; the conditions of every trigger.
+Open: everything about the order and the groups (the way to confirm it is a lab run); the conditions of every trigger.
 Everything the scripts do about them is ours and labelled so above. Where a section waits on a trigger or a monitor whose condition is inferred, it would stall in game if the trigger never fires.
 
 ## Not written
 
-- The dialogue sequences and the music, the objectives' own incoming and completion lines beyond waiting on them, the nav points, the ghost link of the scan.
+- The dialogue sequences and the music, the objectives' own incoming and completion lines beyond waiting on them, the nav points.
 - The lobby's polyp, the Taken effect objects, the AI objectives, the squad groups and utility prefabs, the Shade's teleport points and trigger, the chase and thrall triggers, the kill volumes and the background blights.
 - The public events the world's other slice sets serve, the firing areas and influencer sets and the globals.
 - Checkpoints and rewards: not in the rows.

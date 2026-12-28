@@ -416,6 +416,21 @@ export function installNatives56578(bs, log) {
         return waitStateByWriter.get(self.writer)?.flow.on === true;
       });
     }
+    // set_spawn_squad(other): the squad comes to life at the other squad's spawn places (row_encoders.rs, squad state +0x50). Our name.
+    // Quest and Taken fights keep them apart: squads with members and no place, and memberless "spawner" squads that are only a place.
+    // Said before place(); it stays until another is named.
+    if (!bs.nativeRegistry.lookup("set_spawn_squad")) {
+      bs.nativeRegistry.verb("set_spawn_squad", (self, args) => {
+        const other = bs.boundObjectOf(args[0])?.row;
+        if (self.row?.typeId !== self.types.Squad || other?.typeId !== self.types.Squad) {
+          self.writer.note(`${self.path}:set_spawn_squad() wants a squad`);
+          return false;
+        }
+        waitStateByWriter.get(self.writer)?.spawnFrom?.set(bs.api.itemKey(self.row.bundle, self.row.typeIndex),
+          { bundle: other.bundle, typeId: other.typeId, typeIndex: other.typeIndex });
+        return true;
+      });
+    }
     // was_entered(): a player monitor the client has reported anyone in since the mission started (a hard wipe forgets it).
     // test_any_inside() is who is in it now, so a wait armed after the party ran through would never end.
     if (!bs.nativeRegistry.lookup("was_entered")) {

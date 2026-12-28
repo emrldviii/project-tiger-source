@@ -45,6 +45,8 @@ void d1_mods_focus(int f) { (void)f; }
 void d1_mods_text(const char *s) { (void)s; }
 int d1_mods_wheel(float y) { (void)y;return 0; }
 void d1_abilities_frame(u64 mgr) { (void)mgr; }
+void d1_sprint_frame(void) {}
+void d1_travel_frame(void) {}
 int d1_ui_typing(void) { return 0; }
 void d1_ui_text(const char *s) { (void)s; }
 

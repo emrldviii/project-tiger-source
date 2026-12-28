@@ -248,6 +248,13 @@ pub fn kill_epoch_byte(killed: i64) -> Option<u8> {
     (killed > 0).then(|| ((killed - 1) % 6 + 1) as u8)
 }
 
+/// The ghost link row, kind 63 (`gl_*`, `*_ghost_link`, build 56578): something a Ghost scans. Its A (`0x808030CC`) is `+0` an
+/// i32 and `+4` a bool, its B (`0x8080315E`) `+0` a bool, `+4` an f32 and `+8` an i32 (the descriptors).
+/// Seen in a lab game (Paradox, 28 Dec 2026): a new number with the bool set shows the "Scan" prompt; the client says the number
+/// back, with `+0` set while a Ghost is at it and `+4` how far it is.
+pub const KIND_GHOST_LINK: u8 = 63;
+pub const TAG_GHOST_LINK: u32 = 0x8080_30CC;
+
 /// The hop-on row, kind 24 (`ho_*`, build 56578): an effect the client attaches to every object a filter names, a
 /// boss's shield for one. Its A (`0x8080065C`, 96 bytes) is `+0` a bool, `+4` an i32 trigger count, `+8` the object
 /// filter row it reads and `+0x10` a typed value naming the targets instead of a filter. The client attaches and
@@ -1504,7 +1511,7 @@ impl RowEncoders {
     }
 
     /// Whether hop-ons and the filters they read go out: `D1_AH_SCRIPTS_HOP_ONS`, not kept to `D1_AH_SCRIPTS_ROWS_ACTIVITIES`.
-    fn effects(&self) -> bool {
+    pub fn effects(&self) -> bool {
         self.hop_ons || self.rows_wanted.1
     }
 
@@ -1723,7 +1730,7 @@ impl RowEncoders {
                 if let Some(e) = expect(KIND_SQUAD) {
                     return e;
                 }
-                let known = ["wave", "bodies", "objective", "roster", "task", "taskInfluencer", "temperaments", "placedAt", "killed"];
+                let known = ["wave", "bodies", "objective", "roster", "task", "taskInfluencer", "temperaments", "placedAt", "killed", "spawnFrom"];
                 self.note_fields_rows(kind, state, &known, &["named", "drop", SPAWN_MODE]);
                 let wave = state.get("wave").and_then(Value::as_u64).unwrap_or(0);
                 let roster: Option<Vec<i64>> = state
@@ -1812,6 +1819,10 @@ impl RowEncoders {
                         put_ref(&mut image, 0x58, drop.and_then(|d| d.get("squads")?.get(0)).and_then(map));
                         put_u32(&mut image, 0x70, drop.and_then(|d| d.get("id")?.as_u64()).unwrap_or(0) as u32);
                     }
+                }
+                // The squad whose spawn places it uses (56578 0x179FB0; notes/ps4-56578-breach-sequences-2026-10-31.md).
+                if let Some(from) = state.get("spawnFrom").and_then(map) {
+                    put_ref(&mut image, 0x50, Some(from));
                 }
                 // The live host's tasks: +0x68 the task's influencer, +0x6C the task (both -1
                 // unplaced); hangar squads 6, 11 and 12 at 866/938 s match BullShcript's
@@ -2436,6 +2447,16 @@ impl RowEncoders {
                 }
                 self.note_fields(kind, state, &["filter", "players", "once", "trigger"]);
                 with_a(TAG_HOP_ON, hop_on_image(state, map))
+            }
+            "ghostLink" if self.effects() => {
+                if let Some(e) = expect(KIND_GHOST_LINK) {
+                    return e;
+                }
+                self.note_fields(kind, state, &["enabled", "epoch"]);
+                let mut image = vec![0u8; 8];
+                put_u32(&mut image, 0, state.get("epoch").and_then(Value::as_i64).unwrap_or(0) as i32 as u32);
+                image[4] = u8::from(state.get("enabled").and_then(Value::as_bool).unwrap_or(false));
+                with_a(TAG_GHOST_LINK, image)
             }
             "safeZone" | "playerMonitor" if self.hop_ons => {
                 if let Some(e) = expect(if kind == "safeZone" { KIND_SAFE_ZONE } else { KIND_PLAYER_MONITOR }) {
@@ -3177,6 +3198,18 @@ mod squad_generation_tests {
 
     /// The rows of a carrier's trip as the live host sent them: the squad and its named member carried, let go, and the
     /// carrier with one squad, with another under the next number, and gone.
+    #[test]
+    fn a_squad_names_the_squad_whose_spawn_places_it_uses() {
+        let sent = |state: Value| {
+            let Encoded::Row(Row { a: Some((_, image)), .. }) = RowEncoders::new().encode(KEY, "squad", &state, None, CTX, &map) else { panic!("no squad value") };
+            image[0x50..0x58].to_vec()
+        };
+        let mut state = json!({"wave": 0, "bodies": 1, "roster": [1], "placedAt": 5});
+        assert_eq!(sent(state.clone()), squad_default()[0x50..0x58], "its own");
+        state["spawnFrom"] = json!({"bundle": 7, "typeId": 1, "typeIndex": 6});
+        assert_eq!(sent(state), [7, 0, 0, 0, 1, 0, 6, 0]);
+    }
+
     #[test]
     fn a_carrier_names_what_it_lets_go_and_the_squad_says_who_has_it() {
         let mut e = RowEncoders::new();

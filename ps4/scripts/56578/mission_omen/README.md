@@ -81,7 +81,7 @@ The test also checks that every declared member (119 of them) is a row of its bu
 
 - 15 s: how long an objective's incoming and completion lines may hold it (`*_objective*.esu`, `*_goto*.esu`). Open value, placeholder of ours.
 - 30 s: how long a boss's `is_alive()` is waited on before its death is (so a boss killed before it is seen standing does not hang a phase). Ours.
-- 10 s: what completes the scan of the other statues. Nothing in the rows or the live capture says. Open value, placeholder of ours.
+- 300 s: the longest wait for the scan of the terminal and of each statue, so that a scan the game never reports does not stop the mission. Open value, placeholder of ours.
 - 3 s: the wait before the activity completes. Open value, ours.
 - Which squads each objective counts, which trigger ends which objective (read from the row names) and that the echo is the gatekeeper are ours.
 
@@ -96,8 +96,8 @@ Everything the scripts do about them is ours and labelled so above.
 - The dialogue and music sequences (`0x9368148a`) and the objectives' own incoming and completion lines beyond waiting on them.
 - The hold-to-breach and hold-to-wall door devices, the taken lure object and device, the music score, the nav points and action points, the open-breech-door trigger and volume (no phase prefix).
 - The ship's second-tier squads (`_t2`), the rearguard phalanx, the invulnerability and half-damage hop-ons and filters, the dropship's command scripts.
-- The hold's front-room psions and nook fodder, the mid room's catwalk anchor, the terminal object and ghost link, the room triggers.
-- The Wall's statue objects and ghost links, the gateway prefab's objects, the blight objects, the explosive thrall and the other Taken thralls, the cheese punish squads other than the one under the portal, the boss knights, the second-tier squads, the wall trigger, the Rocksteady's death trigger, the thrall trackers, the boss performance and the portal anchors' spawn information.
+- The hold's front-room psions and nook fodder, the mid room's catwalk anchor, the room triggers.
+- The Wall's gateway prefab's objects, the blight objects, the explosive thrall and the other Taken thralls, the cheese punish squads other than the one under the portal, the boss knights, the second-tier squads, the wall trigger, the Rocksteady's death trigger, the thrall trackers, the boss performance and the portal anchors' spawn information.
 - The squad groups (the rows list no children).
 - Checkpoints and rewards: not in the rows.
 

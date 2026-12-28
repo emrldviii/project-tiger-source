@@ -20,6 +20,8 @@ object deathsinger_chants_a
 object deathsinger_chants_b
 object deathsinger_chants_c
 object deathsinger_chants_d
+hop_on tomb_activated_hop_on
+trigger_volume tomb_activated_volume
 object teleport_point
 object teleport_point_1
 object teleport_point_2
@@ -423,6 +425,18 @@ def arm_chants():
 
 def begin_funeral():
     sc_funeral.wake()
+    tomb_activated_hop_on.set_volume(tomb_activated_volume)
+
+# Somebody stands at the tomb: the client reports the effect of the tomb's volume. The party is cloaked and is meant to walk past the
+# funeral, not to kill it. Ours: that being there is enough (the original has the crystal used there, a ghost link no script type reads).
+def at_tomb():
+    return tomb_activated_hop_on.is_active()
+
+# Ours: whoever is left of the funeral is gone once the essence is taken and the Taken come.
+def end_funeral():
+    tomb_activated_hop_on.clear_filter()
+    for sq in [wizard_squad, left_catwalk_patrol_squad, right_catwalk_patrol_squad, left_tower_patrol_squad, right_tower_patrol_squad, left_pit_patrol_squad, center_pit_patrol_squad, right_pit_patrol_squad]:
+        sq.remove()
 
 # The squads in the order one run of the live capture shows them change; the placement is ours, the order is capture.
 script sc_funeral():

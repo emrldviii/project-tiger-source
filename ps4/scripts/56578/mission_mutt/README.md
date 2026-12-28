@@ -63,10 +63,10 @@ Order is inferred (above): the phase names. The objectives of a phase are listed
 | 1 | `mission_mutt_tanker_goto_phase` | `0x93f6c89d` (40, the start) | `mutt_tanker_goto_generic_objective` | `bundle_71eb65ee` | ready; the coast squads; the phase's trigger (inferred) |
 | 2 | `mission_mutt_tanker_interact_phase` | `0xb1ccc4a0` (136) | `mutt_tanker_destroy_generic_objective` | `bundle_5ea85051` | the tanker objects; the ship squads in three steps (ours) |
 | 3 | `mission_mutt_fortress_goto_phase` | `fortress` (48) | `mutt_fortress_goto_generic_objective` | `bundle_87934d52`, `bundle_e1dfab35`, `bundle_d13d9c8f` | the fortress, pit and thunderdome squads on their own threads (ours); the phase's trigger bound to its location (inferred) |
-| 4 | `mission_mutt_tomb_find_elevator_phase` | `tomb` (152) | `mutt_tomb_goto_generic_objective`, `mutt_tomb_find_elev_interact_objective` | `bundle_eff29b22` | the duct squads, done once dead (ours); a 10 s wait (open value, ours) |
+| 4 | `mission_mutt_tomb_find_elevator_phase` | `tomb` (152) | `mutt_tomb_goto_generic_objective`, `mutt_tomb_find_elev_interact_objective` | `bundle_eff29b22` | the duct squads, done once dead (ours); a Ghost's scan of the monitor |
 | 5 | `mission_mutt_tomb_enter_elevator_phase` | `tomb` (152) | `mutt_tomb_enter_elevator_trigger_objective` | `bundle_eff29b22` | the elevator squads; the objective's trigger (inferred) |
 | 6 | `mission_mutt_tomb_enter_chamber_phase` | `tomb` (152) | `mutt_tomb_enter_chamber_trigger_objective`, `mutt_tomb_find_button_objective` | `bundle_eff29b22` | the chamber squads; the objective's trigger (inferred); done once dead (ours) |
-| 7 | `mission_mutt_tomb_boss_phase` | `tomb` (152) | `mutt_tomb_press_button_objective`, `mutt_tomb_pick_up_axe_objective`, `mutt_tomb_boss_generic_objective` | `bundle_eff29b22` | 10 s waits (open values, ours); the axe objects; the three Iron Lords and three waves in steps (ours) |
+| 7 | `mission_mutt_tomb_boss_phase` | `tomb` (152) | `mutt_tomb_press_button_objective`, `mutt_tomb_pick_up_axe_objective`, `mutt_tomb_boss_generic_objective` | `bundle_eff29b22` | a Ghost's scan of the replicator; the axe objects and a 10 s wait (open value, ours); the three Iron Lords and three waves in steps (ours) |
 | 8 | `mission_mutt_tomb_escape_phase` | `tomb` (152) | `mutt_tomb_start_destruct_objective`, `mutt_tomb_escape_objective` | `bundle_eff29b22` | the destruct console used (180 s at most, ours); the escape squads (ours) |
 | 9 | `mission_mutt_tomb_end_phase` | `tomb` (152) | none (inferred) | none | `set_activity_complete()`, the cinematic `black_screen_cinematic`, the lifetime's `end_game(30)` |
 
@@ -81,7 +81,7 @@ The test also checks that every declared member (138 of them) is a row of its bu
 
 - 15 s: how long an objective's incoming and completion lines may hold it (`*_objective*.esu`, `*_goto*.esu`). Open value, placeholder of ours.
 - 30 s: how long a boss's `is_alive()` is waited on before its death is (so a boss killed before it is seen standing does not hang a phase). Ours.
-- 10 s (three times): what completes the elevator interaction, the button and the pick-up of the axe. Open value, placeholder of ours.
+- 10 s: what completes the pick-up of the axe. 300 s: the longest wait for the scans of the monitor and the replicator. Open values, placeholders of ours.
 - 180 s: how long the destruct console's use is waited on before the script goes on (ours).
 - 3 s: the wait before the activity completes. Open value, ours.
 - Which phase and objective each squad belongs to, that the pit and thunderdome squads belong to the fortress phase and the grouping and the steps are ours.
@@ -95,7 +95,7 @@ Everything the scripts do about them is ours and labelled so above. Where a sect
 ## Not written
 
 - The dialogue and music sequences, the objectives' own incoming and completion lines beyond waiting on them.
-- The phases' ghost links and monitors and volumes (the tanker destroy volume, the find-button and escape monitors).
+- The phases' monitors and volumes (the tanker destroy volume, the find-button and escape monitors).
 - The ship's doors, terminals' holder, carry, receptacle and interact objects, the cable object; the fortress's cable object and three triggers; the tomb's doors, flare, urns, Siva objects, lights, console screen, escape audio, seven triggers and six objectives; the pit's alert trigger; the thunderdome's two spawn triggers.
 - The squad groups (the rows list no children).
 - Checkpoints and rewards: not in the rows.

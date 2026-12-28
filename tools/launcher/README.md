@@ -530,7 +530,7 @@ v1
 <message>
 ```
 
-The session also gets `D1_LAUNCHER_SERVERS` (`ours`, `this-pc` or `test`) and `D1_MARK_FILE` (`marks-<UTC yyyymmdd-hhmmss>.tsv` in `%LOCALAPPDATA%\ProjectTiger`, the
+The session also gets `D1_LAUNCHER_SERVERS` (`ours`, `this-pc`, `test` or `test-this-pc`; the native game's mods go by it) and `D1_MARK_FILE` (`marks-<UTC yyyymmdd-hhmmss>.tsv` in `%LOCALAPPDATA%\ProjectTiger`, the
 folder the bug report reads the launcher's logs from); a bug report includes the newest such file when it is under 256 KiB. To try it offline, serve a
 static file over https and set `D1_NOTICE_URL` to its address.
 

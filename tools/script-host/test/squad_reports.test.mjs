@@ -34,9 +34,9 @@ script main():
 `,
 });
 
-async function start(options = {}) {
+async function start({ files: from = files, ...options } = {}) {
   const bs = await loadBullshcript();
-  const scripts = new ScriptSet(bs.api, files);
+  const scripts = new ScriptSet(bs.api, from);
   const s = await ActivitySession.create({
     activity: "test_cine", bs, emit: () => undefined, incidents: new IncidentTable(), phaseIndex: 1, scripts, ...options,
   });
@@ -45,11 +45,12 @@ async function start(options = {}) {
   s.handle({ key: "1", type: "player_spawned" });
   const tick = () => s.handle({ now: s.ticks + 1, type: "tick" });
   const trace = [];
+  const changes = [];
   const sidecar = new Sidecar({ env: { D1_SCRIPTS_TRACE_CALLS: "1" }, logLua: false, write: (m) => {
     if (m.type === "trace") trace.push(m.text);
   } });
   const advance = () => {
-    for (let i = 0; i < 30; i++) for (const msg of tick()) sidecar.send(msg);
+    for (let i = 0; i < 30; i++) for (const msg of tick()) { sidecar.send(msg); if (msg.type === "rows") changes.push(...msg.changes); }
   };
   advance();
   const guard = () => s.runtime.objects.find((o) => o.row?.typeId === s.types.Squad);
@@ -58,10 +59,20 @@ async function start(options = {}) {
   const call = (method) => guard().invoke({ args: [], method })[0];
   const flags = () => [call("has_report"), call("was_reported_alive")];
   const report = (count) => s.handle({ bundle, count, type: "squad_alive", type_index: typeIndex });
-  return { advance, bs, bundle, call, flags, report, s, scripts, trace, typeIndex };
+  return { advance, bs, bundle, call, changes, flags, report, s, scripts, trace, typeIndex };
 }
 
 describe("client squad reports per placement", { skip }, () => {
+  it("set_spawn_squad() goes out with the squad, from a script", async () => {
+    const sent = async (order) => {
+      const { bundle, changes, s, typeIndex } = await start({ files: files.map((f) => f.path !== phase ? f : { ...f, text: f.text.replace("    sq_guard.place()", `    ${order}\n    sq_guard.place()`) }) });
+      return { from: changes.findLast((c) => c.kind === "squad").state.spawnFrom, own: { bundle, typeId: s.types.Squad, typeIndex } };
+    };
+    assert.equal((await sent("pass")).from, undefined);
+    const { from, own } = await sent("sq_guard.set_spawn_squad(sq_guard)");
+    assert.deepEqual(from, own);
+  });
+
   // Chamber of Night, hosted, 27 December 2026: the ogre's count read 0 for 12 s while it fought.
   it("a count of 0 waits for the squad's own state, and for no more than 30 s", async (t) => {
     process.env.D1_AH_SCRIPTS_SQUAD_COUNTS = "1";

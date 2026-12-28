@@ -3,7 +3,7 @@
 //! Server mode: plain HTTP with a WebSocket at `/relay/v1`. Run it behind a TLS-terminating
 //! reverse proxy; it never sees or logs a peer address.
 
-use crate::keys::{KeyHit, KeyStore};
+use crate::keys::{Account, KeyHit, KeyStore};
 use crate::mux::{out_queue, End, Limits, Mux, Side};
 use crate::peer::PeerHub;
 use crate::ports::Allowlist;
@@ -172,6 +172,19 @@ impl ServerState {
         let h: [u8; 32] = sha2::Sha256::digest(&bytes).into();
         self.activities = Some(Activities { path: Some(path), cur: Mutex::new((Some(h), set)) });
         Ok(self)
+    }
+
+    /// [`own_name`] for every key, at the start: whoever takes another name before they next play keeps their Guardians too.
+    pub fn own_names(&self) {
+        let Some(root) = self.sets.store_root() else { return };
+        for h in self.keys.hits() {
+            for nth in 1..=self.limits.max_sessions_per_tester.max(1) {
+                let name = shared_name(&h.tester, h.account.as_ref(), nth);
+                for set in [SHARED_SESSION, TEST_SHARED_SESSION] {
+                    own_name(root, set, &h.tester, &name, nth);
+                }
+            }
+        }
     }
 
     /// Hold off starts on Our servers while `path` exists (looked at on every start).
@@ -781,6 +794,19 @@ fn player_name(base: &str, nth: usize) -> String {
     format!("{}{tail}", base.chars().take(keep).collect::<String>())
 }
 
+/// The name a key's Guardians have on a shared server, on this tester's `nth` PC.
+fn shared_name(tester: &str, account: Option<&Account>, nth: usize) -> String {
+    player_name(account.map_or(tester, |a| &a.name), nth)
+}
+
+/// Tell `set` whose name this is: the tester behind the key stays the same when they take another name.
+fn own_name(root: &std::path::Path, set: &str, tester: &str, name: &str, nth: usize) {
+    let who = if nth > 1 { format!("{tester}#{nth}") } else { tester.to_string() };
+    if let Err(e) = d1_status::names::write(&root.join(set), name, &who) {
+        tracing::warn!(%tester, "the owner of a player name was not written: {e}");
+    }
+}
+
 async fn reply(sink: &mut BoxSink, ack: &Ack) {
     let _ = sink.send(WsOut::Text(serde_json::to_string(ack).unwrap())).await;
 }
@@ -932,6 +958,9 @@ async fn session(s: Arc<ServerState>, sock: WebSocket) {
         Some(set) => (set, None),
         None => (tester.as_str(), account.as_ref()),
     };
+    if let (Some(set), Some(p), Some(root)) = (shared, &seat, s.sets.store_root()) {
+        own_name(root, set, &tester, &shared_name(&tester, account.as_ref(), p.nth), p.nth);
+    }
     // Detached, so a shutdown cannot abandon a half-started set.
     let lease = match s
         .sets
@@ -962,7 +991,7 @@ async fn session(s: Arc<ServerState>, sock: WebSocket) {
             error: None,
             items: s.items_port.is_some(),
             peer: seat.as_ref().map(|p| p.n),
-            player: seat.as_ref().map(|p| player_name(account.as_ref().map_or(&tester, |a| &a.name), p.nth)),
+            player: seat.as_ref().map(|p| shared_name(&tester, account.as_ref(), p.nth)),
         },
     )
     .await;
@@ -979,7 +1008,7 @@ async fn session(s: Arc<ServerState>, sock: WebSocket) {
     // The shared set's ShadNet learns who this is from us, not from the name the game types.
     if let Some(p) = &seat {
         let secret = shared.and_then(|_| s.sets.seat_secret(lease.slot));
-        mux.vouch(&player_name(account.as_ref().map_or(&tester, |a| &a.name), p.nth), &tester, secret.as_deref());
+        mux.vouch(&shared_name(&tester, account.as_ref(), p.nth), &tester, secret.as_deref());
     }
     // The player's Discord status, to a client that can take it. Test servers: every session of a tester
     // but the Our servers' shared set.

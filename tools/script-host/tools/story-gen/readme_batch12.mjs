@@ -211,7 +211,7 @@ const HONOR = {
   regionNote: "Regions: the world has one slice set.",
   replay: "`phase_fight` begins at 146 s, `phase_fight2` 233, `phase_boss` 297, `activity_complete` at about 324 s with 15 assist releases in that replay (the placeholder assist's own output; the first phase begins at 0 s)",
   members: 92,
-  openValues: "- 10 s three times: what completes the console, the workshop and the turret activation. 3 s: the pause before the end. Open values, ours.\n- Which squads belong to which bomb and wave, and the order of the groups, are ours.\n",
+  openValues: "- 300 s: the longest wait for the scans of the console, the weapons table and the turret board. 3 s: the pause before the end. Open values, ours.\n- Which squads belong to which bomb and wave, and the order of the groups, are ours.\n",
   openList: "Open: everything about the order (the way to confirm it is a lab run); what the three untriggered objectives of the preparations are; the conditions of the three triggers; what the bombs' hack devices and capture zones do.",
   notWritten: [
     "The dialogue and music sequences (the 20-odd `s_*` sequences of the phases), the objectives' own incoming and completion lines beyond waiting on them, the six glyphs and the six nav points.",

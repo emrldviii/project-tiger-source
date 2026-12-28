@@ -1710,11 +1710,6 @@ impl ActivityInstance {
             if busy != self.teleport_state {
                 tracing::info!("the client's teleport state: {} -> {busy}", self.teleport_state);
                 self.teleport_state = busy;
-                if let Some(r) = self.restart_sent.filter(|r| busy == 0 && r.request != 0) {
-                    if let Some(b) = self.script_bridge.as_mut() {
-                        b.restart_arrived(r.epoch);
-                    }
-                }
             }
             let token = struct_image.get(ReplicateMembership::MEMBER_REQUEST_TOKEN).copied().unwrap_or(0);
             if token != self.request_token && self.restart_sent.is_some() {
@@ -3259,8 +3254,13 @@ impl ActivityInstance {
         }
         let restart = self.script_bridge.as_ref().and_then(|b| b.world_restart()).map(|r| r.next_after(self.restart_sent, self.request_token, self.teleport_state));
         if restart != self.restart_sent {
+            // This one takes the request away: only then does the game leave its black screen.
+            let arrived = restart.filter(|r| r.request == 0 && self.restart_sent.is_some_and(|s| s.epoch == r.epoch && s.request != 0));
             self.restart_sent = restart;
             self.membership_dirty = true;
+            if let (Some(r), Some(b)) = (arrived, self.script_bridge.as_mut()) {
+                b.restart_arrived(r.epoch, now);
+            }
         }
         if !self.membership_dirty || !matches!(self.state, InstanceState::Live) {
             return None;

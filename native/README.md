@@ -357,13 +357,26 @@ into it and the game gets no keys or mouse; F10 still opens the panel and a cont
 
 The game takes the mods in the `mods` folder beside the program (every release has it there; a build in this
 checkout takes `../mods`). The files there are not checked for changes. Switches and settings are saved in
-`mods.json` in the game's user folder, beside `settings.ini`, so updates keep them. `D1_MODS_SERVER` is the
-server's name, for mods that only run on some. Only a build made with `-DD1MOD_DEV` (the tests) also takes
-`D1_MODS_DIR` and `D1_MODS_STATE`.
+`mods.json` in the game's user folder, beside `settings.ini`, so updates keep them. Some mods only run on some
+servers. Which these are the launchers say in `D1_LAUNCHER_SERVERS` (`this-pc` and `test-this-pc`: This PC, `test`: the Test
+server, anything else or nothing: Our servers); `D1_MODS_SERVER` (`our`, `test` or `this-pc`) goes before it. Only a build made
+with `-DD1MOD_DEV` (the tests) also takes `D1_MODS_DIR` and `D1_MODS_STATE`.
 
 Two things of the game itself reach a mod through `src/d1abilities.c`: your own element (from the subclass you wear, read
 only) and the colour of your own grenade and melee boxes, which is the game's again when the mod is off. Nothing on
 disk or in the game's code changes. The log has a `[mods]` line when the element changes.
+
+A mod can also take the cooldown off the player's own sprint, through `src/d1sprint.c` (the No sprint cooldown mod). A sprint uses up a
+charge in five seconds, and an empty one has to fill up before the next sprint. The artifact Memory of Jolder gives the sprint ability an
+option with which nothing is used up. The player's sprint gets that same option, with the game's own function for it, and loses it again when
+the mod is off. No code of the game is changed; if one of those functions isn't the expected one, the log says
+`[sprint] unexpected code` and the cooldown stays. `[sprint]` lines say when it goes and when it is back.
+
+A mod can also take the player from a social space to an activity, through `src/d1travel.c` (the Tower travel mod). The game has no
+launch from there, but it does go from a mission to the next one by itself: the activity to come stands in a record, the fireteam's goal
+becomes orbit, and orbit launches what the record names at once. The same is done with the player's pick, with the game's own functions and only
+after its own checks. No code of the game is changed; if one of those functions isn't the expected one, the log says
+`[travel] unexpected code` and nothing is launched. `[travel]` lines say where it goes, or why not.
 
 Chat needs a shadNet sign-in (below) to a server that passes messages on. It stays shut on the title and
 loading screens. The game log has `[mods]` lines for what runs and where the player is.

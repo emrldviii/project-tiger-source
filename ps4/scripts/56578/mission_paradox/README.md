@@ -70,7 +70,7 @@ Order is `capture` for the first four phases, inferred for the rest (above). The
 | 4 | `goto_pit_phase` | `raid_bridge` (128) | none | none | the pit trigger |
 | 5 | `pit_chase_phase` | `raid_pit` (136) | none (inferred) | `bundle_f9440ab9` | the waves 1 to 3 one at a time (ours); the chase trigger; wave 4 |
 | 6 | `pit_boss_phase` | `raid_pit` (136) | kill the boss (inferred place) | `bundle_f9440ab9` | done once the boss squad is dead (ours) |
-| 7 | `pit_scan_phase` | `raid_pit` (136) | scan the remains (inferred place) | none | an interaction with the ghost link (inferred), or 60 s (open value, ours) |
+| 7 | `pit_scan_phase` | `raid_pit` (136) | scan the remains (inferred place) | none | the ghost link's scan (seen in a lab game), or 300 s (open value, ours) |
 | 8 | `buffer_phase` | `raid_pit` (136) | none (inferred) | none | a 3 s wait (open value, ours), then `set_activity_complete()` and the lifetime's `end_game(30)` |
 
 Regions: a phase's region is the slice the phase is entered in in that run.
@@ -84,7 +84,7 @@ The test also checks that every declared member (77 of them) is a row of its bun
 
 - 15 s: how long an objective's incoming and completion lines may hold it (`*_objective*.esu`, `*_goto*.esu`). Open value, placeholder of ours.
 - 30 s: how long a boss's `is_alive()` is waited on before its death is (so a boss killed before it is seen standing does not hang a phase). Ours.
-- 60 s: how long the scan of the remains waits for the ghost link's interaction before it finishes anyway. Open value, placeholder of ours.
+- 300 s: how long the scan of the remains waits for a Ghost before it finishes anyway. Open value, placeholder of ours.
 - 3 s: the wait before the activity completes. Open value, ours.
 - That the bridge's waves and the pit's waves are sequential, which phase holds each wave, and that the boss squad is what the kill objective counts are ours.
 
