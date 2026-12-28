@@ -372,7 +372,7 @@ def check_update(path, game):
     return True   # blank: one merged dump, or the default "<game>-UPDATE" next to it (the script decides)
 
 
-def version_problem(env, hosted):
+def version_problem(env):
     """What stops Play when the start would run the old 1.00 game, else "" (also when that cannot be told)."""
     game = env.get("D1_GAME", "")
     if not check_game(game):
@@ -383,9 +383,9 @@ def version_problem(env, hosted):
         if not update:
             update = raw + ("-patch" if not os.path.isdir(raw + "-UPDATE") and os.path.isdir(raw + "-patch") else "-UPDATE")
         game, update = os.path.realpath(game), os.path.realpath(update)
-    # d1-linux.sh's is_native_emu (a release zip ignores your own D1_EMU_BIN) or its Settings switch for a project's-servers start
+    # d1-linux.sh's is_native_emu (a release zip ignores your own D1_EMU_BIN) or its Settings switch
     own = env.get("D1_EMU_BIN", "") if not REL or env.get("D1_USE_OWN") == "1" else ""
-    native = not MAC and (hosted and native_on(env) or bool(own) and os.path.basename(os.path.realpath(own)) == "d1native-emu.sh")
+    native = not MAC and (native_on(env) or bool(own) and os.path.basename(os.path.realpath(own)) == "d1native-emu.sh")
     state, words, _label = bridge.game_version_check(game, update, native,
                                                      str(data_dir(env) / "eboot-build.json"))
     return words if state == "bad" else ""
@@ -471,7 +471,7 @@ def native_folder(env):
 
 
 def native_on(env):
-    """Settings > Run without the emulator: d1-linux.sh hosted starts d1native, which has no contained network of its own on Linux."""
+    """Settings > Run without the emulator: d1-linux.sh starts d1native, which has no contained network of its own on Linux."""
     return env.get("D1_LAUNCHER_NATIVE") == "1" and native_folder(env) is not None
 
 
@@ -807,7 +807,6 @@ def friendly(line):
 
 PROGRESS = [
     (r"d1native: checking the build", "Building the native game runner (the first time can take a minute)..."),
-    (r"Playing with the emulator\.$", "Run without the emulator needs Our servers or the Test server. Playing with the emulator."),
     (r"unpacking the emulator", "Unpacking the emulator (once)..."),
     (r"connecting to our servers", "Connecting to the project's servers..."),
     (r"relay ready", "Connected. Starting the game..."),
@@ -4153,8 +4152,8 @@ class Launcher(QMainWindow):
             if native_folder(read_env()) is not None:
                 self.f["D1_LAUNCHER_NATIVE"] = Switch()
                 cl.addWidget(toggle_row("Run without the emulator (experimental)", "Plays with d1native. The Linux release brings it ready-built; a source "
-                                        "checkout builds it on the first start that uses it (about a minute; needs gcc, make and the Vulkan development files). Our servers and "
-                                        "the Test server only; This PC always uses the emulator. Uses the 60 Hz game clock. Off by default.",
+                                        "checkout builds it on the first start that uses it (about a minute; needs gcc, make and the Vulkan development files). "
+                                        "Uses the 60 Hz game clock. Off by default.",
                                         self.f["D1_LAUNCHER_NATIVE"]))
             self.f["D1_TELEPORT"] = Switch()
             self.teleport_row = toggle_row(teleport_title(), "Adds a Teleport forward button to the in-game settings panel (F10 unless you changed it), for getting past "
@@ -4698,7 +4697,7 @@ class Launcher(QMainWindow):
         miss = missing_tools("run", self.lite())
         out["tools"] = ("ok", "all present") if not miss else ("todo", "missing: " + ", ".join(miss))
         hosted = self.rb_hosted.isChecked()
-        problem = version_problem(env, hosted)
+        problem = version_problem(env)
         if problem:
             out["folders"] = ("todo", problem)
         else:
@@ -5304,8 +5303,8 @@ class Launcher(QMainWindow):
         env = read_env()
         if not check_game(env.get("D1_GAME", "")):
             out.append("Choose your game folder (Setup page, Browse).")
-        elif version_problem(env, hosted):
-            out.append(version_problem(env, hosted))
+        elif version_problem(env):
+            out.append(version_problem(env))
         elif not check_update(env.get("D1_UPDATE", ""), env.get("D1_GAME", "")):
             out.append("The update folder on the Settings tab was not found. Fix it or leave it blank.")
         elif not self.folders_ok():

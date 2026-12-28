@@ -891,6 +891,7 @@ patrol_enemies() { # $1 = the run folder, $2 = the servers' folder
 cmd_run() {
     need D1_GAME; need D1_SRC; need D1_EMU
     check_drives
+    ! native_wanted || native_prepare
     check_version
     local bin; bin="$(bin_dir)"
     resolve_emu
@@ -1034,7 +1035,6 @@ EOF
     # The game gets the CPU first when the activity host or the responders are busy at the same time.
     for p in "${pids[@]}"; do renice -n 10 -p "$p" >/dev/null 2>&1 || true; done
     say "servers up (shadNet, responders, activity host for ${ACTIVITY:-its default}; network: $NET). Starting the game; press X at the title."
-    if native_wanted && native_files; then say "Run without the emulator is on, but it needs Our servers or the Test server. Playing with the emulator."; fi
     start_emulator "$out" "$out/profile/emulator.env"
     if [[ "$NET" == contained ]]; then confirm_contained "$out"; fi
     watch_progress "$out/emulator.log"
@@ -1113,7 +1113,7 @@ TOGETHER_UNSUPPORTED="Our servers can't do Play together yet. Try again later."
 shared_session() { [[ "$1" == together || "$1" == test-together ]]; }
 
 # Settings "Run without the emulator (experimental)" (D1_LAUNCHER_NATIVE=1), as on Windows: d1native (the native/ folder of the source) stands in for
-# the emulator on a project-servers start (Our servers, the Test server), not on This PC. native/d1native-emu.sh takes the emulator's command line
+# the emulator, on the project's servers and on This PC alike. native/d1native-emu.sh takes the emulator's command line
 # and runs d1native. The Linux release zip brings it ready-built (native/d1native; native/d1native.release names the source commit). A source
 # checkout builds it here when it is not built yet or its sources changed (make decides), so the first start takes a while.
 # A native start always takes the 60 Hz client patch (it carries the unsigned-manifest flag Our servers need, and d1native sets the rate on it).
