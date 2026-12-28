@@ -234,6 +234,11 @@ pub enum HostMsg {
     SquadState { bundle: u32, type_index: i16, state: u8 },
     /// `D1_AH_SCRIPTS_SQUAD_GENERATION`: the bodies a squad lost, per cell, since its generation began.
     SquadTally { bundle: u32, type_index: i16, tally: Vec<i32> },
+    /// In a public area's run, of the squads of the event that is on: how many each has lost since it came.
+    SquadLost { bundle: u32, type_index: i16, count: i32 },
+    /// In a public area's run: how often the members' games have said one of the running event's incidents, in all since the run
+    /// began. `type_index`: the event's objective.
+    EventIncident { bundle: u32, type_index: i16, name_hash: u32, count: i32 },
     /// `D1_AH_SCRIPTS_SQUAD_GENERATION`: how many of a squad stand at the firing area of its task.
     SquadAtArea { bundle: u32, type_index: i16, count: i32 },
     /// `D1_AH_SCRIPTS_SQUAD_GENERATION`: a member of the squad has seen somebody.
@@ -2900,8 +2905,20 @@ struct AmbientRun {
     /// hurt since.
     event_target: Option<(u32, i16)>,
     event_hurt: bool,
+    /// The objective of the event that came last, and what its squads lost: the generation each is on, and how many since that began.
+    event_objective: Option<(u32, i16)>,
+    event_losses: HashMap<(u32, i16), (u32, i32)>,
+    /// How many Vex gave themselves up, and the latest of them: when, and the members whose games said so.
+    event_sacrifices: i32,
+    event_latest: Vec<(Instant, Vec<Vec<u8>>)>,
     event_out: VecDeque<([u8; 8], Vec<u8>)>,
 }
+
+/// The incident with which a member's game says that a Vex gave himself up at a conflux (seen in the game: once for each, as he is done
+/// and before he is gone).
+const SACRIFICE: &str = "vex_block_sacrifice";
+/// Open value (ours): two members who say it so close together mean the same Vex.
+const SAME_SACRIFICE: Duration = Duration::from_secs(1);
 
 /// The [`public_row_links`] key a public instance's ambient rows go under: the instance's host
 /// id, set apart from a mission host's own id (a mission bridge may route under the same number).
@@ -3312,6 +3329,10 @@ impl ScriptBridge {
             event_bundle: None,
             event_target: None,
             event_hurt: false,
+            event_objective: None,
+            event_losses: HashMap::new(),
+            event_sacrifices: 0,
+            event_latest: Vec::new(),
             event_out: VecDeque::new(),
         });
         self.begin_run(activity, AMBIENT_INDEX, now);
@@ -3331,13 +3352,60 @@ impl ScriptBridge {
         self.rows.tick(now)
     }
 
+    /// What a member's game says the area's squads have lost, for the scripts of the event that is on: whoever is gone from a squad
+    /// of its own. The games of all members are asked, and the one that says the most is believed.
+    pub fn on_event_losses(&mut self, tallies: &[crate::sense::SquadTally]) {
+        let Some(a) = self.ambient.as_mut() else { return };
+        let mut news = Vec::new();
+        for t in tallies.iter().filter(|t| a.event_bundle == Some(t.group)) {
+            let key = RowKey { group: t.group, kind: crate::row_encoders::KIND_SQUAD, index: t.index };
+            if self.encoders.squad_wire(&key).is_some_and(|w| w.generation != t.generation) {
+                continue;
+            }
+            let of = a.event_losses.entry((t.group, t.index)).or_default();
+            if of.0 != t.generation {
+                *of = (t.generation, 0);
+            }
+            let lost: i32 = t.lost.iter().map(|n| (*n).max(0)).sum();
+            if lost > of.1 {
+                tracing::info!("⭐ public event ({}): squad {key} lost {} ({lost} in all)", a.region, lost - of.1);
+                of.1 = lost;
+                news.push((t.group, t.index, lost));
+            }
+        }
+        let Some(run) = self.run.as_ref() else { return };
+        let news: Vec<_> = news.into_iter().map(|(group, type_index, count)| HostMsg::SquadLost { bundle: run.activity.bundle_of(group), type_index, count }).collect();
+        for m in news {
+            self.send(m);
+        }
+    }
+
+    /// `member`'s game says that a Vex gave himself up, while the event is on.
+    // shortcut: the report names nobody, so what two members say within SAME_SACRIFICE is taken for the same Vex, once each. Whether
+    // every member's game says it, or only one's, has not been seen: look at a log of two players before it is on for Our servers.
+    pub fn on_event_sacrifice(&mut self, member: &[u8], now: Instant) {
+        let Some(a) = self.ambient.as_mut().filter(|a| a.event_stage == 2) else { return };
+        let Some((bundle, type_index)) = a.event_objective else { return };
+        a.event_latest.retain(|(at, _)| now.saturating_duration_since(*at) <= SAME_SACRIFICE);
+        if let Some((_, said)) = a.event_latest.iter_mut().find(|(_, said)| !said.iter().any(|m| m == member)) {
+            said.push(member.to_vec());
+            return;
+        }
+        a.event_latest.push((now, vec![member.to_vec()]));
+        a.event_sacrifices += 1;
+        let count = a.event_sacrifices;
+        tracing::info!("⭐ public event ({}): a Vex gave himself up ({count} in this instance so far)", a.region);
+        self.send(HostMsg::EventIncident { bundle, type_index, name_hash: crate::incident_catalog::fnv1(SACRIFICE), count });
+    }
+
     /// The scripts changed their event's objective: `0` nothing, `1` incoming, `2` on, `3` done, `4` failed.
-    fn note_event(&mut self, bundle: u32, state: &serde_json::Value) {
+    fn note_event(&mut self, objective: (u32, i16), state: &serde_json::Value) {
         let Some(a) = self.ambient.as_mut() else { return };
         let stage = state.get("state").and_then(serde_json::Value::as_u64).unwrap_or(0);
         let was = std::mem::replace(&mut a.event_stage, stage);
         a.event_counts = state.get("progressItem").and_then(|r| serde_json::from_value(r.clone()).ok());
-        a.event_bundle = (stage != 0).then_some(bundle);
+        a.event_bundle = (stage != 0).then_some(objective.0);
+        a.event_objective = Some(objective);
         if stage < 2 {
             (a.event_target, a.event_hurt) = (None, false);
         } else if let Some(on) = state.pointer("/navPoints/0/ref").and_then(|r| serde_json::from_value::<ItemRef>(r.clone()).ok()) {
@@ -6867,7 +6935,7 @@ impl ScriptBridge {
             self.phase_enemies.insert(key);
         }
         if key.kind == crate::row_encoders::KIND_PLAYER_OBJECTIVE {
-            self.note_event(c.item.bundle, &c.state);
+            self.note_event((c.item.bundle, c.item.type_index), &c.state);
         }
         if let (Some(a), Some(n)) = (self.ambient.as_mut(), c.state.pointer("/capturable/resetStamp").and_then(serde_json::Value::as_u64)) {
             a.zone_resets.insert((c.item.bundle, c.item.type_index), n as u32);

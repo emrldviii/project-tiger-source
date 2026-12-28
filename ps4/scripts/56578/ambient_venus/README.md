@@ -45,9 +45,9 @@ the written groups (dropships), and:
 | --- | --- | --- | --- |
 | 32 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 32 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
-| 32 | pf_event_vex_block[0] | 14 | no objective of its own |
-| 32 | pf_event_vex_block[1] | 14 | no objective of its own |
-| 32 | pf_event_vex_block[2] | 14 | no objective of its own |
+| 32 | pf_event_vex_block[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
+| 32 | pf_event_vex_block[1] | 14 | a public event: written, in the bundle's own script (events.mjs) |
+| 32 | pf_event_vex_block[2] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 32 | mini_taken_invasion_core | 1 | no objective of its own |
 | 32 | taken_invasion_party[0] | 3 | no objective of its own |
 | 32 | taken_invasion_party[1] | 3 | no objective of its own |
@@ -68,9 +68,9 @@ the written groups (dropships), and:
 | 80 | vex_dropship_m2_fourth_wave | 2 | mission |
 | 80 | vex_dropship_m2_second_wave | 2 | mission |
 | 80 | vex_dropship_m2_third_wave | 2 | mission |
-| 80 | pf_event_vex_block[0] | 14 | no objective of its own |
-| 80 | pf_event_vex_block[1] | 14 | no objective of its own |
-| 80 | pf_event_vex_block[2] | 14 | no objective of its own |
+| 80 | pf_event_vex_block[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
+| 80 | pf_event_vex_block[1] | 14 | a public event: written, in the bundle's own script (events.mjs) |
+| 80 | pf_event_vex_block[2] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 80 | mini_taken_invasion_core | 1 | no objective of its own |
 | 80 | taken_invasion_party[0] | 3 | no objective of its own |
 | 80 | taken_invasion_party[1] | 3 | no objective of its own |

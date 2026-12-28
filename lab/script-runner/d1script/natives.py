@@ -61,7 +61,7 @@ class TriggerVolume(RefOnly):
         return False
 
 
-TEMPERAMENTS = 4        # so many at a time (tools/script-host's squads: the client's own list)
+TEMPERAMENTS = 6        # so many at a time: the client's own list (tools/script-host/src/row_reports.mjs)
 
 
 class NavPoint(RefOnly):
@@ -78,6 +78,7 @@ class Squad(Row):
         self.taken_at = None    # its last placement, once remove() took it away
         self.temperaments = []  # names (hashes) its members are told (_temperament)
         self.stands_by_members = False  # a named member of it was placed by itself (Actor.m_place)
+        self.lost = 0       # a public event's: how many are gone since it was placed (squad_lost)
 
     def _send(self):
         st = {'wave': self.wave, 'placedAt': self.placed_at}
@@ -153,6 +154,7 @@ class Squad(Row):
             self.wave += 1
         self.placed, self.placed_at, self.reported, self.zero_since, self.count = True, self.rt.now, False, None, 0
         self.taken_at = None
+        self.lost = 0
         self.lab_fallen = False
         self.state_up = self.state_down = False   # squad_state for squads with no count (runtime.py)
         self.place_tick = self.rt.tick
@@ -213,6 +215,9 @@ class Squad(Row):
 
     def m_count_at_firing_area(self, *_):
         return self.m_alive_count()
+
+    def m_count_lost(self):
+        return self.lost
 
     def m_was_reported_alive(self):
         return self.reported or self.absent() or self.assumed_dead()
@@ -687,6 +692,7 @@ class PlayerObjective(Row):
         super().__init__(*a)
         self.stage, self.nav, self.progress, self.banner = 0, [], None, False
         self.counts = None                          # a public event's: the object whose own count it shows
+        self.said = {}      # a public event's: how often the game said an incident of its, by the hash of its name (event_incident)
         self.tier, self.countdown = None, None      # a public event's; {'at', 'duration', 'remaining', 'running'}, seconds from tick `at`
 
     def _send(self):
@@ -750,6 +756,10 @@ class PlayerObjective(Row):
 
     def m_timer_is_complete(self, *_):
         return self.left() == 0
+
+    def m_count_incident(self, name=None, *_):
+        """How often the game has said that incident while an event of the area was on, in all."""
+        return self.said.get(fnv1(str(name)), 0)
 
     def m_set_patrol(self, kind=0, *_):
         """The kind of patrol mission it is, for its picture (a number of the game's; row_encoders.rs TAG_MARKER_COMMAND). It goes

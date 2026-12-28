@@ -1479,6 +1479,17 @@ impl PublicHost {
         };
     }
 
+    /// This member's game says a Vex gave himself up at a conflux: for the area's public event, if one is on.
+    pub fn event_sacrificed(&self) {
+        if self.ambient.is_none() || self.selected.is_none() {
+            return;
+        }
+        let Some(run) = self.ambient_runs.lock().ok().and_then(|r| r.runs.get(&self.host_id).cloned()) else { return };
+        if let Ok(mut b) = run.lock() {
+            b.on_event_sacrifice(&self.identity.identity, Instant::now());
+        };
+    }
+
     /// What this member's game says the area's squads have lost: whether one of the public event's own just lost somebody.
     pub fn ambient_losses(&mut self, tallies: &[crate::sense::SquadTally]) {
         if self.ambient.is_none() || self.selected.is_none() || tallies.is_empty() {
@@ -1486,6 +1497,7 @@ impl PublicHost {
         }
         let Some(run) = self.ambient_runs.lock().ok().and_then(|r| r.runs.get(&self.host_id).cloned()) else { return };
         let Ok(mut b) = run.lock() else { return };
+        b.on_event_losses(tallies);
         for t in tallies {
             let now = (t.generation, t.lost.iter().sum());
             let was = self.squad_losses.insert(RowKey { group: t.group, kind: 1, index: t.index }, now);
@@ -2784,6 +2796,50 @@ mod tests {
         assert!(a.loot.lock().unwrap().contains_key(&host), "somebody is still there");
         b.on_leave(later);
         assert!(!a.loot.lock().unwrap().contains_key(&host), "an empty instance forgets them");
+    }
+
+    #[test]
+    fn a_public_events_scripts_hear_who_is_gone_and_every_vex_who_gave_himself_up() {
+        use crate::script_bridge::{ambient_test_support as t, HostMsg};
+        use serde_json::json;
+        let (template, log, _, sidecar) = ambient_template(true);
+        let host = 0xD1A0_0000_0000_0BB1;
+        let mut a = template;
+        enter(&mut a, &log, 0xD1A0_0000_0000_0BB2, 1, host, 0);
+        let start = Instant::now();
+        (0..8).for_each(|i| a.tick(start + Duration::from_secs(i)));
+        let at = |ms: u64| start + Duration::from_secs(8) + Duration::from_millis(ms);
+        let run = a.ambient_runs.lock().unwrap().runs[&host].clone();
+        let lost = |generation, n| {
+            let tally = crate::sense::SquadTally { group: t::AMBIENT_BUNDLE, index: 40, generation, at_area: 1, engaged: true, lost: vec![n, 0], drop: (0, false) };
+            run.lock().unwrap().on_event_losses(&[tally]);
+        };
+        let gave_up = |member: u8, ms| run.lock().unwrap().on_event_sacrifice(&[member], at(ms));
+        let heard = || std::mem::take(&mut sidecar.lock().unwrap().sent);
+        let gone = || heard().into_iter().filter_map(|m| if let HostMsg::SquadLost { type_index: 40, count, .. } = m { Some(count) } else { None }).collect::<Vec<_>>();
+        let made = || heard().into_iter().filter_map(|m| if let HostMsg::EventIncident { type_index: 0, name_hash: 0x60B1_148E, count, .. } = m { Some(count) } else { None }).collect::<Vec<_>>();
+        lost(1, 1);
+        gave_up(1, 10);
+        assert_eq!(heard().iter().filter(|m| matches!(m, HostMsg::SquadLost { .. } | HostMsg::EventIncident { .. })).count(), 0, "no event");
+        t::say(&mut run.lock().unwrap(), 32, 0, "playerObjective", json!({"state": 2}), at(1000));
+        lost(1, 1);
+        lost(1, 3);
+        lost(1, 2);
+        lost(2, 0);
+        lost(2, 1);
+        assert_eq!(gone(), [1, 3, 1], "the next ones of the squad begin at nothing");
+        // Two at the same moment, as one player's game says it.
+        gave_up(1, 2000);
+        gave_up(1, 2000);
+        assert_eq!(made(), [1, 2]);
+        // Another player's says the same two, and then one more alone.
+        gave_up(2, 2300);
+        gave_up(2, 2400);
+        assert_eq!(made(), Vec::<i32>::new(), "they are the same");
+        gave_up(2, 5000);
+        gave_up(1, 5100);
+        gave_up(1, 7000);
+        assert_eq!(made(), [3, 4]);
     }
 
     #[test]

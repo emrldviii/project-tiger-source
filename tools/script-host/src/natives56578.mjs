@@ -255,6 +255,17 @@ export function installNatives56578(bs, log) {
         return answer;
       });
     }
+    // <squad>.count_lost(): of a public event's squad, how many are gone since it was placed (PROTOCOL.md squad_lost).
+    bs.nativeRegistry.rowVerb((self) => self.row?.typeId === self.types.Squad, (self, method) => {
+      if (method !== "count_lost") return undefined;
+      return waitStateByWriter.get(self.writer)?.lost?.get(bs.api.itemKey(self.row.bundle, self.row.typeIndex))?.count ?? 0;
+    });
+    // <player_objective>.count_incident(name): how often the game has said that incident while an event of the area was on (event_incident).
+    bs.nativeRegistry.rowVerb((self) => self.row?.typeId === self.types.PlayerObjective, (self, method, args) => {
+      if (method !== "count_incident") return undefined;
+      const said = waitStateByWriter.get(self.writer)?.said;
+      return said?.get(`${bs.api.itemKey(self.row.bundle, self.row.typeIndex)}:${bs.api.fnv1(String(args[0])) >>> 0}`) ?? 0;
+    });
     // A public event's marker can hang on an enemy of it: BullShcript has a place for a nav point, a squad or an object only, but
     // the client finds where one stands by its reference (56578 0x109880). Setting the tier it has sends the objective again.
     bs.nativeRegistry.rowVerb(

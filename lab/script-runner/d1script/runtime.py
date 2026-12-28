@@ -756,6 +756,14 @@ class Runtime:
             if isinstance(n, N.Squad):
                 n.had_count = True        # a squad with a live count is decided by its counts (squad_state below)
                 n.sense(int(msg.get('count', 0)))
+        elif t == 'squad_lost':
+            n = self.natives.get((msg['bundle'], 1, msg['type_index']))
+            if isinstance(n, N.Squad):
+                n.lost = int(msg['count'])
+        elif t == 'event_incident':
+            n = self.natives.get((msg['bundle'], 32, msg['type_index']))
+            if isinstance(n, N.PlayerObjective):
+                n.said[msg['name_hash']] = int(msg['count'])
         elif t == 'squad_state':
             # Some squads never get a live count from the client, only their record's state
             # (udt 6, B image +0x19), going 2 -> 3 -> 1 with no squad_alive at all; waits then took them as never

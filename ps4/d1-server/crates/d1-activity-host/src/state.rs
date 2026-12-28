@@ -514,6 +514,8 @@ pub fn interaction_place(image: &[u8]) -> Option<[f32; 3]> {
 pub const INCIDENT_INTERACTION: u32 = 3569;
 /// The client's `capture` incident (56578 index 1338, name hash `0x5AA6AA6D`): a zone to capture is full.
 pub const INCIDENT_CAPTURE: u32 = 1338;
+/// `vex_block_sacrifice`: a Vex gave himself up at a conflux.
+const INCIDENT_SACRIFICE: u32 = 1412;
 
 /// The identifier hash of the object an incident-3569 image reports used: the u32 at body bit
 /// 303, MSB first, the same place incident 3403 names its trigger. Measured as message bit 330 on
@@ -1795,6 +1797,9 @@ impl ActivityInstance {
                     p.event_report(types.contains(&3403).then(|| trigger_report(struct_image)).flatten(), used, killed);
                     if types.contains(&INCIDENT_CAPTURE) {
                         p.event_captured();
+                    }
+                    for _ in types.iter().filter(|t| **t == INCIDENT_SACRIFICE) {
+                        p.event_sacrificed();
                     }
                 }
                 self.step_reports(struct_image, n);

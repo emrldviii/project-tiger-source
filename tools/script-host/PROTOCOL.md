@@ -70,6 +70,8 @@ it names unlicensed paths). Where this document differs, the difference is marke
 | `squad_state` | `bundle, type_index, state` | udt 6, the squad record's state byte (B image `+0x19`) on a decoded change | only for a squad that never sent `squad_alive`: a `1` after a `2` or `3` counts as reported alive then at 0 (`held_down()`); a `2`/`3` after that stands it back up. Meaning of the states not established: one tester run (15 Dec). `<squad>.is_fighting()` is the state 3 |
 | `squad_combat` | `…, count` | udt 6 | in-combat count |
 | `squad_tally` | `…, tally[]` | udt 6, B image `+0x20` (`D1_AH_SCRIPTS_SQUAD_GENERATION`) | the bodies lost per cell since the squad's generation began; `squad_alive` is then what was asked for less these |
+| `squad_lost` | `…, count` | udt 6, B image `+0x20`, of the squads of a public area's running event | `count_lost()`: how many are gone since the squad was placed |
+| `event_incident` | `…` (the event's objective)`, name_hash, count` | an incident of a public event's own (1412 `vex_block_sacrifice`) while it is on | `<player_objective>.count_incident(name)`: how often it was said since the area's run began |
 | `squad_at_area` | `…, count` | udt 6, B image `+0xC` (`D1_AH_SCRIPTS_SQUAD_GENERATION`) | `count_at_firing_area()`: how many stand at the firing area of the squad's task |
 | `squad_engaged` | `…, engaged` | udt 6, B image `+0x1A` (`D1_AH_SCRIPTS_SQUAD_GENERATION`) | `is_engaged()`: a member has seen somebody |
 | `squad_drop_ack` | `…, drop_id, in_progress` | udt 6 kind 1, B image `+0x14` and `+0x18` (`D1_AH_SCRIPTS_SQUAD_GENERATION`) | the squad its members put down last (`<squad>.drop_squad(squad[, n])`), and whether they are still at it; at the end that squad stands by itself |

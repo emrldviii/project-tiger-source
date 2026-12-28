@@ -264,8 +264,8 @@ def run():
         cover.create()
     o_event_dropship_beacon_pt.create()
     comes = true
-    sleep(1)  # the marker hangs on it, and the game has to have it first
-    pf_preset.po_event_tank.nav_point_activate(o_event_dropship_beacon_pt)
+    sleep(1)  # the marker hangs on the drill, and the game has to have it first; on Venus the beacon is 14 m below the ground (content)
+    pf_preset.po_event_tank.nav_point_activate(o_event_fiction_device_temp)
     sleep(3)  # the two ships come nearly the same way
     fighting = true
     sleep_until_timeout(landed, 60)

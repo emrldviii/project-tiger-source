@@ -228,6 +228,8 @@ export class ActivitySession {
     // reported at 0 (key -> script seconds; a count above 0 or a new placement drops it), and whether any squad has been reported alive since
     // the world began (a hard wipe starts it again). Only incoming squad_alive messages set them, never the assist.
     this.squadDown = new Map();
+    this.squadLost = new Map(); // of a public event's squads: how many each lost since its placement
+    this.eventSaid = new Map(); // `objective:incident` -> how often the game said it while a public event was on (event_incident)
     this.bodyReports = new Set(); // named members (item keys) the client has said something of
     this.placedBodies = new Map(); // squad or member -> its last placement (forgetBody)
     this.reportFlow = { on: false };
@@ -285,6 +287,11 @@ export class ActivitySession {
         this.newBodies(change);
         this.rowReports?.changed(change);
         this.who?.changed(change);
+        if (change.kind === "squad" && change.state?.placedAt != null) {
+          const key = this.api.itemKey(change.item.bundle, change.item.typeIndex);
+          const { placedAt } = change.state;
+          if (this.squadLost.get(key)?.placedAt !== placedAt) this.squadLost.set(key, { placedAt, count: 0 });
+        }
         if (change.kind === "squad" && squadCounts() && change.state?.placedAt != null) {
           const key = this.api.itemKey(change.item.bundle, change.item.typeIndex);
           if (this.sincePlaced.get(key)?.placedAt !== change.state.placedAt) {
@@ -365,7 +372,7 @@ export class ActivitySession {
     this.consoles = this.standIn ? undefined : new ConsoleScans(bs, this.runtime, this.bundles, this.types,
       this.closure.map((path) => scripts.byPath.get(path)?.text ?? ""), (line) => this.log(line));
     bindSquadReports(this.runtime, this.squadReports, this.api.itemKey, this.assistReports, {
-      down: this.squadDown, up: this.squadUp, memberDown: this.memberDown, members: this.members, lastCounts: this.lastCounts, zeros: this.zeros, squadPlaced: this.squadPlaced, entered: this.entered, areas: this.areas, passed: this.passed, flow: this.reportFlow, stateOnly: this.stateOnly, gone: this.gone, goneMembers: this.goneMembers, named: this.namedMembers,
+      down: this.squadDown, lost: this.squadLost, said: this.eventSaid, up: this.squadUp, memberDown: this.memberDown, members: this.members, lastCounts: this.lastCounts, zeros: this.zeros, squadPlaced: this.squadPlaced, entered: this.entered, areas: this.areas, passed: this.passed, flow: this.reportFlow, stateOnly: this.stateOnly, gone: this.gone, goneMembers: this.goneMembers, named: this.namedMembers,
       publicArea: /^ambient_/.test(this.activity.name),
     });
     bindDeviceReset(this.runtime);
@@ -904,6 +911,12 @@ export class ActivitySession {
         break;
       case "squad_tally":
         r.reportSquadTally(item(msg), (msg.tally ?? []).map(Number));
+        break;
+      case "squad_lost":
+        Object.assign(this.squadLost.get(this.api.itemKey(item(msg).bundle, item(msg).typeIndex)) ?? {}, { count: Number(msg.count) });
+        break;
+      case "event_incident":
+        this.eventSaid.set(`${this.api.itemKey(item(msg).bundle, item(msg).typeIndex)}:${msg.name_hash >>> 0}`, Number(msg.count));
         break;
       case "squad_kill":
         r.reportSquadKill(Number(msg.ident) >>> 0, msg.at);

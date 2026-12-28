@@ -60,6 +60,9 @@ What hangs from a ship (the Walker) sits in the ship's `passenger` row: `seat(me
 Its squad stands through it, without bodies of its own, and the member says how much health it has left (`get_health_fraction()`).
 The target goes from place to place by `set_task(n)`, the number of an order; `count_at_firing_area()` is 1 once he is there, and the
 objective's marker hangs on him (`nav_point_activate(member)`).
+`count_lost()` is how many of an event's squad are gone since it was placed (`squad_lost`), and `<objective>.count_incident(name)` how often the
+game said an incident of the event's: `vex_block_sacrifice` comes once for each Vex who gives himself up at a conflux (`event_incident`). A squad is told up to six
+temperaments.
 Enemies who are to go get `activate_temperament("temper_despawn")` and fade away; a mission's temperaments are not sent yet.
 LAB: `D1_SCRIPTHOST_EVENT_WAIT=60` has them come 60 s after the area starts and after one another.
 

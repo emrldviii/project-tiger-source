@@ -50,7 +50,7 @@ const twinValues = (world, name) => {
 };
 
 // a public event's row without its place, its variation and its number: "pf_event_countdown o_warsat_cover"
-const eventRow = (name) => /^(pf_event_(?:countdown|dropship_multipoint|tank_drop))\w*\[\d+\]\.(?:.*\.)?(\w+)(?:\[\d+\])?$/.exec(name)?.slice(1).join(" ");
+const eventRow = (name) => /^(pf_event_(?:countdown|dropship_multipoint|tank_drop|vex_block))\w*\[\d+\]\.(?:.*\.)?(\w+)(?:\[\d+\])?$/.exec(name)?.slice(1).join(" ");
 const eventValues = new Map();
 for (const [at, names] of Object.values(POSITIONS).flatMap((rows) => Object.entries(rows))) {
   for (const row of names.split(" ").map(eventRow).filter(Boolean)) eventValues.set(row, [...(eventValues.get(row) ?? []), ...at.split(",").map(Number)]);
