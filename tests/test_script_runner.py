@@ -751,6 +751,76 @@ script sc_area():
         self.assertEqual(sum(out.values()), 0, 'and nobody is left')
         self.assertLess(max(at for _, at in came), 295)
 
+    def pikes(self, falls):
+        """ambient_venus's band of Pikes on made-up rows. `falls`: the seconds after they came at which one of them is shot. Their squad is
+        counted as 0 from their first second on, as while they are on their way. The lines and what the squad was told, by the second."""
+        world, bundle, prefab = 'ambient_made_up', 0x1234, 'pf_event_pike_gang'
+        names = [('sq_event_pike[0]', 1), *((f'pf_point[{i}].obj_pike_path', 3) for i in range(3))]
+        rows = [{'name': f'{prefab}[0].{n}', 'typeId': t, 'typeIndex': i} for i, (n, t) in enumerate(names)]
+        said = []
+        rt = Runtime(said.append, lambda line: None)
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            es = t / world / 'es' / world
+            (es / world).mkdir(parents=True)
+            own = REPO / 'ps4/scripts/56578/ambient_venus/es/ambient_venus'
+            for f in own.glob('*_event_pikes*.esu'):
+                (es / f.name).write_bytes(f.read_bytes())
+            text = self.first_of(prefab, (own / 'ambient_venus' / 'bundle_5617fd19.es').read_text(encoding='utf-8'))
+            self.assertNotIn('make_room', text, "the patrol's enemies stay")
+            (es / world / 'area.es').write_text(text.replace('0x5617fd19', f'{bundle:#x}'), encoding='utf-8')
+            (es / world / 'bundle_b63afda3.es').write_text(self.PATROL, encoding='utf-8')
+            (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
+            (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
+            (t / f'{world}.orders.json').write_text(json.dumps({str(bundle): [
+                {'name': r['name'], 'typeIndex': r['typeIndex'], 'tasks': [{'name': 0xC4C03BC2, 'influencer': 1}]} for r in rows[1:]]}), encoding='utf-8')
+            for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}, {'type': 'public_event', 'name': f'{prefab}[0]'}):
+                rt.handle(m, [t / world])
+        lines, orders, squad, came = [], [], [], None
+        for now in range(1, 4000):
+            for at, count in ((5, 3), (10, 0)):
+                if came and now == came + at:
+                    rt.handle({'type': 'squad_alive', 'bundle': bundle, 'type_index': 0, 'count': count}, [])
+            for n, s in enumerate(falls):
+                if came and now == came + s * 10:
+                    rt.handle({'type': 'squad_lost', 'bundle': bundle, 'type_index': 0, 'count': n + 1}, [])
+            rt.handle({'type': 'tick', 'now': now}, [])
+            lines += [(m['name_hash'], now // 10) for m in said if m['type'] == 'announce']
+            for c in [c for m in said if m['type'] == 'rows' for c in m['changes']]:
+                self.assertEqual(c['kind'], 'squad')
+                state = c['state']
+                if state.get('bodies'):
+                    self.assertEqual((state['task'], state['taskInfluencer']), (0, 1), 'the one order each place has')
+                if state.get('bodies') and state['placedAt'] == now:
+                    came = now
+                if came:
+                    squad.append((now, state.get('bodies', 0), fnv1('temper_despawn') in state.get('temperaments', [])))
+                    if state.get('bodies') and (not orders or orders[-1][1] != state['objective']['typeIndex']):
+                        orders.append(((now - came) // 10, state['objective']['typeIndex']))
+            self.assertEqual([m for m in said if m['type'] == 'error' or 'missing' in m], [])
+            said.clear()
+        return lines, orders, squad, came
+
+    def test_a_band_of_pikes_comes_goes_from_place_to_place_and_travels_away(self):
+        coming, near, here, away = 0xD1850EC0, 0x3619F493, 0xC6844918, 0xC0D6A787
+        lines, orders, squad, came = self.pikes([])
+        self.assertEqual([n for n, _ in lines], [coming, near, here, away])
+        self.assertEqual([at - lines[0][1] for _, at in lines], [0, 20, 30, 270])
+        self.assertEqual([at for at, _ in orders], [*range(0, 240, 20), 240], 'a count of 0 is no reason to think they are gone')
+        self.assertEqual(len({o for _, o in orders[:3]}), 3)
+        self.assertEqual([o for _, o in orders[:12]], [o for _, o in orders[:3]] * 4, 'round and round')
+        self.assertEqual(orders[12][1], orders[1][1], 'to the place next to their way out')
+        self.assertEqual({n for _, n, _ in squad}, {3, 0})
+        fades, gone = next(at for at, _, f in squad if f), next(at for at, n, _ in squad if not n)
+        self.assertEqual(((fades - came) // 10, gone - fades), (248, 60), 'they fade away before they are taken away')
+        # Shot, all of them: it is over at once, nobody travels away, and their Pikes are left where they are.
+        lines, orders, squad, _ = self.pikes([5, 30, 47])
+        self.assertEqual([n for n, _ in lines], [coming, near, here])
+        self.assertEqual([at for at, _ in orders], [0, 20, 40])
+        self.assertEqual({n for _, n, _ in squad}, {3})
+        self.assertEqual([n for n, _ in self.pikes([5, 30])[0]][3:], [away], 'one is left')
+
     def sacrifices(self, let_through, came=True):
         """ambient_venus's own Vex event on made-up rows: its objective, the lines that were said and each squad a cloud let out, as [second,
         squad, bodies, its task, the point the cloud stood at]. The first `let_through` of those on their way to the conflux give themselves

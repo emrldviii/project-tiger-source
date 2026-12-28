@@ -71,7 +71,7 @@ it names unlicensed paths). Where this document differs, the difference is marke
 | `squad_combat` | `…, count` | udt 6 | in-combat count |
 | `squad_tally` | `…, tally[]` | udt 6, B image `+0x20` (`D1_AH_SCRIPTS_SQUAD_GENERATION`) | the bodies lost per cell since the squad's generation began; `squad_alive` is then what was asked for less these |
 | `squad_lost` | `…, count` | udt 6, B image `+0x20`, of the squads of a public area's running event | `count_lost()`: how many are gone since the squad was placed |
-| `public_event` | `name` | a public event of a public area is due (`event_times.rs`) | `<player_objective>.is_due()`: true once, on the objective of the event whose rows' names begin with `name` (`pf_event_patrol[1]`); the script begins it |
+| `public_event` | `name` | a public event of a public area is due (`event_times.rs`) | `<player_objective>.is_due()`: true once, on the objective of the event whose rows' names begin with `name` (`pf_event_patrol[1]`), or on its squad where it has none; the script begins it |
 | `event_incident` | `…` (the event's objective)`, name_hash, count` | an incident of a public event's own (1412 `vex_block_sacrifice`) while it is on | `<player_objective>.count_incident(name)`: how often it was said since the area's run began |
 | `squad_at_area` | `…, count` | udt 6, B image `+0xC` (`D1_AH_SCRIPTS_SQUAD_GENERATION`) | `count_at_firing_area()`: how many stand at the firing area of the squad's task |
 | `squad_engaged` | `…, engaged` | udt 6, B image `+0x1A` (`D1_AH_SCRIPTS_SQUAD_GENERATION`) | `is_engaged()`: a member has seen somebody |

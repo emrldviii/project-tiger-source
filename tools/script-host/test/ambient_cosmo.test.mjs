@@ -13,7 +13,7 @@ import { findBullshcript, loadBullshcript } from "../src/bullshcript.mjs";
 import { IncidentTable } from "../src/incidents.mjs";
 import { ScriptSet, synthesiseLifetimeBinders } from "../src/scripts.mjs";
 import { ActivitySession, bundlesPathFor, readBundlesFile } from "../src/session.mjs";
-import { CREWS, DEFEND, DEPLOY, DRILLS, FIGHTERS, FADING, HOLD, HOLDERS, HUNT, LOSES, MEET, SACRIFICES, SKIRMISHES, SAYS, STAGES, TARGETS, TIME, WALKERS, WARSATS } from "../tools/story-gen/events.mjs";
+import { CREWS, DEFEND, DEPLOY, DRILLS, FIGHTERS, FADING, HOLD, HEADED, HOLDERS, HUNT, LOSES, MEET, PARTS, PIKE_SAYS, PIKE_WAYS, PIKES, ROAMS, SACRIFICES, SKIRMISHES, SAYS, STAGES, STOP, TARGETS, TIME, WALKERS, WARSATS } from "../tools/story-gen/events.mjs";
 import { AMBIENT_WORLDS, APART, RETURN, WAIT, beaconsOf, groupsOf } from "../tools/story-gen/ambient.mjs";
 
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../ps4/scripts/56578");
@@ -238,6 +238,47 @@ for (const world of new Set([DRILLS, WARSATS, WALKERS, TARGETS, SACRIFICES].flat
       assert.deepEqual(done.map((o) => o.tier), [through ? 2 : 3], hex);
       if (vex) assert.equal(done[0].progress.min, LOSES - through, `${hex}: each who gave himself up counts once`);
       assert.deepEqual(objective.at(-1).navPoints, [], `${hex}: the marker goes`);
+    }
+  });
+}
+
+for (const world of Object.keys(PIKE_WAYS)) {
+  it(`${world}: a band of Pikes comes, goes from place to place and travels away, or is shot`, { skip: skipFor(world) }, async () => {
+    const bs = await loadBullshcript();
+    const bundles = readBundlesFile(bundlesPathFor(world));
+    const { scripts } = synthesiseLifetimeBinders(ScriptSet.fromDir(bs.api, resolve(SCRIPTS, world)), bundles);
+    for (const [hex, [places, last]] of Object.entries(PIKE_WAYS[world])) for (const shot of [false, true]) {
+      const bundle = parseInt(hex, 16);
+      const rows = bundles.bundles.find((b) => b.bundle >>> 0 === bundle).rows;
+      const index = (name) => rows.find((r) => r.name === `pf_event_pike_gang[0].${name}`).typeIndex;
+      const [squad, way] = [index("sq_event_pike[0]"), Array.from({ length: places }, (_, i) => index(`pf_point[${i}].obj_pike_path`))];
+      const { messages, session } = await run(world, bs, bundles, scripts, bundle);
+      assert.deepEqual(messages.find((m) => m.type === "ready").unresolved, [], hex);
+      const [due, lines, went] = [30, [], []];
+      let [came, bodies] = [0, 0];
+      for (let now = 1; now < (due + HEADED[0] + HEADED[1] + ROAMS + PARTS + FADING + 20) * session.tickHz; now++) {
+        const say = now === due * session.tickHz ? [{ type: "public_event", name: "pf_event_pike_gang[0]" }] : [];
+        if (came && now === came + 5) say.push({ type: "squad_alive", type_index: squad, count: PIKES }, { type: "squad_alive", type_index: squad, count: 0 });
+        if (came && shot && now === came + 50 * session.tickHz) say.push({ type: "squad_lost", type_index: squad, count: PIKES });
+        const said = [...say.flatMap((m) => session.handle({ bundle, ...m })), ...session.handle({ now, type: "tick" })];
+        lines.push(...said.filter((m) => m.type === "announce").map((m) => [m.name_hash, Math.round(now / session.tickHz - due)]));
+        for (const { item, kind, state } of said.filter((m) => m.type === "rows").flatMap((m) => m.changes)) {
+          if (item.bundle >>> 0 !== bundle) continue;
+          assert.notEqual(kind, "playerObjective", `${hex}: an objective would be a banner`);
+          if (kind !== "squad" || item.typeIndex !== squad) continue;
+          if (state.bodies > 0 && state.placedAt === now) came = now;
+          bodies = state.bodies ?? 0;
+          if (came && bodies && went.at(-1) !== state.objective.typeIndex) went.push(state.objective.typeIndex);
+        }
+      }
+      const { coming, near, here, away } = PIKE_SAYS;
+      assert.deepEqual(lines.map(([name]) => name), [coming, near, here, ...(shot ? [] : [away])].map(Number), hex);
+      const at = [0, HEADED[0], HEADED[0] + HEADED[1], HEADED[0] + HEADED[1] + ROAMS];
+      lines.forEach(([, s], i) => assert.ok(s - at[i] >= 0 && s - at[i] <= 3, `${hex}: line ${i} at ${s} s`));
+      const stops = shot ? Math.ceil(50 / STOP) : ROAMS / STOP;
+      const round = Array.from({ length: stops }, (_, i) => way[i % places]);
+      assert.deepEqual(went, shot || round.at(-1) === way[last] ? round : [...round, way[last]], `${hex}: its way`);
+      assert.equal(bodies, shot ? PIKES : 0, `${hex}: whoever is left is taken away; the Pikes of those who were shot stay`);
     }
   });
 }

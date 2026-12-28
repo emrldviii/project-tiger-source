@@ -143,6 +143,23 @@ const SIDES = [["a", "a_wave_fight_1", "a_wave_retreat"], ["b", "b_wave_fight", 
 export const SKIRMISHES = { ambient_cosmo: { d2c22dcf: 1, "3d2fa81a": 1 }, ambient_venus: { "6b779e60": 1 }, ambient_mars: { "9f5429a5": 1 } };
 const SKIRMISH = "pf_event_skirmish";
 
+// The roving band of Pikes. As the fight of two factions no public event to the players: the game's own lines (the incidents 153, 154, 155 and
+// 159 of its list, in this order), and three Dregs on Pikes.
+export const PIKE_SAYS = { coming: "0xD1850EC0", near: "0x3619F493", here: "0xC6844918", away: "0xC0D6A787" };
+// Players' notes: a gang of two or three; content: three places for it to come in at. Seen in the game: no more than 33 of the patrol's enemies
+// were out at a time in these two areas, of the 40 the game has, so nobody has to make room for these.
+export const PIKES = 3;
+export const HEADED = [20, 10]; // ours: seconds from the first line to the second, and on to the Pikes
+export const ROAMS = 240; // players' notes, of the same event in the next game: it is over after four minutes, or when the last Dreg falls
+export const STOP = 20; // open value (ours): how long they are at each place on their way
+export const PARTS = 8; // ours: from the last line, on their way to the place next to their way out, until they fade away
+const RIDES = "0xC4C03BC2"; // content: the hash of the one order each place's objective has
+// by world and bundle: how many places their way has (content), and which of them is the nearest to their way out (content: 35 m and 44 m). The
+// objective of the way out itself is not given: an order to leave takes a squad that is out away at once (see SAYS).
+export const PIKE_WAYS = { ambient_cosmo: { "0eac8b67": [5, 2] }, ambient_venus: { "5617fd19": [3, 1] } };
+const PIKE = "pf_event_pike_gang";
+const PIKE_SQUAD = "sq_event_pike[0]"; // it has no objective for the player to hear from the host on that it is due
+
 // The Warsats by world and bundle: the prefab, how many of it, its ships and the order that has a wave come close (content).
 // `only`: ships bring every wave; else every second one, and the others have a place of their own on the ground.
 const [SKIFF, HARVESTER, TOMB_SHIP, CLOUD] = ["skiff", "harvester", "tomb_ship", "cloud"];
@@ -197,7 +214,7 @@ const OURS = "Generated (tools/script-host/tools/story-gen/events.mjs). Row: the
 // Whether a group of a bundle's squads is an event written here (ambient.mjs says so in its README).
 export function isWritten(world, hex, group) {
   const at = /^(\w+)\[(\d+)\]$/.exec(group);
-  const counts = { [PREFAB]: DRILLS[world]?.[hex]?.length, [WALKER]: WALKERS[world]?.[hex], [TARGET]: TARGETS[world]?.[hex]?.length, [SACRIFICE]: SACRIFICES[world]?.[hex], [SKIRMISH]: SKIRMISHES[world]?.[hex] };
+  const counts = { [PREFAB]: DRILLS[world]?.[hex]?.length, [WALKER]: WALKERS[world]?.[hex], [TARGET]: TARGETS[world]?.[hex]?.length, [SACRIFICE]: SACRIFICES[world]?.[hex], [SKIRMISH]: SKIRMISHES[world]?.[hex], [PIKE]: PIKE_WAYS[world]?.[hex] && 1 };
   const count = at?.[1] in counts ? counts[at[1]] : WARSATS[world]?.[hex]?.find((w) => w.prefab === at?.[1])?.count;
   return Number(at?.[2]) < (count ?? 0);
 }
@@ -1750,6 +1767,62 @@ def run():
 `;
 }
 
+function pikesPlace(world) {
+  return `${head(world, `${world}_event_pikes_place.esu`)}${comment(`A place on the way of a band of Pikes (rows <event>.pf_point[..].*). ${OURS}`)}
+
+objective obj_pike_path
+`;
+}
+
+function pikesText(world, [places, last]) {
+  const squad = PIKE_SQUAD;
+  return `${head(world, `${world}_event_pikes.esu`)}${comment(`"A roving band of Pikes" (rows <event>.*): ${PIKES} Dregs on Pikes come into the area, drive from place to place and go again. The patrol's enemies stay. Whoever shoots a Dreg off can take his Pike. Nobody takes part in it and nothing is paid, beyond what they drop. Players' notes: all of that. Content: the squad, where it comes in, the places on its way and the game's four lines. ${OURS}`)}
+
+static_array<squad, 1> sq_event_pike
+static_array<${world}_event_pikes_place, ${places}> pf_point
+
+def arm():
+    goes_to(0)
+
+def goes_to(place):
+    ${squad}.set_objective(pf_point[place].obj_pike_path)
+    ${squad}.set_task("${RIDES}")
+
+# How many are gone says it, not how many are there: the game counts those who stand where their orders are, and these are on their way most of
+# the time.
+def all_down():
+    return ${squad}.count_lost() >= ${PIKES}
+
+def run():
+    ${squad}.announce("${PIKE_SAYS.coming}")
+    sleep(${HEADED[0]})
+    ${squad}.announce("${PIKE_SAYS.near}")
+    sleep(${HEADED[1]})
+    goes_to(0)
+    ${squad}.place(${PIKES})
+    ${squad}.announce("${PIKE_SAYS.here}")
+    place = 0
+    stops = 0
+    while stops < ${ROAMS / STOP} and not all_down():
+        sleep_until_timeout(all_down(), ${STOP})
+        stops = stops + 1
+        place = place + 1
+        if place == ${places}:
+            place = 0
+        if stops < ${ROAMS / STOP} and not all_down():
+            goes_to(place)
+    # Whoever is left goes. The Pikes of the others stay for whoever wants one.
+    if not all_down():
+        ${squad}.announce("${PIKE_SAYS.away}")
+        goes_to(${last})
+        sleep(${PARTS})
+        ${squad}.activate_temperament("${FADES}")
+        sleep(${FADING})
+        ${squad}.remove()
+        ${squad}.deactivate_temperament("${FADES}")
+`;
+}
+
 function skirmishPreset(world) {
   return `${head(world, `${world}_event_skirmish_preset.esu`)}${comment(`What is shown of the fight of two factions (rows <event>.pf_preset.*): the game's own line as it begins, "The enemy is moving against each other", and as it is over, "The enemy weakens and retreats". Its three objectives ("Take Them All Out", "Target Elite Forces") are never shown: the game puts up the banner of a public event for one (seen in the game), and a player's video of the original has the line alone. The first is only there to hear from the host that a fight is due. ${OURS}`)}
 
@@ -1862,9 +1935,9 @@ def run():
 `;
 }
 
-// The objective of each kind of event, on which the host's word that one is due is heard (PROTOCOL.md public_event).
+// The row of each kind of event, its objective where it has one, on which the host's word that one is due is heard (PROTOCOL.md public_event).
 const OBJECTIVES = [[/^pf_event_countdown/, "po_event_countdown"], [/^pf_event_dropship/, "po_event_dropship_multipoint"], [/^pf_event_tank/, "po_event_tank"], [/^pf_event_patrol/, "po_event_patrol"], [/^pf_event_vex/, "po_event_vex_block"], [/^pf_event_skirmish/, "po_event_skirmish_intro"]];
-const objectiveOf = (name) => OBJECTIVES.find(([is]) => is.test(name))[1];
+const askedOn = (name) => (name.startsWith(PIKE) ? PIKE_SQUAD : `pf_preset.${OBJECTIVES.find(([is]) => is.test(name))[1]}`);
 
 // `patrol`: the bundles of the same area that have its squad groups, which make room for an event (ambient.mjs).
 function bundleText(world, place, hex, regions, patrol) {
@@ -1876,7 +1949,8 @@ function bundleText(world, place, hex, regions, patrol) {
   const targets = TARGETS[world]?.[hex] ?? [];
   const sacrifices = SACRIFICES[world]?.[hex] ?? 0;
   const skirmishes = SKIRMISHES[world]?.[hex] ?? 0;
-  const arrays = [...warsats.map((w) => [w.prefab, warsatKind(world, w), w.count]), ...(drills.length ? [[PREFAB, classes[0], drills.length]] : []), ...(walkers ? [[WALKER, `${world}_event_walker`, walkers]] : []), ...(targets.length ? [[TARGET, `${world}_event_target`, targets.length]] : []), ...(sacrifices ? [[SACRIFICE, `${world}_event_vex`, sacrifices]] : []), ...(skirmishes ? [[SKIRMISH, `${world}_event_skirmish`, skirmishes]] : [])];
+  const pikes = PIKE_WAYS[world]?.[hex];
+  const arrays = [...warsats.map((w) => [w.prefab, warsatKind(world, w), w.count]), ...(drills.length ? [[PREFAB, classes[0], drills.length]] : []), ...(walkers ? [[WALKER, `${world}_event_walker`, walkers]] : []), ...(targets.length ? [[TARGET, `${world}_event_target`, targets.length]] : []), ...(sacrifices ? [[SACRIFICE, `${world}_event_vex`, sacrifices]] : []), ...(skirmishes ? [[SKIRMISH, `${world}_event_skirmish`, skirmishes]] : []), ...(pikes ? [[PIKE, `${world}_event_pikes`, 1]] : [])];
   const lands = warsats.filter((w) => w.lands).flatMap((w) => w.lands.map((ships, i) => ships
     .map(([ship, way, marker, turns = false]) => `    ${w.prefab}[${i}].pf_point[${ship}].comes_from(${way}, ${marker}, ${turns})\n`).join("")
     + `    ${w.prefab}[${i}].ships(${ships[0][0]}, ${ships.at(-1)[0]})\n`)).join("");
@@ -1884,7 +1958,7 @@ function bundleText(world, place, hex, regions, patrol) {
     .map(([ship, how, ...at]) => `    ${w.prefab}[${i}].pf_point[${ship}].${how}(${at.join(", ")})\n`))).join("");
   const ways = targets.map((way, i) => `    ${TARGET}[${i}].goes_to(${way.places ?? way}, ${way.back ?? false})\n`).join("");
   const outs = Object.fromEntries(targets.flatMap((way, i) => (way.out ? [[`${TARGET}[${i}]`, `            ${TARGET}[${i}].gets_away_by(bundle_${way.out[0]}.${way.out[1]})\n`]] : [])));
-  const said = [...(warsats.length ? [`the Warsat, ${warsats.reduce((n, w) => n + w.count, 0)}`] : []), ...(drills.length ? [`the extraction crews, ${drills.length}`] : []), ...(walkers ? [`the Fallen Walker, ${walkers}`] : []), ...(targets.length ? [`the target, ${targets.length}`] : []), ...(sacrifices ? [`the Vex's sacrifices, ${sacrifices}`] : []), ...(skirmishes ? [`the fight of two factions, ${skirmishes}`] : [])];
+  const said = [...(warsats.length ? [`the Warsat, ${warsats.reduce((n, w) => n + w.count, 0)}`] : []), ...(drills.length ? [`the extraction crews, ${drills.length}`] : []), ...(walkers ? [`the Fallen Walker, ${walkers}`] : []), ...(targets.length ? [`the target, ${targets.length}`] : []), ...(sacrifices ? [`the Vex's sacrifices, ${sacrifices}`] : []), ...(skirmishes ? [`the fight of two factions, ${skirmishes}`] : []), ...(pikes ? ["the band of Pikes, 1"] : [])];
   const one = said.length === 1 && said[0].endsWith(" 1");
   return `${head(world, `${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: its public events (bundle 0x${hex}): ${said.length > 1 ? `${said.slice(0, -1).join(", ")}, and ${said.at(-1)}` : said[0]} ${one ? "variation" : "variations"}. When one comes, and which, is the host's to say (event_times.rs). Ours: ${BACK} s from its end until the patrol's enemies come back. Not written: the bundle's other events. ${OURS}`)}
 
@@ -1894,11 +1968,14 @@ ${patrol.map((b) => `encounter_handle bundle_${b}\n`).join("")}${arrays.map(([na
 script sc_public_events():
 ${lands}${others}${ways}${arrays.map(([name]) => `    for event in ${name}:\n        event.arm()\n`).join("")}    while true:
         sleep(1)
-${arrays.flatMap(([name, , n]) => Array.from({ length: n }, (_, i) => `${name}[${i}]`)).map((e) => `        if ${e}.pf_preset.${objectiveOf(e)}.is_due():\n${outs[e] ?? ""}${patrol.map((b) => `            bundle_${b}.make_room()\n`).join("")}            ${e}.run()\n            sleep(${BACK})\n${patrol.map((b) => `            bundle_${b}.event_is_over()\n`).join("")}`).join("")}`;
+${arrays.flatMap(([name, , n]) => Array.from({ length: n }, (_, i) => `${name}[${i}]`)).map((e) => {
+    const room = e.startsWith(PIKE) ? [] : patrol; // the patrol's enemies stay for a band of Pikes
+    return `        if ${e}.${askedOn(e)}.is_due():\n${outs[e] ?? ""}${room.map((b) => `            bundle_${b}.make_room()\n`).join("")}            ${e}.run()\n            sleep(${BACK})\n${room.map((b) => `            bundle_${b}.event_is_over()\n`).join("")}`;
+  }).join("")}`;
 }
 
 // The bundles of a world that have public events written here.
-export const eventBundles = (world) => [...new Set([...Object.keys(DRILLS[world] ?? {}), ...Object.keys(WARSATS[world] ?? {}), ...Object.keys(WALKERS[world] ?? {}), ...Object.keys(TARGETS[world] ?? {}), ...Object.keys(SACRIFICES[world] ?? {}), ...Object.keys(SKIRMISHES[world] ?? {})])];
+export const eventBundles = (world) => [...new Set([...Object.keys(DRILLS[world] ?? {}), ...Object.keys(WARSATS[world] ?? {}), ...Object.keys(WALKERS[world] ?? {}), ...Object.keys(TARGETS[world] ?? {}), ...Object.keys(SACRIFICES[world] ?? {}), ...Object.keys(SKIRMISHES[world] ?? {}), ...Object.keys(PIKE_WAYS[world] ?? {})])];
 
 // The files of a world's public events: [path below es/<world>, text]. `regions(hex)`: the slice sets a bundle is in; `patrol(hex)`: the
 // bundles with squad groups that share one of them.
@@ -1937,6 +2014,10 @@ export function eventFiles(world, place, regions, patrol) {
     ...(SKIRMISHES[world] ? [
       [`${world}_event_skirmish_preset.esu`, skirmishPreset(world)],
       [`${world}_event_skirmish.esu`, skirmishText(world)],
+    ] : []),
+    ...(PIKE_WAYS[world] ? [
+      [`${world}_event_pikes_place.esu`, pikesPlace(world)],
+      [`${world}_event_pikes.esu`, pikesText(world, Object.values(PIKE_WAYS[world])[0])],
     ] : []),
     ...[...classes].map(([name, text]) => [`${name}.esu`, text]),
     ...bundles.map((hex) => [`${world}/bundle_${hex}.es`, bundleText(world, place, hex, regions(hex), patrol(hex))]),

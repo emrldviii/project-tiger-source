@@ -275,8 +275,9 @@ export function installNatives56578(bs, log) {
         }
       },
     );
-    // <player_objective>.is_due(): the host wants this public event to begin (public_event); true once for each time it says so.
-    bs.nativeRegistry.rowVerb((self) => self.row?.typeId === self.types.PlayerObjective, (self, method) => {
+    // <player_objective>.is_due(), or a squad's of an event that has no objective: the host wants this public event to begin (public_event);
+    // true once for each time it says so.
+    bs.nativeRegistry.rowVerb((self) => [self.types.PlayerObjective, self.types.Squad].includes(self.row?.typeId), (self, method) => {
       if (method !== "is_due") return undefined;
       const calls = waitStateByWriter.get(self.writer)?.calls;
       const due = calls?.due != null && String(self.row.name).startsWith(`${calls.due}.`);
