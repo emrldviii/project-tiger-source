@@ -74,7 +74,7 @@
     const mod = {
         id,
         settings: {},
-        game: { where: 'title', activity: '', player: '', inMenu: false },
+        game: { where: 'title', activity: '', player: '', inMenu: false, element: '' },
         now: () => host.now(),
         on(name, fn) {
             if (!handlers.has(name)) throw new Error('unknown event "' + name + '"');
@@ -92,6 +92,13 @@
             width: (size, s) => host.width(size, String(s)),
             clip: (x, y, w, h) => host.clip(x || 0, y || 0, w || 0, h || 0),
             size: () => host.size(),
+        },
+        hud: {
+            abilityColour(rgb) {
+                if (rgb === undefined || rgb === null) return host.abilityColour(-1);
+                if (!Number.isInteger(rgb) || rgb < 0 || rgb > 0xffffff) throw new Error('abilityColour needs 0xRRGGBB, or nothing');
+                host.abilityColour(rgb);
+            },
         },
         keyName(setting) {
             const v = Object.prototype.hasOwnProperty.call(mod.settings, setting) ? mod.settings[setting] : setting;

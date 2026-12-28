@@ -10,9 +10,9 @@ The game stays as it was. Anything extra is a **mod**, and every mod is **off un
   they need to be shut in a process of their own first, so that a bad one can't harm your game or PC.
 - **The files in `mods` are not checked for changes.** Whatever is in that folder runs when you switch it on, so
   don't put files from anyone else there. An update of the game puts its own versions back.
-- A mod only draws on the screen, reads the keys you press and talks to the server you play on. It cannot read
-  or write your files, start programs or reach the internet on its own, and it is told nothing about enemies or
-  positions.
+- A mod only draws on the screen, colours your own ability boxes, reads the keys you press and talks to the server
+  you play on. It cannot read or write your files, start programs or reach the internet on its own. Of your Guardian
+  it is told the name and the element of your subclass, and nothing about enemies or positions.
 - If a mod keeps failing it is switched off until you restart the game, and the game tells you.
 
 ### Chat
@@ -74,7 +74,8 @@ mod.on('draw', () => {
 | `mod.keyName(key)` | the name to show for a setting of type `key`, or for a key such as `page_up` |
 | `mod.input.capture(on)` | the keyboard is yours: the game gets no keys. `false` when another mod has it |
 | `mod.net.send(object)` | to the server, as `{"mod": your id, ...}`; at most 4 KB, 10 a second |
-| `mod.game` | `{where, activity, player, inMenu}`; `where` is `title`, `select`, `orbit`, `loading` or `world` |
+| `mod.game` | `{where, activity, player, inMenu, element}`; `where` is `title`, `select`, `orbit`, `loading` or `world`; `element` is your own subclass's, to read only: `arc`, `solar`, `void`, or empty while it isn't known. The event `game` tells of every change |
+| `mod.hud.abilityColour(colour)` | the colour of your own grenade and melee boxes, `0xRRGGBB`; with nothing, the game's own. It is the game's own again when the mod is switched off or stops |
 | `mod.join(session, invitation)` | as if the player had accepted that invitation |
 | `mod.log(...)` | a line in the game's log |
 | `mod.textbox({max})` | a one-line editor: `text`, `length`, `caret`, `before`, `selection`, `set`, `insert`, `clear`, `key(ev)` |
@@ -107,7 +108,7 @@ Build the host once (`make mods` in `native/`), then:
 
 It prints what the mod draws and sends. An events file has one event per line: `connect`, `disconnect`,
 `net <json>`, `key <name> [down|up|shift|ctrl|alt]`, `text <characters>`, `wheel <number>`,
-`where <place> [menu]`, `at <seconds>`, `frame [width height]`; `#` starts a comment. See
+`where <place> [menu]`, `element <arc|solar|void>`, `at <seconds>`, `frame [width height]`; `#` starts a comment. See
 [chat/events.txt](chat/events.txt).
 
 ## For the games

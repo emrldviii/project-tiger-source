@@ -17,6 +17,7 @@ void d1_log(const char* fmt, ...) { (void)fmt; }
 int d1_render_height(void) { return 1080; }
 int d1_interp_enabled(void) { return 1; }
 int d1_mem_valid(u64 addr, u64 len) { return addr >= 0x10000 && len != 0; }
+void d1_abilities_frame(u64 mgr) { (void)mgr; }  // tools/abilities_test.c
 void d1_code_poke(u64 addr, const void* bytes, u32 n) { (void)addr; (void)bytes; (void)n; }
 int d1_detour(u64 va, const u8* span, u32 len, void (*cb)(u64* regs, float* xmm)) {
     (void)va; (void)span; (void)len; (void)cb; return 0;

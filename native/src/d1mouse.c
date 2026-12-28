@@ -56,6 +56,7 @@
 #include <time.h>
 
 #include "d1.h"
+#include "d1abilities.h"
 #include "settings.h"
 #include "ui.h"
 
@@ -336,6 +337,12 @@ static int cui_window_has_live_screen(u64 head, u64 target) {
 static void cui_set_visible_eboot(u64 widget, int visible) {
     if (!widget || !g_cui_vis_ok) return;
     ((PS4_SYSV_ABI void (*)(u64, u32))(EB + 0x98D150ull))(widget, visible ? 1u : 0u);
+}
+
+int d1_cui_show(u64 widget, int on) {
+    if (!g_cui_set_visible_fn) return 0;
+    g_cui_set_visible_fn(widget, on);
+    return 1;
 }
 
 static void cui_restore_hidden_modal_cursor(u64 mgr) {
@@ -1206,6 +1213,7 @@ static void on_cui_update(u64* r, float* x) {
     __atomic_store_n(&g_cui_ms, now_ms(), __ATOMIC_RELAXED);
     if (mode == D1_UI_MODE_MODAL || mode == D1_UI_MODE_PROMPT)
         clear_motion();
+    d1_abilities_frame(mgr);
 }
 
 static void on_cursor(u64* r, float* x) {

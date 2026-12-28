@@ -34,6 +34,9 @@ typedef struct {
     void (*capture)(void*, int on);
     /* as if the player had accepted that invitation */
     int (*join)(void*, const char* session, const char* invitation);
+    /* the player's own ability boxes on the game's HUD: 0xRRGGBB, or -1 for the game's own colour,
+     * which the runtime also asks for once the mod that set one is off */
+    void (*ability_colour)(void*, int rgb);
 } D1ModHost;
 
 typedef struct {
@@ -41,6 +44,7 @@ typedef struct {
     const char* activity;
     const char* player;
     int in_menu;
+    const char* element; /* the player's own subclass: "arc|solar|void"; empty when not known */
 } D1ModGame;
 
 /* bits of mods_held */

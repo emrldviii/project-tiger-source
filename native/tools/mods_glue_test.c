@@ -11,6 +11,7 @@
 #include "../src/d1mouse.c"
 #include "../src/settings.c"
 #include "../src/d1mods.c"
+#include "../src/d1abilities.c"
 
 static bool keys[512];
 static int panel, shown, typing_on, typing_off;

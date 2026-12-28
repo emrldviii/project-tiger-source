@@ -14,6 +14,7 @@
 #endif
 
 #include "d1.h"
+#include "d1abilities.h"
 #include "d1mod.h"
 #include "d1mod_os.h"
 #include "d1mods.h"
@@ -37,7 +38,8 @@ static int h_send(void* u, const char* json, size_t n) { return d1_shadnet_mod_s
 // any thread: only a flag; the input thread acts on it (text input, held keys)
 static void h_capture(void* u, int on) { __atomic_store_n(&g_capture, on, __ATOMIC_RELAXED); }
 static int h_join(void* u, const char* session, const char* invitation) { return d1_invite_join(session, invitation); }
-static const D1ModHost k_host = {NULL, h_rect, h_text, h_width, h_clip, h_log, h_send, h_capture, h_join};
+static void h_abilities(void* u, int rgb) { d1_abilities_colour(rgb); }
+static const D1ModHost k_host = {NULL, h_rect, h_text, h_width, h_clip, h_log, h_send, h_capture, h_join, h_abilities};
 
 static int is_folder(const char* path) {
     int kind = d1os_kind(path);
@@ -166,7 +168,7 @@ void d1_mods_frame(int win_w, int win_h) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     float scale = win_h / 1080.0f;
-    D1ModGame game = {k_where[__atomic_load_n(&g_where, __ATOMIC_RELAXED)], "", d1_user_name(), d1_mouse_menu()};
+    D1ModGame game = {k_where[__atomic_load_n(&g_where, __ATOMIC_RELAXED)], "", d1_user_name(), d1_mouse_menu(), d1_abilities_element()};
     d1mod_frame((float)win_w, (float)win_h, scale < 0.7f ? 0.7f : scale, (double)t.tv_sec + t.tv_nsec * 1e-9, &game);
 }
 

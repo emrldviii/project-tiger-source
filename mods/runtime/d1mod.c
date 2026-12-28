@@ -68,9 +68,10 @@ static struct {
     long long state_size, state_stamp;
     double next_poll, now;
     float w, h, scale;
-    char where[16], activity[128], player[64];
+    char where[16], activity[128], player[64], element[8];
     int in_menu, net_up;
     Mod* capture;
+    Mod* abilities; /* whose colour the ability boxes have */
     int drawing;
     unsigned char keys[512]; /* 0: up, 1: down and the game got it, 2: down and consumed */
     char swallow;            /* the text the key that opened a box would also type */
@@ -397,6 +398,22 @@ static JSValue h_capture(JSContext* c, JSValueConst self, int argc, JSValueConst
     return JS_NewBool(c, G.capture == m);
 }
 
+static void ability_colour(Mod* m, int rgb) {
+    G.abilities = m;
+    if (G.host.ability_colour) G.host.ability_colour(G.host.user, rgb);
+}
+
+/* the last mod to ask wins; only that one can take its colour off again */
+static JSValue h_ability_colour(JSContext* c, JSValueConst self, int argc, JSValueConst* argv) {
+    Mod* m = mod_of(c);
+    int32_t rgb;
+    if (JS_ToInt32(c, &rgb, argv[0])) return JS_EXCEPTION;
+    if (G.interrupted) return JS_UNDEFINED;
+    if (rgb >= 0) ability_colour(m, rgb & 0xffffff);
+    else if (G.abilities == m) ability_colour(NULL, -1);
+    return JS_UNDEFINED;
+}
+
 /* a bucket: up to burst at once, then rate per second */
 static int allowed(double* left, double* at, double rate, double burst) {
     double t = d1os_clock();
@@ -483,6 +500,7 @@ static void rejection(JSContext* c, JSValueConst promise, JSValueConst reason, b
 static void unload(Mod* m) {
     if (!m->rt) return;
     release(m);
+    if (G.abilities == m) ability_colour(NULL, -1);
     if (m->ctx) {
         JS_FreeValue(m->ctx, m->emit);
         JS_FreeContext(m->ctx);
@@ -577,6 +595,7 @@ static void emit_game(Mod* m) {
     JS_SetPropertyStr(m->ctx, o, "activity", JS_NewString(m->ctx, G.activity));
     JS_SetPropertyStr(m->ctx, o, "player", JS_NewString(m->ctx, G.player));
     JS_SetPropertyStr(m->ctx, o, "inMenu", JS_NewBool(m->ctx, G.in_menu));
+    JS_SetPropertyStr(m->ctx, o, "element", JS_NewString(m->ctx, G.element));
     emit(m, "game", o);
 }
 
@@ -651,6 +670,7 @@ static void load(Mod* m) {
     function(c, host, "send", h_send, 1);
     function(c, host, "join", h_join, 2);
     function(c, host, "log", h_log, 1);
+    function(c, host, "abilityColour", h_ability_colour, 1);
     JSValue make = JS_Eval(c, k_prelude_js, sizeof k_prelude_js - 1, "prelude.js", JS_EVAL_TYPE_GLOBAL);
     JSValue argv[2] = {host, JS_NewString(c, m->info.id)};
     m->emit = JS_Call(c, make, JS_UNDEFINED, 2, argv);
@@ -993,11 +1013,14 @@ void d1mod_frame(float w, float h, float ui_scale, double now, const D1ModGame* 
         const char* where = game->where ? game->where : "";
         const char* activity = game->activity ? game->activity : "";
         const char* player = game->player ? game->player : "";
+        const char* element = game->element ? game->element : "";
         if (strncmp(G.where, where, sizeof G.where - 1) || strncmp(G.activity, activity, sizeof G.activity - 1) ||
-            strncmp(G.player, player, sizeof G.player - 1) || G.in_menu != !!game->in_menu) {
+            strncmp(G.player, player, sizeof G.player - 1) || strncmp(G.element, element, sizeof G.element - 1) ||
+            G.in_menu != !!game->in_menu) {
             copy(G.where, sizeof G.where, where);
             copy(G.activity, sizeof G.activity, activity);
             copy(G.player, sizeof G.player, player);
+            copy(G.element, sizeof G.element, element);
             G.in_menu = !!game->in_menu;
             for (int i = 0; i < G.count; i++)
                 if (G.mods[i].rt) emit_game(&G.mods[i]);

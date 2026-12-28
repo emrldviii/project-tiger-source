@@ -361,6 +361,10 @@ checkout takes `../mods`). The files there are not checked for changes. Switches
 server's name, for mods that only run on some. Only a build made with `-DD1MOD_DEV` (the tests) also takes
 `D1_MODS_DIR` and `D1_MODS_STATE`.
 
+Two things of the game itself reach a mod through `src/d1abilities.c`: your own element (from the subclass you wear, read
+only) and the colour of your own grenade and melee boxes, which is the game's again when the mod is off. Nothing on
+disk or in the game's code changes. The log has a `[mods]` line when the element changes.
+
 Chat needs a shadNet sign-in (below) to a server that passes messages on. It stays shut on the title and
 loading screens. The game log has `[mods]` lines for what runs and where the player is.
 

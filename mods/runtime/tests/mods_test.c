@@ -39,6 +39,7 @@ static const char* mods_dir;
 static char scratch[512], state[600];
 static double now;
 static char where[16] = "orbit";
+static const char* element = "";
 
 static void note(const char* fmt, ...) {
     va_list ap;
@@ -80,7 +81,10 @@ static int join(void* u, const char* session, const char* invitation) {
     note("join %s %s\n", session, invitation);
     return 1;
 }
-static const D1ModHost host = {NULL, rect, text, text_width, clip, logged, send_json, capture, join};
+static void ability_colour(void* u, int rgb) {
+    note("abilities %d\n", rgb);
+}
+static const D1ModHost host = {NULL, rect, text, text_width, clip, logged, send_json, capture, join, ability_colour};
 
 static void clear(void) {
     out_n = 0;
@@ -172,7 +176,7 @@ static int start(const char* release, const char* user, const char* server, cons
 }
 
 static void frame(double later) {
-    D1ModGame game = {where, "", "You", 0};
+    D1ModGame game = {where, "", "You", 0, element};
     now += later;
     d1mod_frame(1920, 1080, 1, now, &game);
 }
@@ -452,6 +456,68 @@ static void prompt(const char* settings_c) {
     frame(0.1);
     SAW("58=f1;F1|");
     free(source);
+}
+
+/* the player's own element, and the colour of the ability boxes: the game's own again with the mod gone */
+static void abilities(void) {
+    const char* r = folder("abilities");
+    mod(r, "tint", "const set = () => mod.hud.abilityColour({ solar: 0xff8000, arc: 0 }[mod.game.element]);\n"
+                   "mod.on('game', () => { mod.log('element ' + mod.game.element); set(); });");
+    mod(r, "other", "mod.on('settings', s => mod.hud.abilityColour(s.loud ? 0x00ff00 : null));");
+    mod(r, "wrong", "mod.on('game', () => mod.hud.abilityColour(0xff8000ff));");
+    mod(r, "breaks", "mod.hud.abilityColour(0x123456); mod.on('timers2', () => {});");
+    mod(r, "quiet", "mod.on('draw', () => {});");
+    element = "";
+    CHECK(start(r, NULL, "test", "tint other quiet") == 3);
+    frame(0.1);
+    NOT_SAW("abilities"); /* nothing known, nothing coloured */
+    element = "solar";
+    frame(0.1);
+    SAW("log tint: element solar\nabilities 16744448\n");
+    frame(0.1);
+    CHECK(count("abilities ") == 1); /* only told when something changed */
+    element = "arc";
+    frame(0.1);
+    SAW("abilities 0\n"); /* black is a colour */
+    clear();
+    element = "void"; /* none for this one */
+    frame(0.1);
+    SAW("abilities -1\n");
+    element = "solar";
+    frame(0.1);
+    clear();
+    CHECK(d1mod_set_on("quiet", 0));
+    NOT_SAW("abilities");
+    CHECK(d1mod_set_on("tint", 0));
+    CHECK(count("abilities -1") == 1);
+
+    /* the last to ask wins, and only it takes the colour off */
+    CHECK(d1mod_set_on("tint", 1));
+    element = "arc";
+    frame(0.1);
+    CHECK(d1mod_set_setting("other", "loud", "true"));
+    SAW("abilities 65280\n");
+    clear();
+    CHECK(d1mod_set_on("tint", 0));
+    NOT_SAW("abilities");
+    CHECK(d1mod_set_setting("other", "loud", "false"));
+    SAW("abilities -1\n");
+    CHECK(d1mod_set_setting("other", "loud", "true"));
+    clear();
+    d1mod_stop();
+    CHECK(count("abilities -1") == 1);
+
+    /* a colour that isn't one, and a mod that stops after setting its own */
+    element = "";
+    start(r, NULL, "test", "wrong breaks");
+    SAW("abilities 1193046\n");
+    SAW("abilities -1\n");
+    CHECK(!info("breaks").running);
+    element = "void";
+    frame(0.1);
+    SAW("abilityColour needs 0xRRGGBB");
+    CHECK(!info("wrong").running);
+    element = "";
 }
 
 /* the example in the documents for mod authors runs, and does what it says */
@@ -938,6 +1004,7 @@ int main(int argc, char** argv) {
     manifests();
     switching();
     documented();
+    abilities();
     chat();
     reviewed();
     d1mod_stop();
