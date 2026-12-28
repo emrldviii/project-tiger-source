@@ -21,7 +21,7 @@ def deco(mod, name):
 
 
 class Utilities(Native):
-    """`c_lifetime_script_utilities`, `c_player_script_utilities`, ...: the engine's script utilities."""
+    """`c_lifetime_script_utilities`, `c_player_script_utilities`, `mathlib`, ...: the engine's script utilities."""
 
     def __init__(self, rt, name):
         self.rt, self.name = rt, name
@@ -36,6 +36,8 @@ class Utilities(Native):
             return None
         if method == 'get_player_count':
             return max(1, len(rt.players))
+        if self.name == 'mathlib' and method == 'random_int_inclusive':
+            return rt.g_random_range(*args)
         return rt.missing(f'{self.name}.{method}')
 
 
@@ -555,7 +557,7 @@ class Runtime:
         self.end_at = self.tick + max(1, int(seconds * self.tick_hz))
 
     def global_value(self, name, env):
-        if name.startswith('c_') and name.endswith('_utilities'):
+        if name == 'mathlib' or name.startswith('c_') and name.endswith('_utilities'):
             return Utilities(self, name)
         if name == 'e_activity_lifetime_state':
             return Enum(name, N.LIFETIME)

@@ -2900,6 +2900,29 @@ mod tests {
     }
 
     #[test]
+    fn the_losses_of_an_event_with_no_objective_are_told_to_its_scripts() {
+        use crate::event_times::{EventCalls, INVADED};
+        use crate::script_bridge::{ambient_test_support as t, HostMsg};
+        let (template, log, _, sidecar) = ambient_template(true);
+        let host = 0xD1A0_0000_0000_0BB5;
+        let mut a = template;
+        enter(&mut a, &log, 0xD1A0_0000_0000_0BB6, 1, host, 0);
+        let start = Instant::now();
+        (0..8).for_each(|i| a.tick(start + Duration::from_secs(i)));
+        let run = a.ambient_runs.lock().unwrap().runs[&host].clone();
+        let taken = INVADED[0].bundle;
+        let lost = |group| {
+            let tally = crate::sense::SquadTally { group, index: 41, generation: 1, at_area: 1, engaged: true, lost: vec![1, 0], drop: (0, false) };
+            run.lock().unwrap().on_event_losses(&[tally]);
+            std::mem::take(&mut sidecar.lock().unwrap().sent).iter().any(|m| matches!(m, HostMsg::SquadLost { type_index: 41, count: 1, .. }))
+        };
+        assert!(!lost(taken), "another area's");
+        run.lock().unwrap().set_event_calls(EventCalls::new(&[t::AMBIENT_BUNDLE, taken], None));
+        assert!(lost(taken));
+        assert!(!lost(t::AMBIENT_BUNDLE), "the patrol's own");
+    }
+
+    #[test]
     fn everybody_in_the_area_is_told_a_line_of_its_scripts() {
         use crate::script_bridge::ambient_test_support as t;
         let (template, log, _, _) = ambient_template(true);

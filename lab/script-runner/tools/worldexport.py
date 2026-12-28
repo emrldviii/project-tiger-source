@@ -54,7 +54,9 @@ def check(out, world):
     for n in [n for k, n in rt.natives.items() if k[1] == 1]:
         obj = getattr(n, 'objective', None)
         lacks = []
-        if not obj:
+        if not obj and not any(r[0] == 3 for r in rt.rows.get(n.bundle, {}).values()):
+            pass        # its bundle has none for it: it stands where it comes in (the Taken's invasions)
+        elif not obj:
             lacks.append('objective')
         elif not any(o['typeIndex'] == obj['typeIndex'] and o['tasks'] for o in rt.orders.get(str(n.bundle), [])):
             lacks.append('tasks of its objective')

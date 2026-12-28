@@ -67,7 +67,11 @@ Enemies who are to go get `activate_temperament("temper_despawn")` and fade away
 `<objective>.announce(name)` has the host say one of the game's own lines to everybody in the area (`announce`), by an incident's name or its hash. It
 shows nothing of the objective itself.
 When one comes, and which, is the host's to say (`event_times.rs`, by the clock): `public_event` names it and `<objective>.is_due()` is true once. An event
-without an objective (the Pikes) has both on its squad.
+without an objective (the Pikes, the Taken) has both on its squad.
+`<squad>.place_at(point, n)` is `place(n)` at the one of the squad's own spawn points that has this name (or its hash); without it the game
+picks one. The Taken's squads have five or so and come out of the orb that forms at theirs: `<sequence>.start(nav_point)` plays it there.
+`<squad>.set_firing_areas(beside)`, before it is placed, is for a squad whose bundle has no objective (the Taken's), which would stand still
+where it came in: it fights in the `_firing_area_set` of the prefab that the squad `beside`, or it itself, is a part of.
 LAB, on the activity host: `D1_SCRIPTHOST_EVENT_WAIT=60` has them come in turn, 60 s after the area starts and after one another;
 `D1_SCRIPTHOST_EVENT_KIND=vex` with it only those whose rows' name has the word in it.
 

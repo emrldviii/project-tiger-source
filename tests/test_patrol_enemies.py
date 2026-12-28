@@ -171,8 +171,8 @@ class PatrolEnemies(unittest.TestCase):
 
     def test_the_export_has_every_squad_and_is_made_once(self):
         self.assertEqual(self.made.returncode, 0, self.made.stdout + self.made.stderr)
-        self.assertIn('content export: 297 squads in 3 worlds', self.made.stdout)
-        self.assertEqual((self.out / 'export.txt').read_text(encoding='utf-8').splitlines()[1:], ['297 squads'], 'nothing is missing')
+        self.assertIn('content export: 344 squads in 3 worlds', self.made.stdout)
+        self.assertEqual((self.out / 'export.txt').read_text(encoding='utf-8').splitlines()[1:], ['344 squads'], 'nothing is missing')
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted([f'{w}.{x}' for w in WORLDS for x in ('json', 'squads.json', 'orders.json', 'ids.json', 'navs.json', 'places.json')] + ['export.txt']))
         self.assertIn('is up to date', export(self.dir, self.out).stdout)
 

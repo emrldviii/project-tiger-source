@@ -20,6 +20,7 @@ import { join } from "node:path";
 const reportsByWriter = new WeakMap();
 // The lab assist's own answers, kept apart so the real history stays clean (see Assist).
 const assistByWriter = new WeakMap();
+const NO_NAME = 0x811c9dc5; // the hash of no name at all
 const SQUAD_QUERIES = ["has_report", "was_reported_alive"];
 // What the generated squad waits (tools/strike-gen/carry.mjs) read besides the two queries: per writer, the squads' reported-at-0 times, the
 // world's "a squad has been reported alive" flag and the script clock.
@@ -262,17 +263,41 @@ export function installNatives56578(bs, log) {
       return waitStateByWriter.get(self.writer)?.lost?.get(bs.api.itemKey(self.row.bundle, self.row.typeIndex))?.count ?? 0;
     });
     // <squad>.place(n) of a public area: n bodies, where BullShcript has as many as the content's roster (no number of bodies is in it).
+    // <squad>.place_at(point, n): the same, at the one of the squad's own spawn points that has this name (or its hash). Else the game
+    // picks one, also at the next place().
     bs.nativeRegistry.rowVerb(
       (self) => self.row?.typeId === self.types.Squad && waitStateByWriter.get(self.writer)?.publicArea,
       (self, method, args) => {
-        if (method !== "place" || !(Number(args[0]) > 0)) return undefined;
+        if (method !== "place" && method !== "place_at") return undefined;
         const state = waitStateByWriter.get(self.writer);
-        state.asks = Number(args[0]);
+        const key = bs.api.itemKey(self.row.bundle, self.row.typeIndex);
+        const [bodies, point] = method === "place" ? [args[0]] : [args[1], String(args[0])];
+        if (point !== undefined) state.points.set(key, /^0x/i.test(point) ? Number(point) >>> 0 : bs.api.fnv1(point) >>> 0);
+        else if (state.points.has(key)) state.points.set(key, NO_NAME);
+        if (point === undefined && !(Number(bodies) > 0)) return undefined;
+        state.asks = Number(bodies) || 0;
         try {
           return bs.nativeRegistry.lookup("place")(self, []);
         } finally {
           state.asks = 0;
         }
+      },
+    );
+    // <squad>.set_firing_areas(beside) of a public area: from its next placement on it fights in the _firing_area_set of the prefab that
+    // `beside` (a squad, itself too) is a part of; the scripts' language has no type for such a row. For a squad whose bundle has no
+    // objective: with neither it stands still where it came in.
+    bs.nativeRegistry.rowVerb(
+      (self) => self.row?.typeId === self.types.Squad && waitStateByWriter.get(self.writer)?.publicArea,
+      (self, method, args) => {
+        if (method !== "set_firing_areas") return undefined;
+        const state = waitStateByWriter.get(self.writer);
+        const { bundle, name } = bs.boundObjectOf(args[0]).row;
+        const areas = `${name.slice(0, name.lastIndexOf("."))}._firing_area_set`;
+        const row = state.bundles.find((b) => b.bundle >>> 0 === bundle >>> 0)?.rows.find((r) => r.name === areas);
+        if (row === undefined) throw new Error(`set_firing_areas: no row ${areas}`);
+        const { typeId, typeIndex } = row;
+        state.firingAreas.set(bs.api.itemKey(self.row.bundle, self.row.typeIndex), { bundle, typeId, typeIndex });
+        return true;
       },
     );
     // <player_objective>.is_due(), or a squad's of an event that has no objective: the host wants this public event to begin (public_event);

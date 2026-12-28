@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright 2026 Destiny 1 Preservation Project
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# es\ambient_mars\ambient_mars_taken_core_6.esu
+#
+# The middle of an invasion (rows <name>.*): the darkness over the area, the game's lines and the
+# zealot. Generated (tools/script-host/tools/story-gen/invasions.mjs). Row: the names. The order
+# of things is ours. Not Bungie's script.
+
+squad lieutenant_squad  # the zealot
+sequence _sequence
+object taken_area_fx_object
+static_array<nav_point, 6> spawn_navpoints
+
+def arm():
+    taken_area_fx_object.create()
+    taken_area_fx_object.set_device_position(0)
+
+def is_due():
+    return lieutenant_squad.is_due()
+
+def says(line):
+    lieutenant_squad.announce(line)
+
+def darken(position):
+    taken_area_fx_object.set_device_position(position)
+
+def zealot(spot, beside):
+    places = ["0x353AC951", "0x353AC950", "0x353AC953", "0x353AC952", "0x353AC955", "0x353AC954"]
+    _sequence.start(spawn_navpoints[spot])
+    sleep(2)
+    lieutenant_squad.set_firing_areas(beside)
+    lieutenant_squad.place_at(places[spot], 1)
+    sleep(1)
+    _sequence.stop()
+
+def zealot_is_slain():
+    return lieutenant_squad.count_lost() > 0
+
+def ends():
+    if not lieutenant_squad.held_down(1):
+        lieutenant_squad.activate_temperament("temper_despawn")
+
+def is_over():
+    lieutenant_squad.remove()
+    lieutenant_squad.deactivate_temperament("temper_despawn")

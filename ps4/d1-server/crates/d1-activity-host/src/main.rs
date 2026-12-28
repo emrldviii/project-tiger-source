@@ -1375,13 +1375,17 @@ fn main() -> anyhow::Result<()> {
                         match script_config.clone() {
                             Some(c) => {
                                 tracing::info!("⭐ D1_AH_PUBLIC_AMBIENT=1 - public instances run their region's ambient scripts");
-                                use d1_activity_host::event_times::{clock, coming, Lab};
+                                use d1_activity_host::event_times::{clock, coming, invasions, Lab, INVADED};
                                 match Lab::from_env() {
                                     Some(lab) => tracing::warn!("⚠ LAB: public events in turn, not by the clock: {lab:?}"),
                                     None => {
                                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                                         for (area, slot) in coming(now, 3600) {
                                             tracing::info!("public event at {} (in {} min): {}, {}", clock(slot.at), (slot.at - now) / 60, area.name, slot.kind);
+                                        }
+                                        for area in INVADED {
+                                            let all: Vec<_> = (now / 3600..=now / 3600 + 1).flat_map(|h| invasions(area, h)).filter(|s| (now..now + 3600).contains(&s.at)).map(|s| clock(s.at)).collect();
+                                            tracing::info!("the Taken in {}: {}", area.name, if all.is_empty() { "not in the next hour".to_string() } else { all.join(", ") });
                                         }
                                     }
                                 }

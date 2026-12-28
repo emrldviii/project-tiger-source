@@ -94,6 +94,8 @@ class Squad(EventRow):
         self.temperaments = []  # names (hashes) its members are told (_temperament)
         self.stands_by_members = False  # a named member of it was placed by itself (Actor.m_place)
         self.lost = 0       # a public event's: how many are gone since it was placed (squad_lost)
+        self.firing_areas = None    # where it fights without an objective (m_set_firing_areas)
+        self.point = None   # the name (hash) of the spawn point it comes in at (m_place_at); None: any, and none was ever asked for
 
     def _send(self):
         st = {'wave': self.wave, 'placedAt': self.placed_at}
@@ -152,6 +154,10 @@ class Squad(EventRow):
                 st['bodies'] = n
         if self.temperaments:
             st['temperaments'] = self.temperaments
+        if self.point is not None:
+            st['spawnPoint'] = self.point
+        if self.firing_areas is not None:
+            st['firingAreas'] = self.firing_areas
         if self.placed_at is None and self.taken_at is not None:
             # Taken away: still the placement it was, of no one, as tools/script-host says it. As a row that was never placed it
             # would be the client's own default, and once a squad has been out that makes the content's own bodies (seen in the
@@ -162,7 +168,23 @@ class Squad(EventRow):
     def m_place(self, bodies=0, *_):
         # Ours: a script may say how many bodies its squad has (over its cells, at least one each); content does not (see _send).
         self.bodies, self.spawn_mode = int(bodies), 0
+        self.point = None if self.point is None else NO_NAME    # any of its points again
         self._place()
+
+    def m_place_at(self, point=None, bodies=0, *_):
+        """place(), at the one of its own spawn points that has this name (or its hash). Without it the game picks one."""
+        self.bodies, self.spawn_mode = int(bodies), 0
+        self.point = int(point, 16) if str(point).lower().startswith('0x') else fnv1(str(point))
+        self._place()
+
+    def m_set_firing_areas(self, beside=None, *_):
+        """Where it fights from its next placement on: in the _firing_area_set of the prefab that `beside` (a squad, itself too) is a part
+        of. For a squad whose bundle has no objective: with neither it stands still where it came in."""
+        name = beside.name.rpartition('.')[0] + '._firing_area_set'
+        row = self.rt.rows.get(beside.bundle, {}).get(name)
+        if row is None:
+            return self.rt.missing(f'row {name}')
+        self.firing_areas = {'bundle': beside.bundle, 'typeId': row[0], 'typeIndex': row[1]}
 
     def _place(self):
         if self.placed:
@@ -371,6 +393,7 @@ class Squad(EventRow):
 
 
 CARRIED, LET_GO = 3, 2
+NO_NAME = 0x811C9DC5    # the hash of no name at all
 DROP_PATIENCE = 12      # s: a drop the client never finishes lets its squads go, and it makes the bodies itself
 
 
@@ -931,10 +954,12 @@ class PlayerTrigger(Row):
 class Sequence(Row):
     def __init__(self, *a):
         super().__init__(*a)
-        self.id, self.done_at = 0, None
+        self.id, self.done_at, self.target = 0, None, None
 
-    def m_start(self, *_):
+    def m_start(self, target=None, *_):
         self.id += 1
+        # Where it plays: at a nav point, an object. Kept until another is given, as in tools/script-host.
+        self.target = target.ref() if hasattr(target, 'ref') else self.target
         # A sequence counts as done after D1S_SEQUENCE_SECONDS (default 4 s, an open value of ours), or, with
         # D1S_SEQUENCE_CONTENT=1 (this mod's sidecar.mjs only), after its own length from content
         # (WORLD.sequences.json, tools/seqdurations.py: the definition's f32 beside its content tag; the Devils' Lair's
@@ -945,7 +970,7 @@ class Sequence(Row):
             if own > 0:
                 secs = own
         self.done_at = self.rt.tick + int(secs * self.rt.tick_hz)
-        self.emit({'playing': {'id': self.id, 'startedAt': self.rt.now}})
+        self.emit({'playing': {'id': self.id, 'startedAt': self.rt.now}, **({'target': self.target} if self.target else {})})
 
     m_play = m_start
 

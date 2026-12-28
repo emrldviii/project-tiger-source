@@ -3389,7 +3389,8 @@ impl ScriptBridge {
     pub fn on_event_losses(&mut self, tallies: &[crate::sense::SquadTally]) {
         let Some(a) = self.ambient.as_mut() else { return };
         let mut news = Vec::new();
-        for t in tallies.iter().filter(|t| a.event_bundle == Some(t.group)) {
+        // One without an objective (a band of Pikes, the Taken) never says that it is on, so its squads are counted all the time.
+        for t in tallies.iter().filter(|t| a.event_bundle == Some(t.group) || a.event_calls.is_its_own(t.group)) {
             let key = RowKey { group: t.group, kind: crate::row_encoders::KIND_SQUAD, index: t.index };
             if self.encoders.squad_wire(&key).is_some_and(|w| w.generation != t.generation) {
                 continue;

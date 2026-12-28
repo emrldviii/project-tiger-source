@@ -248,6 +248,8 @@ export class ActivitySession {
     // Squads and named members the scripts took away themselves (natives56578.mjs).
     this.gone = new Set();
     this.goneMembers = new Map();
+    this.points = new Map(); // squad -> the name of the spawn point its script has it come in at (place_at)
+    this.firingAreas = new Map(); // squad -> the firing_area_set it fights in (set_firing_areas)
     this.lastCounts = new Map();
     this.squadPlaced = new Map();
     // Player monitors (item keys) the client has reported anyone in: what was_entered() answers. A hard wipe forgets them.
@@ -287,6 +289,11 @@ export class ActivitySession {
         if (change.kind === "passenger" && memberStates()) change = this.passengerChange(change);
         if (change.kind === "squad") change = splitSquad(change, this.cells?.get(this.api.itemKey(change.item.bundle, change.item.typeIndex)));
         change = this.rowReports?.outgoing(change) ?? change;
+        if (change.kind === "squad") {
+          const key = this.api.itemKey(change.item.bundle, change.item.typeIndex);
+          const own = { firingAreas: this.firingAreas.get(key), spawnPoint: this.points.get(key) };
+          for (const [name, value] of Object.entries(own)) if (value !== undefined) change = { ...change, state: { ...change.state, [name]: value } };
+        }
         this.changes.push(this.defaultTask ? this.defaultTask.apply(change) : change);
         this.kills?.onChange(change, this.types.Squad);
         this.newBodies(change);
@@ -381,7 +388,7 @@ export class ActivitySession {
     this.spawnFrom = spawnPlaces(this.api.itemKey, this.types.Squad); // squad key -> the squad whose spawn places it uses
     bindSquadReports(this.runtime, this.squadReports, this.api.itemKey, this.assistReports, {
       spawnFrom: this.spawnFrom,
-      down: this.squadDown, lost: this.squadLost, said: this.eventSaid, calls: this.eventCalls, up: this.squadUp, memberDown: this.memberDown, members: this.members, lastCounts: this.lastCounts, zeros: this.zeros, squadPlaced: this.squadPlaced, entered: this.entered, areas: this.areas, passed: this.passed, flow: this.reportFlow, stateOnly: this.stateOnly, gone: this.gone, goneMembers: this.goneMembers, named: this.namedMembers,
+      down: this.squadDown, lost: this.squadLost, said: this.eventSaid, calls: this.eventCalls, up: this.squadUp, memberDown: this.memberDown, members: this.members, lastCounts: this.lastCounts, zeros: this.zeros, squadPlaced: this.squadPlaced, entered: this.entered, areas: this.areas, passed: this.passed, flow: this.reportFlow, stateOnly: this.stateOnly, gone: this.gone, goneMembers: this.goneMembers, named: this.namedMembers, points: this.points, firingAreas: this.firingAreas, bundles: this.bundles,
       publicArea: /^ambient_/.test(this.activity.name),
     });
     bindDeviceReset(this.runtime);

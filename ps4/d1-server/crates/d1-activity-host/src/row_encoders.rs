@@ -168,6 +168,10 @@ pub const TAG_SQUAD: u32 = 0x8080_071E;
 pub const TAG_OBJECTIVE: u32 = 0x8080_04FA;
 pub const OBJECTIVE_SIZE: usize = 28;
 pub const KIND_OBJECTIVE: u8 = 3;
+/// A squad's: the set of firing areas it fights in when no objective gives it one.
+const SQUAD_AREAS: usize = 0x08;
+/// A squad's: the name of the spawn point it comes in at.
+const SQUAD_POINT: usize = 0x4C;
 /// A squad value's body-count cells: u16s from `+0x30` to the generation at `+0x44`.
 pub const SQUAD_CELLS: usize = 10;
 /// A squad value's temperament hashes: u32s from `+0x14` to the cell count at `+0x2C`.
@@ -1730,7 +1734,7 @@ impl RowEncoders {
                 if let Some(e) = expect(KIND_SQUAD) {
                     return e;
                 }
-                let known = ["wave", "bodies", "objective", "roster", "task", "taskInfluencer", "temperaments", "placedAt", "killed", "spawnFrom"];
+                let known = ["wave", "bodies", "objective", "roster", "task", "taskInfluencer", "temperaments", "placedAt", "killed", "spawnFrom", "spawnPoint", "firingAreas"];
                 self.note_fields_rows(kind, state, &known, &["named", "drop", SPAWN_MODE]);
                 let wave = state.get("wave").and_then(Value::as_u64).unwrap_or(0);
                 let roster: Option<Vec<i64>> = state
@@ -1835,6 +1839,17 @@ impl RowEncoders {
                     if let Some(b) = kill_epoch_byte(k) {
                         image[0x75] = b;
                     }
+                }
+                // Which of the squad's own spawn points it comes in at, by the hash of the point's name (56578 0x105840, 0x17b6a0: with a
+                // name here the client looks at the points of that name alone). Written only where a script ever chose one.
+                if let Some(point) = state.get("spawnPoint") {
+                    put_u32(&mut image, SQUAD_POINT, point.as_u64().map_or(NONE_HASH, |p| p as u32));
+                }
+                // Where a squad without an objective fights: a firing area set (kind 42), which the client takes for the one that a task
+                // of an objective would have given it (56578 0x103879..0x103891: +0x08 to the squad's +0x274, where 0x105c50 puts a
+                // task's). Written only where a script gave one.
+                if let Some(areas) = state.get("firingAreas") {
+                    put_ref(&mut image, SQUAD_AREAS, map(areas));
                 }
                 // Temperaments: +0x10 the count, +0x14 the hashes (squad 6's 0x8AEFBA13 live, the
                 // script's activate_temperament("0x8AEFBA13")).
@@ -3195,6 +3210,33 @@ mod squad_generation_tests {
         // Back to the client's default (a phase set up anew): the next placement counts from the start.
         assert!(matches!(e.encode(KEY, "squad", &json!({"wave": 0, "bodies": 0}), None, CTX, &map), Encoded::Row(Row { a: None, .. })));
         assert_eq!(sent(&mut e, squad(0, [2, 1], 200, 0, 4)), (1, 0, 1, vec![2, 1]));
+    }
+
+    #[test]
+    fn a_squad_comes_in_at_the_spawn_point_its_script_names_and_then_at_any_again() {
+        let mut e = RowEncoders::new();
+        let mut at = |state: Value| {
+            let Encoded::Row(Row { a: Some((_, image)), .. }) = e.encode(KEY, "squad", &state, None, CTX, &map) else { panic!("no squad value") };
+            u32_at(&image, 0x4C).unwrap()
+        };
+        assert_eq!(at(json!({"wave": 0, "bodies": 1, "placedAt": 5})), NONE_HASH, "the game picks one");
+        assert_eq!(at(json!({"wave": 1, "bodies": 1, "placedAt": 9, "spawnPoint": 0x1234_5678u32})), 0x1234_5678);
+        assert_eq!(at(json!({"wave": 2, "bodies": 1, "placedAt": 12, "spawnPoint": NONE_HASH})), NONE_HASH);
+    }
+
+    #[test]
+    fn a_squad_without_an_objective_has_the_firing_areas_its_script_gave_it() {
+        let mut e = RowEncoders::new();
+        let mut at = |state: Value| {
+            let Encoded::Row(Row { a: Some((_, image)), .. }) = e.encode(KEY, "squad", &state, None, CTX, &map) else { panic!("no squad value") };
+            image[8..16].to_vec()
+        };
+        let none = [&NONE_HASH.to_le_bytes()[..], &[0xFF, 0, 0xFF, 0xFF]].concat();
+        assert_eq!(at(json!({"wave": 0, "bodies": 1, "placedAt": 5})), none);
+        let areas = json!({"bundle": 0x1234, "typeId": 42, "typeIndex": 6});
+        let there = at(json!({"wave": 1, "bodies": 1, "placedAt": 9, "firingAreas": areas}));
+        assert_eq!(there[4..], [42, 0, 6, 0]);
+        assert_ne!(there[..4], none[..4]);
     }
 
     /// The rows of a carrier's trip as the live host sent them: the squad and its named member carried, let go, and the

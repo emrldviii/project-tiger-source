@@ -15,6 +15,11 @@
 //! instance and not by the clock. An instance here starts as its first player walks in, and lives while somebody is in it: by its own
 //! age every event would come eight minutes after one's arrival, and never elsewhere.
 //!
+//! **The Taken invade** ([`INVADED`]) beside all this, more often and with no clock of their own that players knew. Their notes: every five
+//! to ten minutes; two of the 2026 captures had them 61 and 27 s after the instance's start, a third one during a public event. Ours: at
+//! most one in every twelve minutes, one in four of them stays away, and none while a public event of the area is due (the game has 40
+//! enemies out at a time in an area).
+//!
 //! All of it follows from the hour and the area alone ([`slots`]): every host says the same, before and after a restart, and whoever
 //! wants to know what comes where can ask without an instance.
 
@@ -159,6 +164,45 @@ pub const AREAS: &[Area] = &[
     },
 ];
 
+/// The name the rows of an invasion's middle begin with, whose scripts hear of it.
+const TAKEN_ROWS: &str = "mini_taken_invasion_core";
+const TAKEN: &str = "The Taken invade";
+/// Open value (ours): at most one invasion of an area in so many seconds of the hour.
+const EVERY: u64 = 12 * 60;
+/// The longest an invasion goes on, until the last of them have faded away (`LASTS`, `ZEALOT_STAYS` and what comes before and after them,
+/// tools/script-host/tools/story-gen/invasions.mjs).
+const INVASION: u64 = 380;
+/// Ours: who comes into an area no later than this after they were due still has them, from the beginning.
+const INVASION_STAYS: u64 = 120;
+/// Ours: from a public event's time on, how long none begins: a late player's event ([`STAYS`]) and one of its length.
+const EVENT_TAKES: u64 = STAYS + 6 * 60;
+
+/// An area the Taken invade.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Invaded {
+    pub bundle: u32,
+    /// The bundle of the area's public events ([`AREAS`]), 0 where it has none.
+    pub beside: u32,
+    pub name: &'static str,
+}
+
+pub const INVADED: &[Invaded] = &[
+    Invaded { bundle: 0xEE6D_D1F3, beside: 0xD2C2_2DCF, name: "Skywatch" },
+    Invaded { bundle: 0xC539_4763, beside: 0x7C28_45CF, name: "The Divide" },
+    Invaded { bundle: 0xDC9B_54A6, beside: 0x3D2F_A81A, name: "Rocketyard" },
+    Invaded { bundle: 0x9D12_F3F2, beside: 0x5E4D_227E, name: "The Citadel" },
+    Invaded { bundle: 0xF800_F659, beside: 0x5617_FD19, name: "Ember Caves" },
+    Invaded { bundle: 0x2785_51AE, beside: 0x900B_8F02, name: "Ishtar Cliffs" },
+    Invaded { bundle: 0x3B2D_B6DC, beside: 0x6B77_9E60, name: "Ishtar Commons" },
+    Invaded { bundle: 0x416E_3453, beside: 0, name: "Shattered Coast" },
+    Invaded { bundle: 0x2AB1_1093, beside: 0xA15F_3EAF, name: "Scablands" },
+    Invaded { bundle: 0x0A00_B9C2, beside: 0xE098_4F46, name: "The Hollows" },
+    Invaded { bundle: 0x8CD8_66F0, beside: 0xAD07_6D44, name: "Rubicon Wastes" },
+    Invaded { bundle: 0xA56F_41A7, beside: 0x9F54_29A5, name: "The Barrens" },
+    Invaded { bundle: 0x73F5_3631, beside: 0xC46E_75EF, name: "Buried City" },
+    Invaded { bundle: 0xEFD4_FBAD, beside: 0, name: "Valley of the Kings" },
+];
+
 /// An event of an area: when it is due (seconds since 1970) and which it is, by the name its rows begin with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
@@ -198,6 +242,29 @@ pub fn slots(area: &Area, hour: u64) -> Vec<Slot> {
         .collect()
 }
 
+/// The Taken's invasions of an area in the clock hour `hour`, the earlier first.
+pub fn invasions(area: &Invaded, hour: u64) -> Vec<Slot> {
+    let events: Vec<u64> = AREAS
+        .iter()
+        .filter(|a| a.bundle == area.beside)
+        .flat_map(|a| (hour.saturating_sub(1)..=hour + 1).flat_map(move |h| slots(a, h)))
+        .map(|s| s.at)
+        .collect();
+    (0..3600 / EVERY)
+        .filter_map(|n| {
+            let from = hour * 3600 + n * EVERY;
+            let mut dice = Dice((u64::from(area.bundle) << 32) ^ (from / 60));
+            if dice.below(COMES) == 0 {
+                return None;
+            }
+            // Over before the next one can come, also where a late player has it.
+            let at = from + dice.below(EVERY - INVASION - INVASION_STAYS);
+            let free = events.iter().all(|e| at + INVASION_STAYS + INVASION < *e || at > e + EVENT_TAKES);
+            free.then(|| Slot { at, kind: TAKEN, event: TAKEN_ROWS.to_string() })
+        })
+        .collect()
+}
+
 /// The events of all areas from `from` (seconds since 1970) for `seconds`, in the order they come.
 pub fn coming(from: u64, seconds: u64) -> Vec<(&'static Area, Slot)> {
     let hours = (from / 3600).saturating_sub(1)..=(from + seconds) / 3600; // a window can go on into the next hour
@@ -222,11 +289,13 @@ impl Lab {
         Some(Self { wait: Duration::from_secs(wait), only: set("D1_SCRIPTHOST_EVENT_KIND") })
     }
 
-    /// One of each kind, then the second of each, and so on.
-    fn turns(&self, area: &Area) -> Vec<String> {
-        let rows: Vec<_> = area.kinds.iter().flat_map(|k| k.1).filter(|r| r.0.contains(&self.only)).collect();
+    /// One of each kind, then the second of each, and so on, and the Taken at the end.
+    fn turns(&self, area: Option<&Area>, taken: bool) -> Vec<String> {
+        let rows: Vec<_> = area.iter().flat_map(|a| a.kinds).flat_map(|k| k.1).filter(|r| r.0.contains(&self.only)).collect();
         let most = rows.iter().map(|r| r.1).max().unwrap_or(0);
-        (0..most).flat_map(|i| rows.iter().filter(move |r| i < r.1).map(move |r| format!("{}[{i}]", r.0))).collect()
+        let mut turns: Vec<_> = (0..most).flat_map(|i| rows.iter().filter(move |r| i < r.1).map(move |r| format!("{}[{i}]", r.0))).collect();
+        turns.extend((taken && TAKEN_ROWS.contains(&self.only)).then(|| TAKEN_ROWS.to_string()));
+        turns
     }
 }
 
@@ -237,11 +306,12 @@ static LAST: Mutex<Option<HashMap<u32, u64>>> = Mutex::new(None);
 #[derive(Debug, Clone)]
 pub struct EventCalls {
     area: Option<&'static Area>,
+    taken: Option<&'static Invaded>,
     lab: Option<Lab>,
     /// The scripts' start: on this process's clock, and the wall's.
     since: Option<(Instant, u64)>,
-    /// The last event it called for.
-    called: u64,
+    /// The last event it called for, and the last invasion.
+    called: [u64; 2],
     turn: usize,
     /// LAB: when the next one is due.
     next: Option<Instant>,
@@ -250,34 +320,51 @@ pub struct EventCalls {
 impl EventCalls {
     pub fn new(bundles: &[u32], lab: Option<Lab>) -> Self {
         let area = AREAS.iter().find(|a| bundles.contains(&a.bundle));
-        Self { area, lab, since: None, called: 0, turn: 0, next: None }
+        let taken = INVADED.iter().find(|a| bundles.contains(&a.bundle));
+        Self { area, taken, lab, since: None, called: [0; 2], turn: 0, next: None }
     }
 
-    /// The event that is to begin now (`unix`: the wall's clock, seconds since 1970), once. To be asked from the scripts' start on.
+    /// Whether `bundle` is the one of this area's events or of its invasions.
+    pub fn is_its_own(&self, bundle: u32) -> bool {
+        self.area.is_some_and(|a| a.bundle == bundle) || self.taken.is_some_and(|a| a.bundle == bundle)
+    }
+
+    /// The event or the invasion that is to begin now (`unix`: the wall's clock, seconds since 1970), once. To be asked from the scripts'
+    /// start on.
     pub fn due(&mut self, now: Instant, unix: u64) -> Option<Slot> {
-        let area = self.area?;
+        if self.area.is_none() && self.taken.is_none() {
+            return None;
+        }
         let (since, came) = *self.since.get_or_insert((now, unix));
         if let Some(lab) = &self.lab {
             if now < *self.next.get_or_insert(since + lab.wait) {
                 return None;
             }
-            let turns = lab.turns(area);
+            let turns = lab.turns(self.area, self.taken.is_some());
             let event = turns.get(self.turn % turns.len().max(1))?.clone();
             self.turn += 1;
             // The others until this one is over.
-            self.next = Some(now + if ["pf_event_skirmish", "pf_event_pike_gang"].iter().any(|e| event.starts_with(e)) { FIGHTS + BACK + lab.wait } else { Duration::from_secs(86_400) });
+            let takes = [("pf_event_skirmish", FIGHTS), ("pf_event_pike_gang", FIGHTS), (TAKEN_ROWS, Duration::from_secs(INVASION))];
+            self.next = Some(now + takes.iter().find(|(e, _)| event.starts_with(e)).map_or(Duration::from_secs(86_400), |(_, t)| *t + BACK + lab.wait));
             return Some(Slot { at: unix, kind: "in turn (D1_SCRIPTHOST_EVENT_WAIT)", event });
         }
         if now.saturating_duration_since(since) < SETTLED {
             return None;
         }
-        let hour = unix / 3600;
-        let slot = (hour.saturating_sub(1)..=hour).flat_map(|h| slots(area, h)).find(|s| (s.at..s.at + STAYS).contains(&unix) && s.at != self.called)?;
-        self.called = slot.at;
-        let mut last = LAST.lock().ok()?;
-        let had = last.get_or_insert_with(HashMap::new).insert(area.bundle, slot.at);
-        // Who comes late to one that others already had does not get it again.
-        (slot.at >= came || had != Some(slot.at)).then_some(slot)
+        let hours = (unix / 3600).saturating_sub(1)..=unix / 3600;
+        let event = self.area.map(|a| (a.bundle, STAYS, hours.clone().flat_map(|h| slots(a, h)).collect()));
+        let taken = self.taken.map(|a| (a.bundle, INVASION_STAYS, hours.flat_map(|h| invasions(a, h)).collect::<Vec<_>>()));
+        for (which, (bundle, stays, all)) in [event, taken].into_iter().enumerate().filter_map(|(i, x)| Some((i, x?))) {
+            let Some(slot) = all.into_iter().find(|s| (s.at..s.at + stays).contains(&unix) && s.at != self.called[which]) else { continue };
+            self.called[which] = slot.at;
+            let mut last = LAST.lock().ok()?;
+            let had = last.get_or_insert_with(HashMap::new).insert(bundle, slot.at);
+            // Who comes late to one that others already had does not get it again.
+            if slot.at >= came || had != Some(slot.at) {
+                return Some(slot);
+            }
+        }
+        None
     }
 
     /// The event is over.
@@ -339,6 +426,64 @@ mod tests {
         assert!(day.windows(2).all(|w| w[0].1.at <= w[1].1.at));
         assert_eq!(day, coming(HOUR * 3600, 86_400), "the same whenever one asks");
         assert_ne!(slots(&AREAS[1], HOUR), slots(&AREAS[1], HOUR + 1), "not every hour the same");
+    }
+
+    #[test]
+    fn the_taken_invade_the_areas_that_have_scripts_for_it_and_no_public_event_at_the_time() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut theirs = BTreeSet::new();
+        for world in ["ambient_cosmo", "ambient_moon", "ambient_venus", "ambient_mars"] {
+            for f in std::fs::read_dir(root.join(format!("scripts/56578/{world}/es/{world}/{world}"))).unwrap() {
+                let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
+                if text.contains(&format!("{TAKEN_ROWS}.is_due():")) {
+                    theirs.insert(text.split("@activity_bundle(0x").nth(1).and_then(|t| u32::from_str_radix(&t[..8], 16).ok()).unwrap());
+                }
+            }
+        }
+        assert_eq!(INVADED.iter().map(|a| a.bundle).collect::<BTreeSet<_>>(), theirs);
+        // Each is one area with the public events it is named beside.
+        let table = std::fs::read_to_string(root.join("fixtures/56578/public/bubbles.tsv")).unwrap();
+        let places = |bundle: u32| -> BTreeSet<(&str, &str)> {
+            let hex = format!("0x{bundle:08x}");
+            table.lines().map(|l| l.split('\t').collect::<Vec<_>>()).filter(|c| c.len() > 2 && c[2] == hex).map(|c| (c[0], c[1])).collect()
+        };
+        for a in INVADED {
+            let here = places(a.bundle);
+            assert_eq!(here.len(), 1, "{}", a.name);
+            let events: Vec<_> = AREAS.iter().filter(|e| places(e.bundle) == here).collect();
+            assert_eq!(events.first().map_or(0, |e| e.bundle), a.beside, "{}", a.name);
+            assert!(events.iter().all(|e| e.name == a.name), "{}", a.name);
+
+            let hours = 400;
+            let all: Vec<_> = (HOUR..HOUR + hours).flat_map(|h| invasions(a, h)).collect();
+            let each = all.len() as f64 / hours as f64;
+            assert!(if a.beside == 0 { (3.4..4.1).contains(&each) } else { (1.0..3.4).contains(&each) }, "{}: {each} in an hour", a.name);
+            assert!(all.windows(2).all(|w| w[0].at + INVASION_STAYS + INVASION <= w[1].at), "{}: one after another", a.name);
+            for e in events.iter().flat_map(|e| (HOUR..HOUR + hours).flat_map(|h| slots(e, h))) {
+                assert!(!all.iter().any(|s| s.at < e.at + EVENT_TAKES && e.at < s.at + INVASION), "{}: during a public event", a.name);
+            }
+        }
+    }
+
+    #[test]
+    fn an_instance_begins_an_invasion_and_the_areas_public_events() {
+        let (zero, a) = (Instant::now(), INVADED.iter().find(|a| a.name == "Ember Caves").unwrap());
+        let area = AREAS.iter().find(|e| e.bundle == a.beside).unwrap();
+        let calls = || EventCalls::new(&[7, a.bundle, area.bundle], None);
+        assert!(calls().is_its_own(a.bundle) && calls().is_its_own(area.bundle) && !calls().is_its_own(7));
+        let (from, to) = (HOUR * 3600 + 7200, HOUR * 3600 + 7200 + 6 * 3600);
+        let mut want: Vec<_> = (HOUR..HOUR + 9).flat_map(|h| [slots(area, h), invasions(a, h)].concat()).filter(|s| (from + 40..to).contains(&s.at)).map(|s| (s.at, s.event)).collect();
+        want.sort();
+        let got: Vec<_> = ask(&mut calls(), zero, from, to).into_iter().filter(|(t, _)| *t >= from + 40).collect();
+        assert_eq!(got, want);
+        assert!(got.iter().any(|(_, e)| e == TAKEN_ROWS) && got.iter().any(|(_, e)| e != TAKEN_ROWS));
+        // In the lab: the public events first, and with the word for it the Taken alone, one invasion after the other.
+        let lab = |only: &str| {
+            let mut calls = EventCalls::new(&[a.bundle, area.bundle], Some(Lab { wait: Duration::from_secs(60), only: only.into() }));
+            (0..1200u64).filter_map(|t| calls.due(zero + Duration::from_secs(t), HOUR * 3600 + t).map(|s| (t, s.event))).collect::<Vec<_>>()
+        };
+        assert_eq!(lab("taken"), [(60, TAKEN_ROWS.to_string()), (560, TAKEN_ROWS.to_string()), (1060, TAKEN_ROWS.to_string())]);
+        assert_ne!(lab("")[0].1, TAKEN_ROWS);
     }
 
     /// Asks `calls` every second from `from` to `to`; the clock of the process is the wall's here.

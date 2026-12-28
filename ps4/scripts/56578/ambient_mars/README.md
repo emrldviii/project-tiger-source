@@ -46,57 +46,57 @@ the written groups (dropships), and:
 | 8 | pf_event_countdown_2factions[0] | 10 | a public event: written, in the bundle's own script (events.mjs) |
 | 8 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 8 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
-| 8 | mini_taken_invasion_core | 1 | no objective of its own |
-| 8 | taken_invasion_party[0] | 3 | no objective of its own |
-| 8 | taken_invasion_party[1] | 3 | no objective of its own |
-| 8 | taken_invasion_party[2] | 3 | no objective of its own |
-| 8 | taken_invasion_party[3] | 3 | no objective of its own |
-| 8 | taken_invasion_party[4] | 3 | no objective of its own |
-| 8 | taken_invasion_party[5] | 3 | no objective of its own |
+| 8 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 8 | taken_invasion_party[0] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 8 | taken_invasion_party[1] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 8 | taken_invasion_party[2] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 8 | taken_invasion_party[3] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 8 | taken_invasion_party[4] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 8 | taken_invasion_party[5] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 | 48 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
-| 48 | mini_taken_invasion_core | 1 | no objective of its own |
-| 48 | taken_invasion_party[0] | 4 | no objective of its own |
-| 48 | taken_invasion_party[1] | 4 | no objective of its own |
-| 48 | taken_invasion_party[2] | 4 | no objective of its own |
+| 48 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 48 | taken_invasion_party[0] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 48 | taken_invasion_party[1] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 48 | taken_invasion_party[2] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 | 112 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 112 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 112 | bl_strike2_garage_blight_left | 1 | strike |
-| 112 | mini_taken_invasion_core | 1 | no objective of its own |
-| 112 | taken_invasion_party[0] | 4 | no objective of its own |
-| 112 | taken_invasion_party[1] | 4 | no objective of its own |
-| 112 | taken_invasion_party[2] | 4 | no objective of its own |
-| 112 | taken_invasion_party[3] | 4 | no objective of its own |
-| 112 | taken_invasion_party[4] | 4 | no objective of its own |
+| 112 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 112 | taken_invasion_party[0] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 112 | taken_invasion_party[1] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 112 | taken_invasion_party[2] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 112 | taken_invasion_party[3] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 112 | taken_invasion_party[4] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 | 112 | pf_quest_house_of_wolves | 5 | no objective of its own |
 | 144 | pf_event_countdown_dropship[0] | 11 | a public event: written, in the bundle's own script (events.mjs) |
 | 144 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 144 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 144 | pf_event_skirmish[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
-| 144 | mini_taken_invasion_core | 1 | no objective of its own |
-| 144 | taken_invasion_party[0] | 3 | no objective of its own |
-| 144 | taken_invasion_party[1] | 3 | no objective of its own |
-| 144 | taken_invasion_party[2] | 3 | no objective of its own |
-| 144 | taken_invasion_party[3] | 3 | no objective of its own |
+| 144 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 144 | taken_invasion_party[0] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 144 | taken_invasion_party[1] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 144 | taken_invasion_party[2] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 144 | taken_invasion_party[3] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 | 192 | pf_encounter_simple_patrols_vip | 1 | patrol mission target |
 | 192 | pf_event_countdown_dropship_only[0] | 11 | a public event: written, in the bundle's own script (events.mjs) |
 | 192 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 192 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
-| 192 | mini_taken_invasion_core | 1 | no objective of its own |
-| 192 | taken_invasion_party[0] | 4 | no objective of its own |
-| 192 | taken_invasion_party[1] | 4 | no objective of its own |
-| 192 | taken_invasion_party[2] | 4 | no objective of its own |
-| 192 | taken_invasion_party[3] | 4 | no objective of its own |
+| 192 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 192 | taken_invasion_party[0] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 192 | taken_invasion_party[1] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 192 | taken_invasion_party[2] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 192 | taken_invasion_party[3] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 | 208 | bl_valley_taken_base | 1 | public event (blight, ring of blood) |
 | 208 | scp_simple_strike_anchor | 1 | strike |
 | 208 | scp_simple_strike_back | 1 | strike |
 | 208 | scp_simple_strike_left | 2 | strike |
 | 208 | scp_simple_strike_mid | 1 | strike |
 | 208 | scp_simple_strike_right | 1 | strike |
-| 208 | mini_taken_invasion_core | 1 | no objective of its own |
-| 208 | taken_invasion_party[0] | 4 | no objective of its own |
-| 208 | taken_invasion_party[1] | 4 | no objective of its own |
-| 208 | taken_invasion_party[2] | 4 | no objective of its own |
-| 208 | taken_invasion_party[3] | 4 | no objective of its own |
+| 208 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 208 | taken_invasion_party[0] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 208 | taken_invasion_party[1] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 208 | taken_invasion_party[2] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 208 | taken_invasion_party[3] | 4 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 
 Checked offline (`tools/script-host/test/ambient_cosmo.test.mjs`) and seen in the game on 24 December 2026, by one player on This PC
 ([notes](../../../../notes/ps4-56578-patrol-enemies-2026-12-24.md)).

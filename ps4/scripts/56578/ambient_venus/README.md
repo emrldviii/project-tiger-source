@@ -48,22 +48,22 @@ the written groups (dropships), and:
 | 32 | pf_event_vex_block[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 32 | pf_event_vex_block[1] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 32 | pf_event_vex_block[2] | 14 | a public event: written, in the bundle's own script (events.mjs) |
-| 32 | mini_taken_invasion_core | 1 | no objective of its own |
-| 32 | taken_invasion_party[0] | 3 | no objective of its own |
-| 32 | taken_invasion_party[1] | 3 | no objective of its own |
-| 32 | taken_invasion_party[2] | 3 | no objective of its own |
-| 32 | taken_invasion_party[3] | 3 | no objective of its own |
+| 32 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 32 | taken_invasion_party[0] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 32 | taken_invasion_party[1] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 32 | taken_invasion_party[2] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 32 | taken_invasion_party[3] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 | 32 | bridge_encounter_wave_1 | 7 | no objective of its own |
 | 32 | bridge_encounter_wave_2 | 5 | no objective of its own |
 | 32 | bridge_rear_spawner | 1 | no objective of its own |
 | 72 | pf_event_dropship_multipoint_fallen[0] | 4 | a public event: written, in the bundle's own script (events.mjs) |
 | 72 | pf_event_pike_gang[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 72 | pf_event_tank_drop[0] | 6 | a public event: written, in the bundle's own script (events.mjs) |
-| 72 | mini_taken_invasion_core | 1 | no objective of its own |
-| 72 | taken_invasion_party[0] | 3 | no objective of its own |
-| 72 | taken_invasion_party[1] | 3 | no objective of its own |
-| 72 | taken_invasion_party[2] | 3 | no objective of its own |
-| 72 | taken_invasion_party[3] | 3 | no objective of its own |
+| 72 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 72 | taken_invasion_party[0] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 72 | taken_invasion_party[1] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 72 | taken_invasion_party[2] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 72 | taken_invasion_party[3] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 | 80 | vex_dropship_m2_cyclops | 2 | mission |
 | 80 | vex_dropship_m2_fourth_wave | 2 | mission |
 | 80 | vex_dropship_m2_second_wave | 2 | mission |
@@ -71,22 +71,22 @@ the written groups (dropships), and:
 | 80 | pf_event_vex_block[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 80 | pf_event_vex_block[1] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 80 | pf_event_vex_block[2] | 14 | a public event: written, in the bundle's own script (events.mjs) |
-| 80 | mini_taken_invasion_core | 1 | no objective of its own |
-| 80 | taken_invasion_party[0] | 3 | no objective of its own |
-| 80 | taken_invasion_party[1] | 3 | no objective of its own |
-| 80 | taken_invasion_party[2] | 3 | no objective of its own |
-| 80 | taken_invasion_party[3] | 3 | no objective of its own |
+| 80 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 80 | taken_invasion_party[0] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 80 | taken_invasion_party[1] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 80 | taken_invasion_party[2] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 80 | taken_invasion_party[3] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 | 104 | vex_mega_warpgate | 1 | no objective of its own |
 | 120 | pf_event_skirmish[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
-| 120 | mini_taken_invasion_core | 1 | no objective of its own |
-| 120 | taken_invasion_party[0] | 3 | no objective of its own |
-| 120 | taken_invasion_party[1] | 3 | no objective of its own |
-| 120 | taken_invasion_party[2] | 3 | no objective of its own |
-| 160 | mini_taken_invasion_core | 1 | no objective of its own |
-| 160 | taken_invasion_party[0] | 3 | no objective of its own |
-| 160 | taken_invasion_party[1] | 3 | no objective of its own |
-| 160 | taken_invasion_party[2] | 3 | no objective of its own |
-| 160 | taken_invasion_party[3] | 3 | no objective of its own |
+| 120 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 120 | taken_invasion_party[0] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 120 | taken_invasion_party[1] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 120 | taken_invasion_party[2] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 160 | mini_taken_invasion_core | 1 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 160 | taken_invasion_party[0] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 160 | taken_invasion_party[1] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 160 | taken_invasion_party[2] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
+| 160 | taken_invasion_party[3] | 3 | the Taken's invasion: written, in the bundle's own script (invasions.mjs) |
 
 Checked offline (`tools/script-host/test/ambient_cosmo.test.mjs`) and seen in the game on 24 December 2026, by one player on This PC
 ([notes](../../../../notes/ps4-56578-patrol-enemies-2026-12-24.md)).

@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: Copyright 2026 Destiny 1 Preservation Project
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# es\ambient_mars\ambient_mars_taken_party_1.esu
+#
+# A party of the Taken (rows <name>.*): small ones, who come again as long as its Lieutenant is
+# not slain, and the Lieutenant with a tough one. Content: the squads, the five spots, where they
+# fight, and the name of each spot's place in every squad. Generated
+# (tools/script-host/tools/story-gen/invasions.mjs). Row: the names. The order of things is ours.
+# Not Bungie's script.
+
+squad lieutenant_squad
+static_array<squad, 1> fodder_squad
+squad tough_squad
+object taken_area_fx_object
+static_array<ambient_mars_taken_spot, 5> taken_invasion_spawn
+bool on = false
+bool called = false  # its Lieutenant is to come
+bool out = false  # he came
+int turn = 0
+
+def arm():
+    taken_area_fx_object.create()
+    taken_area_fx_object.set_device_position(0)
+    for sq in [fodder_squad[0], lieutenant_squad, tough_squad]:
+        sq.set_firing_areas(sq)  # without it they stand where they came in
+    sc_small_ones.wake()
+    sc_lieutenant.wake()
+
+def darken(position):
+    taken_area_fx_object.set_device_position(position)
+
+def begins(first):
+    turn = first
+    on = true
+
+def calls_lieutenant():
+    called = true
+
+def is_slain():
+    return out and lieutenant_squad.count_lost() > 0
+
+# The `nth` spot from the one whose turn it is, and the name of its place.
+def spot(nth):
+    return (turn + nth) % 5
+
+def place_of(nth):
+    places = ["0x353AC951", "0x353AC950", "0x353AC953", "0x353AC952", "0x353AC955"]
+    return places[spot(nth)]
+
+script sc_small_ones():
+    while true:
+        sleep_until(on)
+        while on and not is_slain():
+            taken_invasion_spawn[spot(0)].forms()
+            sleep(2)
+            fodder_squad[0].place_at(place_of(0), 4)
+            sleep(1)
+            taken_invasion_spawn[spot(0)].is_gone()
+            sleep_until(not on or is_slain() or fodder_squad[0].count_lost() >= 4)
+            sleep_until_timeout(not on, 10)
+            turn = turn + 1
+        sleep_until(not on)
+
+script sc_lieutenant():
+    while true:
+        sleep_until(called)
+        taken_invasion_spawn[spot(3)].forms()
+        taken_invasion_spawn[spot(4)].forms()
+        his = place_of(3)
+        its = place_of(4)
+        orbs = [spot(3), spot(4)]
+        sleep(2)
+        lieutenant_squad.place_at(his, 1)
+        out = true
+        tough_squad.place_at(its, 1)
+        sleep(1)
+        for orb in orbs:
+            taken_invasion_spawn[orb].is_gone()
+        sleep_until(not called)
+
+# Whoever is left fades away.
+def ends():
+    on = false
+    called = false
+    out = false
+    for sq in [fodder_squad[0], lieutenant_squad, tough_squad]:
+        if not sq.held_down(1):
+            sq.activate_temperament("temper_despawn")
+
+def is_over():
+    for sq in [fodder_squad[0], lieutenant_squad, tough_squad]:
+        sq.remove()
+        sq.deactivate_temperament("temper_despawn")

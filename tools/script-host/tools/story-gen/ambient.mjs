@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { fnv1 } from "../strike-gen/h.mjs";
 import { HDR, OUT, World, comment } from "../strike-gen/lib.mjs";
 import { FADES, FADING, eventBundles, eventFiles, isWritten } from "./events.mjs";
+import { invasionFiles, isInvasion } from "./invasions.mjs";
 
 export const WAIT = 20; // open value (ours): seconds to wait for a player before placing anyway
 export const STAY = 5; // open value (ours): so many squads, about a dozen enemies, stay where a public event is on
@@ -305,7 +306,7 @@ function unlisted(world, bundles) {
 function readme(world, place, bundles) {
   const count = (b) => b.groups.reduce((n, g) => n + g.squads, 0);
   const row = (b) => `| ${b.regions.join(", ")} | \`0x${b.hex}\` | ${b.groups.map((g) => `${g.name} ${g.squads}`).join(", ")} | ${count(b)} | ${b.beacons} |`;
-  const out = bundles.flatMap((b) => b.excluded.map((x) => `| ${b.regions.join(", ")} | ${x.name} | ${x.squads} | ${isWritten(world, b.hex, x.name) ? "a public event: written, in the bundle's own script (events.mjs)" : x.why} |`));
+  const out = bundles.flatMap((b) => b.excluded.map((x) => `| ${b.regions.join(", ")} | ${x.name} | ${x.squads} | ${isWritten(world, b.hex, x.name) ? "a public event: written, in the bundle's own script (events.mjs)" : isInvasion(world, b.hex, x.name) ? "the Taken's invasion: written, in the bundle's own script (invasions.mjs)" : x.why} |`));
   const loose = bundles.reduce((n, b) => n + b.loose, 0);
   const others = bundles.reduce((n, b) => n + b.groups.reduce((m, g) => m + g.others, 0), 0);
   const all = bundles.flatMap((b) => b.groups);
@@ -386,7 +387,7 @@ export function ambient() {
     put(path.join(root, `${world}.es`), rootText(world, place));
     const regionsOf = (hex) => bundles.find((b) => b.hex === hex).regions;
     const patrolOf = (hex) => bundles.filter((b) => b.groups.length && shares([hex], b.regions)).map((b) => b.hex);
-    for (const [file, text] of eventFiles(world, place, regionsOf, patrolOf)) put(path.join(root, file), text);
+    for (const [file, text] of [...eventFiles(world, place, regionsOf, patrolOf), ...invasionFiles(world, place, regionsOf)]) put(path.join(root, file), text);
     put(path.join(base, "README.md"), readme(world, place, bundles));
     const groups = bundles.flatMap((b) => b.groups);
     stats[world] = {

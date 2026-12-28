@@ -14,6 +14,7 @@ import { IncidentTable } from "../src/incidents.mjs";
 import { ScriptSet, synthesiseLifetimeBinders } from "../src/scripts.mjs";
 import { ActivitySession, bundlesPathFor, readBundlesFile } from "../src/session.mjs";
 import { CREWS, DEFEND, DEPLOY, DRILLS, FIGHTERS, FADING, HOLD, HEADED, HOLDERS, HUNT, LOSES, MEET, PARTS, PIKE_SAYS, PIKE_WAYS, PIKES, ROAMS, SACRIFICES, SKIRMISHES, SAYS, STAGES, STOP, TARGETS, TIME, WALKERS, WARSATS } from "../tools/story-gen/events.mjs";
+import { INVASIONS, LASTS, SAYS as SAID, SMALL } from "../tools/story-gen/invasions.mjs";
 import { AMBIENT_WORLDS, APART, RETURN, WAIT, beaconsOf, groupsOf } from "../tools/story-gen/ambient.mjs";
 
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../ps4/scripts/56578");
@@ -279,6 +280,59 @@ for (const world of Object.keys(PIKE_WAYS)) {
       const round = Array.from({ length: stops }, (_, i) => way[i % places]);
       assert.deepEqual(went, shot || round.at(-1) === way[last] ? round : [...round, way[last]], `${hex}: its way`);
       assert.equal(bodies, shot ? PIKES : 0, `${hex}: whoever is left is taken away; the Pikes of those who were shot stay`);
+    }
+  });
+}
+
+for (const world of Object.keys(INVASIONS)) {
+  it(`${world}: the Taken come out of their orbs, and a zealot when the Lieutenants are slain in time`, { skip: skipFor(world) }, async () => {
+    const bs = await loadBullshcript();
+    const bundles = readBundlesFile(bundlesPathFor(world));
+    const { scripts } = synthesiseLifetimeBinders(ScriptSet.fromDir(bs.api, resolve(SCRIPTS, world)), bundles);
+    for (const [hex, [parties, small, spots]] of Object.entries(INVASIONS[world])) for (const slain of [true, false]) {
+      const bundle = parseInt(hex, 16);
+      const rows = bundles.bundles.find((b) => b.bundle >>> 0 === bundle).rows;
+      const count = (re) => rows.filter((r) => re.test(r.name)).length;
+      assert.deepEqual([count(/^taken_invasion_party\[\d\]\.lieutenant_squad$/), count(/spawn_navpoints/)], [parties, spots], hex);
+      const nameOf = (item) => rows.find((r) => r.typeId === item.typeId && r.typeIndex === item.typeIndex).name;
+      const { messages, session } = await run(world, bs, bundles, scripts, bundle);
+      assert.deepEqual(messages.find((m) => m.type === "ready").unresolved, [], hex);
+      const [lines, came, orbs, left, falls] = [[], [], new Map(), new Map(), []];
+      for (let now = 1; now < (2 * LASTS + 40) * session.tickHz; now++) {
+        const say = now === 300 ? [{ type: "public_event", name: "mini_taken_invasion_core" }] : [];
+        for (const f of falls.filter((f) => f.at === now)) say.push({ type: "squad_alive", type_index: f.squad, count: 0 }, { type: "squad_lost", type_index: f.squad, count: f.bodies });
+        const said = [...say.flatMap((m) => session.handle({ bundle, ...m })), ...session.handle({ now, type: "tick" })];
+        lines.push(...said.filter((m) => m.type === "announce").map((m) => m.name_hash));
+        for (const { item, kind, state } of said.filter((m) => m.type === "rows").flatMap((m) => m.changes)) {
+          if (item.bundle >>> 0 !== bundle) continue;
+          assert.notEqual(kind, "playerObjective", hex);
+          if (kind === "sequence") orbs.set(nameOf(item), state.playing ? nameOf(state.target) : undefined);
+          if (kind !== "squad") continue;
+          const name = nameOf(item);
+          left.set(name, state.bodies ?? 0);
+          if (!(state.bodies > 0) || state.placedAt !== now) continue;
+          if (!came.some((c) => c.name === name && c.at === now)) {
+            const fights = nameOf(state.firingAreas); // the zealot's: those of the party he stands at
+            assert.match(fights, /^taken_invasion_party\[\d\]\._firing_area_set$/, `${hex}: ${name}`);
+            if (name.startsWith("taken")) assert.equal(fights.split(".")[0], name.split(".")[0], hex);
+            else assert.equal(state.spawnPoint, 0x353ac961 ^ (0x30 + Number(fights.match(/\d/)[0])), hex);
+            came.push({ at: now, bodies: state.bodies, name, orbs: [...orbs.values()].filter(Boolean), point: state.spawnPoint });
+            session.handle({ bundle, type: "squad_alive", type_index: item.typeIndex, count: state.bodies });
+            if (slain || !name.includes("lieutenant")) falls.push({ at: now + 50, bodies: state.bodies, squad: item.typeIndex });
+          }
+        }
+      }
+      const three = ["lieutenant", ...(slain ? ["slain"] : [])];
+      assert.deepEqual(lines, ["begins", ...three, ...three, ...three, ...(slain ? ["zealot", "won"] : ["ends"])].map((l) => Number(SAID[l])), hex);
+      for (const c of came) {
+        const spot = 0x353ac961 ^ 0x30 ^ c.point; // the names of a squad's places differ in their last letter alone
+        const orb = c.name.startsWith("mini") ? `mini_taken_invasion_core.spawn_navpoints[${spot}]` : `${c.name.split(".")[0]}.taken_invasion_spawn[${spot}]._navpoint`;
+        assert.ok(c.orbs.includes(orb), `${hex}: ${c.name} out of ${orb}, there are ${c.orbs}`);
+        assert.equal(c.bodies, c.name.includes("fodder") ? SMALL[small - 1] : 1, `${hex}: ${c.name}`);
+      }
+      assert.equal(new Set(came.filter((c) => /party.*lieutenant/.test(c.name)).map((c) => c.name)).size, 3, hex);
+      assert.equal(came.filter((c) => c.name.startsWith("mini")).length, slain ? 1 : 0, hex);
+      assert.deepEqual([...left.values()].filter((n) => n > 0), [], `${hex}: nobody is left`);
     }
   });
 }

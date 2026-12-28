@@ -821,6 +821,105 @@ script sc_area():
         self.assertEqual({n for _, n, _ in squad}, {3})
         self.assertEqual([n for n, _ in self.pikes([5, 30])[0]][3:], [away], 'one is left')
 
+    def taken(self, slay, times=1):
+        """ambient_mars's own invasion of the Taken on made-up rows: 4 parties with two squads of small ones each. `slay(name, seconds)`: how
+        long after he came a Lieutenant or the zealot falls (None: he does not); the small ones fall 5 s after they came. The lines, who came
+        (second, squad, bodies, the name of the spot's place, the orb that stood then), the darkness and what each squad was told last."""
+        world, bundle = 'ambient_made_up', 0x1234
+        party = [('lieutenant_squad', 1), ('fodder_squad[0]', 1), ('fodder_squad[1]', 1), ('tough_squad', 1), ('taken_area_fx_object', 4), ('_firing_area_set', 42),
+                 *((f'taken_invasion_spawn[{i}].{n}', k) for i in range(5) for n, k in (('_sequence', 5), ('_navpoint', 44)))]
+        names = [*((f'taken_invasion_party[{p}].{n}', k) for p in range(4) for n, k in party),
+                 *((f'mini_taken_invasion_core.{n}', k) for n, k in (('lieutenant_squad', 1), ('_sequence', 5), ('taken_area_fx_object', 4))),
+                 *((f'mini_taken_invasion_core.spawn_navpoints[{i}]', 44) for i in range(6))]
+        rows = [{'name': n, 'typeId': k, 'typeIndex': i} for i, (n, k) in enumerate(names)]
+        said = []
+        rt = Runtime(said.append, lambda line: None)
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            es = t / world / 'es' / world
+            (es / world).mkdir(parents=True)
+            own = REPO / 'ps4/scripts/56578/ambient_mars/es/ambient_mars'
+            for f in own.glob('*_taken_*.esu'):
+                (es / f.name).write_bytes(f.read_bytes())
+            text = (own / 'ambient_mars' / 'bundle_efd4fbad.es').read_text(encoding='utf-8')
+            (es / world / 'area.es').write_text(text.replace('0xefd4fbad', f'{bundle:#x}'), encoding='utf-8')
+            (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
+            (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
+            for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
+                      {'type': 'active_bundles', 'bundles': [bundle]}, {'type': 'start'}):
+                rt.handle(m, [t / world])
+        lines, came, dark, last, orbs, falls = [], [], [], {}, {}, []
+        for now in range(1, 4500 * times):
+            if now % 4500 == 1:
+                rt.handle({'type': 'public_event', 'name': 'mini_taken_invasion_core'}, [])
+            for at, index, count in falls:
+                if at == now:
+                    rt.handle({'type': 'squad_alive', 'bundle': bundle, 'type_index': index, 'count': 0}, [])
+                    rt.handle({'type': 'squad_lost', 'bundle': bundle, 'type_index': index, 'count': count}, [])
+            rt.handle({'type': 'tick', 'now': now}, [])
+            changes = [c for m in said if m['type'] == 'rows' for c in m['changes']]
+            for c in changes:
+                name, kind, state = names[c['item']['typeIndex']][0], c['kind'], c['state']
+                if kind == 'sequence':
+                    orbs[name] = names[state['target']['typeIndex']][0] if state.get('playing') else None
+                elif kind == 'object' and name.startswith('mini') and state.get('device'):
+                    dark.append((now // 10, state['device']['position']))
+                elif kind == 'squad':
+                    if state.get('bodies'):
+                        self.assertRegex(names[state['firingAreas']['typeIndex']][0], r'^taken_invasion_party\[\d\]\._firing_area_set$')
+                        if name.startswith('taken'):
+                            self.assertEqual(names[state['firingAreas']['typeIndex']][0].split('.')[0], name.split('.')[0], 'its own party\'s')
+                    if state.get('bodies') and state['placedAt'] == now and (not came or came[-1][:2] != (now // 10, name)):
+                        came.append((now // 10, name, state['bodies'], state['spawnPoint'], sorted(o for o in orbs.values() if o)))
+                        after = 5 if 'fodder' in name else 8 if 'tough' in name else slay(name, now // 10)
+                        rt.handle({'type': 'squad_alive', 'bundle': bundle, 'type_index': c['item']['typeIndex'], 'count': state['bodies']}, [])
+                        if after is not None:
+                            falls.append((now + 10 * after, c['item']['typeIndex'], state['bodies']))
+                    last[name] = (state.get('bodies', 0), fnv1('temper_despawn') in state.get('temperaments', []))
+            lines += [(m['name_hash'], now // 10) for m in said if m['type'] == 'announce']
+            self.assertEqual([m for m in said if m['type'] == 'error' or 'missing' in m], [])
+            said.clear()
+        return lines, came, dark, last
+
+    def test_the_taken_leave_when_their_lieutenants_stand_too_long(self):
+        begins, lieutenant, slain, ends = 0x156F21DC, 0x5000E1BE, 0x717FC4BA, 0x23AECBA0
+        lines, came, dark, last = self.taken(lambda name, at: 20 if at < 60 else None)
+        self.assertEqual([n for n, _ in lines], [begins, lieutenant, slain, lieutenant, lieutenant, ends])
+        self.assertEqual([at - lines[0][1] for n, at in lines if n != slain], [0, 30, 60, 90, 177])
+        self.assertEqual([p for _, p in dark], [0, 0.4, 0.6, 0])
+        his = [c for c in came if 'lieutenant' in c[1]]
+        self.assertEqual(len({c[1] for c in his}), 3, 'three parties, one each')
+        points = [0x353AC951, 0x353AC950, 0x353AC953, 0x353AC952, 0x353AC955]
+        for at, name, bodies, point, orbs in came:
+            self.assertIn(f"{name.split('.')[0]}.taken_invasion_spawn[{points.index(point)}]._navpoint", orbs, f'{name} at {at} s: out of his orb')
+            self.assertEqual(bodies, 2 if 'fodder' in name else 1)
+        of = {c[1].split('.')[0] for c in came}
+        self.assertEqual(of, {c[1].split('.')[0] for c in his}, 'the fourth party stays away')
+        first = his[0][1].split('.')[0]
+        self.assertGreater(sum(c[1].startswith(first) and 'fodder' in c[1] for c in came), 2, 'the small ones come again')
+        self.assertLess(max(c[0] for c in came if c[1].startswith(first)), his[0][0] + 24, 'until their Lieutenant is slain')
+        self.assertGreater(len({c[3] for c in came if 'fodder_squad[0]' in c[1]}), 3, 'here and there')
+        self.assertEqual({n for n, _ in last.values()}, {0}, 'and nobody is left')
+
+    def test_a_zealot_comes_when_the_lieutenants_are_slain_in_time(self):
+        zealot, won, lost = 0x371DA691, 0xF8EB6CF2, 0x8EB2AABE
+        middle = 'mini_taken_invasion_core.lieutenant_squad'
+        for stands, line in ((40, won), (None, lost)):
+            lines, came, dark, last = self.taken(lambda name, at: stands if name == middle else 15)
+            self.assertEqual([n for n, _ in lines][-3:], [0x717FC4BA, zealot, line])
+            self.assertEqual([p for _, p in dark], [0, 0.4, 0.6, 0.9, 0])
+            at, name, bodies, point, orbs = next(c for c in came if c[1] == middle)
+            party = int([c for c in came if 'lieutenant' in c[1] and c[1] != middle][-1][1].split('[')[1][0])
+            self.assertEqual((bodies, point, orbs), (1, 0x353AC961 ^ (0x30 + party), [f'mini_taken_invasion_core.spawn_navpoints[{party}]']), 'where the last Lieutenant stood')
+            self.assertEqual(lines[-1][1] - at, 40 if stands else 177 + 1)
+            self.assertEqual(max(c[0] for c in came), at, 'nobody else comes any more')
+            self.assertEqual({n for n, _ in last.values()}, {0})
+        # And again later, with nothing left over from the first time.
+        lines, *_ = self.taken(lambda name, at: 15, times=2)
+        self.assertEqual(len(lines), 18)
+        self.assertEqual([n for n, _ in lines[:9]], [n for n, _ in lines[9:]])
+        self.assertEqual([at - lines[0][1] for _, at in lines[:9]], [at - lines[9][1] for _, at in lines[9:]])
+
     def sacrifices(self, let_through, came=True):
         """ambient_venus's own Vex event on made-up rows: its objective, the lines that were said and each squad a cloud let out, as [second,
         squad, bodies, its task, the point the cloud stood at]. The first `let_through` of those on their way to the conflux give themselves

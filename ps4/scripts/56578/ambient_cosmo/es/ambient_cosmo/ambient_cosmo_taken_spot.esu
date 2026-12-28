@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright 2026 Destiny 1 Preservation Project
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# es\ambient_cosmo\ambient_cosmo_taken_spot.esu
+#
+# A spot where an orb of darkness can form (rows <party>.taken_invasion_spawn[..].*). Generated
+# (tools/script-host/tools/story-gen/invasions.mjs). Row: the names. The order of things is ours.
+# Not Bungie's script.
+
+sequence _sequence
+nav_point _navpoint
+
+def forms():
+    _sequence.start(_navpoint)
+
+def is_gone():
+    _sequence.stop()
