@@ -13,7 +13,7 @@ import { findBullshcript, loadBullshcript } from "../src/bullshcript.mjs";
 import { IncidentTable } from "../src/incidents.mjs";
 import { ScriptSet, synthesiseLifetimeBinders } from "../src/scripts.mjs";
 import { ActivitySession, bundlesPathFor, readBundlesFile } from "../src/session.mjs";
-import { CREWS, DEFEND, DEPLOY, DRILLS, FIRST, HOLD, HUNT, LOSES, MEET, SACRIFICES, TARGETS, TIME, WALKERS, WARSATS } from "../tools/story-gen/events.mjs";
+import { CREWS, DEFEND, DEPLOY, DRILLS, HOLD, HUNT, LOSES, MEET, SACRIFICES, TARGETS, TIME, WALKERS, WARSATS } from "../tools/story-gen/events.mjs";
 import { AMBIENT_WORLDS, APART, RETURN, WAIT, beaconsOf, groupsOf } from "../tools/story-gen/ambient.mjs";
 
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../ps4/scripts/56578");
@@ -148,7 +148,7 @@ it("a Skiff flies in, lets its squad out, flies off and is taken away, and comes
 
 // An area's first event: the Warsat where it has one, else the extraction crews, else the Walker, else the target, else the Vex.
 for (const world of new Set([DRILLS, WARSATS, WALKERS, TARGETS, SACRIFICES].flatMap(Object.keys))) {
-  it(`${world}: its public events come after the first wait, and done in time they are worth gold`, { skip: skipFor(world) }, async (t) => {
+  it(`${world}: its public events come when the host says so, and done in time they are worth gold`, { skip: skipFor(world) }, async (t) => {
     const before = SHIPS_ON.map((k) => [k, process.env[k]]);
     t.after(() => before.forEach(([k, v]) => (v === undefined ? delete process.env[k] : (process.env[k] = v))));
     for (const k of SHIPS_ON) process.env[k] = "1";
@@ -219,12 +219,15 @@ for (const world of new Set([DRILLS, WARSATS, WALKERS, TARGETS, SACRIFICES].flat
           else if (kind === "squad" && state.spawnMode === 3) for (const [s, count] of [[3, 3], [40, 0]]) later(s, { type: "squad_alive", ...at, count });
         }
       };
-      while (now < (FIRST + MEET + 400) * session.tickHz && !(objective.length && objective.at(-1).state === 0)) {
+      const due = 30; // the host's word: the first of its kind
+      const kind = warsat ? WARSATS[world][hex][0].prefab : crews ? "pf_event_dropship_multipoint_fallen" : walker ? "pf_event_tank_drop" : vex ? "pf_event_vex_block" : "pf_event_patrol";
+      answers.push([due * session.tickHz, { type: "public_event", name: `${kind}[0]` }]);
+      while (now < (due + MEET + 400) * session.tickHz && !(objective.length && objective.at(-1).state === 0)) {
         now++;
         for (const [, m] of answers.filter(([at]) => at === now)) look(session.handle(m));
         look(session.handle({ now, type: "tick" }));
       }
-      assert.ok(objective[0].state === 1 && Math.abs(objective[0].now - FIRST) < 1, `${hex}: announced at ${objective[0].now} s`);
+      assert.ok(objective[0].state === 1 && objective[0].now >= due && objective[0].now <= due + 1, `${hex}: announced at ${objective[0].now} s`);
       const clocks = objective.filter((o) => o.countdown?.running).map((o) => o.countdown.duration);
       assert.deepEqual([...new Set(clocks)], warsat ? [DEPLOY, DEFEND] : walker ? [TIME] : crews ? [MEET, CREWS[0]] : vex ? [MEET, HOLD] : [HUNT], hex);
       if (walker) assert.deepEqual(seat, ["sq_tank__tank", null], `${hex}: its Skiff brings it and lets go of it`);

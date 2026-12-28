@@ -195,7 +195,15 @@ script sc_area():
         self.assertEqual(seen[1700], seen[400], 'nobody comes back while it is on')
         self.assertEqual(seen[1900], set(groups), 'and all of them after it')
 
-    def event(self, crews, player=True, wait='5'):
+    @staticmethod
+    def first_of(prefab, text):
+        """An event bundle's script with the first event of `prefab` alone, for a made-up area that has no other."""
+        text = re.sub(r'        if (\w+\[\d\])\..*\n(?: {12}.*\n)+', lambda m: m[0] if m[1] == f'{prefab}[0]' else '', text)
+        others = '|'.join(set(re.findall(r'^static_array<\w+, \d> (\w+)', text, flags=re.M)) - {prefab}) or '(?!)'
+        text = re.sub(rf'.*\b(?:{others})\b.*\n(?: +event\.arm\(\)\n)?', '', text)
+        return re.sub(rf'(static_array<\w+, )\d(> {prefab}\b)', r'\g<1>1\2', text)
+
+    def event(self, crews, player=True):
         """ambient_cosmo's own extraction crews on made-up rows: what the event's objective was told, the lines that were said and the
         objects that went, when a player beats `crews` of them. The game answers the ship's orders and drops at once."""
         world, bundle, prefab = 'ambient_made_up', 0x1234, 'pf_event_dropship_multipoint_fallen'
@@ -211,15 +219,15 @@ script sc_area():
         named = {i: n.split('.', 1)[-1] for i, (n, _) in enumerate(names)}
         said, now, due, beaten = [], 0, [], 0
         rt = Runtime(said.append, lambda line: None)
-        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, D1_SCRIPTHOST_EVENT_WAIT=wait):
+        with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             es = t / world / 'es' / world
             (es / world).mkdir(parents=True)
             own = REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo'
             for f in own.glob('*_event_crews_*.esu'):
                 (es / f.name).write_bytes(f.read_bytes())
-            text = (own / 'ambient_cosmo' / 'bundle_ed3c5b0a.es').read_text(encoding='utf-8')
-            (es / world / 'area.es').write_text(text.replace('0xed3c5b0a', f'{bundle:#x}').replace('crews_3, 2>', 'crews_3, 1>'), encoding='utf-8')
+            text = self.first_of(prefab, (own / 'ambient_cosmo' / 'bundle_ed3c5b0a.es').read_text(encoding='utf-8'))
+            (es / world / 'area.es').write_text(text.replace('0xed3c5b0a', f'{bundle:#x}'), encoding='utf-8')
             (es / world / 'bundle_d7f68da0.es').write_text(self.PATROL, encoding='utf-8')
             (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
             (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
@@ -227,7 +235,7 @@ script sc_area():
             (t / f'{world}.orders.json').write_text(json.dumps(
                 {str(bundle): [{'name': r['name'], 'typeIndex': r['typeIndex'], 'tasks': tasks} for r in rows if r['typeId'] == 3]}), encoding='utf-8')
             for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
-                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}):
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}, {'type': 'public_event', 'name': f'{prefab}[0]'}):
                 rt.handle(m, [t / world])
         objective, lines, gone, self.orders, self.moves = [], [], [], [], {}
         end = 4000
@@ -273,7 +281,7 @@ script sc_area():
     def test_the_extraction_crews_are_beaten_one_after_the_other_against_a_clock(self):
         objective, lines, gone = self.event(3)
         self.assertEqual([o['state'] for o in objective if o['state'] != 2][-2:], [3, 0], 'done, then off the screen')
-        self.assertEqual((objective[0]['now'], objective[0]['state']), (50, 1), 'announced after the wait')
+        self.assertEqual((objective[0]['now'], objective[0]['state']), (10, 1), 'announced as the host says so')
         done = objective[-2]
         self.assertEqual((done['tier'], done['progress']), (3, {'current': 3, 'total': 3}))
         clocks = [o['countdown']['duration'] for o in objective if o.get('countdown', {}).get('running')]
@@ -306,12 +314,6 @@ script sc_area():
                'drop_3': ('ambient_mars', '9f5429a5', '75179c09', 'pf_event_countdown_dropship'),
                'drop_one': ('ambient_moon', '9f5429a5', '75179c09', 'pf_event_countdown_dropship')}
 
-    @staticmethod
-    def without_targets(text):
-        """An event bundle's script without the target's events, for a made-up area that has none."""
-        text = re.sub(r' +bundle_\w+\.make_room\(\)\n +pf_event_patrol\[\d\]\.run\(\)\n +sleep\(\d+\)\n +bundle_\w+\.event_is_over\(\)\n +sleep\(next_event\)\n', '', text)
-        return re.sub(r'.*pf_event_patrol.*\n(?: +event\.arm\(\)\n)?', '', text)
-
     def warsat(self, inside, deploys=True, full=None, kind='2factions'):
         """A Warsat of ours (the one two factions fight over, or one of WARSATS) on made-up rows: its objective, the lines that were said, what
         its Warsat was told and each wave's bodies, when `inside(seconds)` players are in the circle that long after the Ghost went out and the game says after `full` seconds that the bar is."""
@@ -332,7 +334,7 @@ script sc_area():
         orders = 'obj_event' if two else 'obj_event_enemy_enter'
         said, now, due, out = [], 0, [], None
         rt = Runtime(said.append, lambda line: None)
-        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, D1_SCRIPTHOST_EVENT_WAIT='5'):
+        with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             es = t / world / 'es' / world
             (es / world).mkdir(parents=True)
@@ -341,7 +343,7 @@ script sc_area():
             for f in own.glob('*_event_warsat_*.esu'):
                 (es / f.name).write_bytes(f.read_bytes())
             home = 'ambient_mars' if kind == 'drop_one' else area
-            text = self.without_targets((scripts / home / 'es' / home / home / f'bundle_{events}.es').read_text(encoding='utf-8'))
+            text = self.first_of(prefab, (scripts / home / 'es' / home / home / f'bundle_{events}.es').read_text(encoding='utf-8'))
             if kind == 'drop_one':      # its own area has the crews as well: it takes the place of the one on Mars, with a way for each of its ships
                 point = f'{prefab}[0].pf_point'
                 ways = ''.join(f'    {point}[{n}].comes_from({point}[{n}].cps_dropship_point_enter, 0, {turns})\n' for n, turns in ((1, 'false'), (2, 'true')))
@@ -357,7 +359,7 @@ script sc_area():
                 {str(bundle): [{'name': rows[at[orders]]['name'], 'typeIndex': at[orders], 'tasks': tasks}]}), encoding='utf-8')
             (t / f'{world}.ids.json').write_text(json.dumps({f'{ghost:#x}': [[bundle, at['o_event_countdown_ghost']]]}), encoding='utf-8')
             for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
-                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}):
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}, {'type': 'public_event', 'name': f'{prefab}[0]'}):
                 rt.handle(m, [t / world])
         objective, lines, moves, waves, end = [], [], [], [], 6000
         self.squads, self.on_foot, came = [], [], set()
@@ -490,16 +492,15 @@ script sc_area():
         at = {n: i for i, (n, _) in enumerate(names)}
         said, now, due = [], 0, []
         rt = Runtime(said.append, lambda line: None)
-        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, D1_SCRIPTHOST_EVENT_WAIT='5'):
+        with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             es = t / world / 'es' / world
             (es / world).mkdir(parents=True)
             own = REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo'
             for f in (*own.glob('*_event_walker*.esu'), own / 'ambient_cosmo_event_crews_skiff.esu'):
                 (es / f.name).write_bytes(f.read_bytes())
-            text = (own / 'ambient_cosmo' / 'bundle_7c2845cf.es').read_text(encoding='utf-8')
-            text = re.sub(r' +sleep\(next_event\)\n +bundle_\w+\.make_room\(\)\n +pf_event_tank_drop\[[12]\]\.run\(\)\n +sleep\(\d+\)\n +bundle_\w+\.event_is_over\(\)\n', '', text)
-            (es / world / 'area.es').write_text(text.replace('0x7c2845cf', f'{bundle:#x}').replace('walker, 3>', 'walker, 1>'), encoding='utf-8')
+            text = self.first_of(prefab, (own / 'ambient_cosmo' / 'bundle_7c2845cf.es').read_text(encoding='utf-8'))
+            (es / world / 'area.es').write_text(text.replace('0x7c2845cf', f'{bundle:#x}'), encoding='utf-8')
             (es / world / 'bundle_eb6a66ed.es').write_text(self.PATROL, encoding='utf-8')
             (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
             (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
@@ -507,7 +508,7 @@ script sc_area():
             (t / f'{world}.orders.json').write_text(json.dumps(
                 {str(bundle): [{'name': f'{prefab}[0].obj_tank', 'typeIndex': at['obj_tank'], 'tasks': tasks}]}), encoding='utf-8')
             for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
-                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}):
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}, {'type': 'public_event', 'name': f'{prefab}[0]'}):
                 rt.handle(m, [t / world])
         objective, lines, seat, orders, drops = [], [], [], {}, []
         while now < 5000 and not (objective and objective[-1]['state'] == 0):
@@ -587,14 +588,14 @@ script sc_area():
         at = {n: i for i, (n, _) in enumerate(names)}
         said, now, due = [], 0, []
         rt = Runtime(said.append, lambda line: None)
-        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, D1_SCRIPTHOST_EVENT_WAIT='5'):
+        with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             es = t / world / 'es' / world
             (es / world).mkdir(parents=True)
             own = REPO / 'ps4/scripts/56578/ambient_mars/es/ambient_mars'
             for f in own.glob('*_event_target*.esu'):
                 (es / f.name).write_bytes(f.read_bytes())
-            text = (own / 'ambient_mars' / 'bundle_e0984f46.es').read_text(encoding='utf-8')
+            text = self.first_of(prefab, (own / 'ambient_mars' / 'bundle_e0984f46.es').read_text(encoding='utf-8'))
             (es / world / 'area.es').write_text(text.replace('0xe0984f46', f'{bundle:#x}'), encoding='utf-8')
             (es / world / 'bundle_4b13d95c.es').write_text(self.PATROL + 'post pf_encounter_dropship_bunker\n', encoding='utf-8')
             (es / 'post.esu').write_text('objective _objective\n', encoding='utf-8')
@@ -607,7 +608,7 @@ script sc_area():
                 {str(bundle): [{'name': f'{prefab}[0].obj_boss_path', 'typeIndex': at['obj_boss_path'], 'tasks': tasks}],
                  str(0x5678): [{**post, 'tasks': [{'name': 1, 'influencer': 9}]}]}), encoding='utf-8')
             for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
-                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}):
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}, {'type': 'public_event', 'name': f'{prefab}[0]'}):
                 rt.handle(m, [t / world])
         objective, said_lines, orders, came = [], [], [], None
         while now < 5000 and not (objective and objective[-1]['state'] == 0):
@@ -693,15 +694,15 @@ script sc_area():
         rows = [{'name': f'{prefab}[0].{n}', 'typeId': t, 'typeIndex': i} for i, (n, t) in enumerate(names)]
         said, due, now = [], [], 0
         rt = Runtime(said.append, lambda line: None)
-        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, D1_SCRIPTHOST_EVENT_WAIT='5'):
+        with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             es = t / world / 'es' / world
             (es / world).mkdir(parents=True)
             own = REPO / 'ps4/scripts/56578/ambient_venus/es/ambient_venus'
             for f in own.glob('*_event_vex*.esu'):
                 (es / f.name).write_bytes(f.read_bytes())
-            text = (own / 'ambient_venus' / 'bundle_900b8f02.es').read_text(encoding='utf-8')
-            (es / world / 'area.es').write_text(text.replace('0x900b8f02', f'{bundle:#x}').replace('event_vex, 3>', 'event_vex, 1>'), encoding='utf-8')
+            text = self.first_of(prefab, (own / 'ambient_venus' / 'bundle_900b8f02.es').read_text(encoding='utf-8'))
+            (es / world / 'area.es').write_text(text.replace('0x900b8f02', f'{bundle:#x}'), encoding='utf-8')
             (es / world / 'bundle_b9d50318.es').write_text(self.PATROL, encoding='utf-8')
             (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
             tasks = [{'name': 0x28BB3C5F, 'influencer': 2}, {'name': 0x44F6FE73, 'influencer': 1}]
@@ -710,7 +711,7 @@ script sc_area():
             (t / f'{world}.orders.json').write_text(json.dumps(
                 {str(bundle): [{'name': f'{prefab}[0].obj_vex_block', 'typeIndex': [n for n, _ in names].index('obj_vex_block'), 'tasks': tasks}]}), encoding='utf-8')
             for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
-                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}):
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}, {'type': 'public_event', 'name': f'{prefab}[0]'}):
                 rt.handle(m, [t / world])
         objective, said_lines, out, stood, dropped, made = [], [], [], {}, set(), 7     # there were some in the area's last event
         rt.natives[(bundle, 32, 0)].said[0x60B1148E] = made

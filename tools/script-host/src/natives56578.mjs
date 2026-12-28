@@ -260,6 +260,14 @@ export function installNatives56578(bs, log) {
       if (method !== "count_lost") return undefined;
       return waitStateByWriter.get(self.writer)?.lost?.get(bs.api.itemKey(self.row.bundle, self.row.typeIndex))?.count ?? 0;
     });
+    // <player_objective>.is_due(): the host wants this public event to begin (public_event); true once for each time it says so.
+    bs.nativeRegistry.rowVerb((self) => self.row?.typeId === self.types.PlayerObjective, (self, method) => {
+      if (method !== "is_due") return undefined;
+      const calls = waitStateByWriter.get(self.writer)?.calls;
+      const due = calls?.due != null && String(self.row.name).startsWith(`${calls.due}.`);
+      if (due) calls.due = null;
+      return due;
+    });
     // <player_objective>.count_incident(name): how often the game has said that incident while an event of the area was on (event_incident).
     bs.nativeRegistry.rowVerb((self) => self.row?.typeId === self.types.PlayerObjective, (self, method, args) => {
       if (method !== "count_incident") return undefined;

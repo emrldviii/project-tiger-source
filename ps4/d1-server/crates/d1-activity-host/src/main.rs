@@ -1365,6 +1365,16 @@ fn main() -> anyhow::Result<()> {
                         match script_config.clone() {
                             Some(c) => {
                                 tracing::info!("⭐ D1_AH_PUBLIC_AMBIENT=1 - public instances run their region's ambient scripts");
+                                use d1_activity_host::event_times::{clock, coming, Lab};
+                                match Lab::from_env() {
+                                    Some(lab) => tracing::warn!("⚠ LAB: public events in turn, not by the clock: {lab:?}"),
+                                    None => {
+                                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                                        for (area, slot) in coming(now, 3600) {
+                                            tracing::info!("public event at {} (in {} min): {}, {}", clock(slot.at), (slot.at - now) / 60, area.name, slot.kind);
+                                        }
+                                    }
+                                }
                                 Some(std::sync::Arc::new(move || d1_activity_host::script_bridge::ScriptBridge::new_ambient(c.clone())))
                             }
                             None => {

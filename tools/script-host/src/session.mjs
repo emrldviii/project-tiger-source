@@ -229,6 +229,7 @@ export class ActivitySession {
     // the world began (a hard wipe starts it again). Only incoming squad_alive messages set them, never the assist.
     this.squadDown = new Map();
     this.squadLost = new Map(); // of a public event's squads: how many each lost since its placement
+    this.eventCalls = { due: null }; // the public event the host wants to begin (public_event), until its script hears of it
     this.eventSaid = new Map(); // `objective:incident` -> how often the game said it while a public event was on (event_incident)
     this.bodyReports = new Set(); // named members (item keys) the client has said something of
     this.placedBodies = new Map(); // squad or member -> its last placement (forgetBody)
@@ -372,7 +373,7 @@ export class ActivitySession {
     this.consoles = this.standIn ? undefined : new ConsoleScans(bs, this.runtime, this.bundles, this.types,
       this.closure.map((path) => scripts.byPath.get(path)?.text ?? ""), (line) => this.log(line));
     bindSquadReports(this.runtime, this.squadReports, this.api.itemKey, this.assistReports, {
-      down: this.squadDown, lost: this.squadLost, said: this.eventSaid, up: this.squadUp, memberDown: this.memberDown, members: this.members, lastCounts: this.lastCounts, zeros: this.zeros, squadPlaced: this.squadPlaced, entered: this.entered, areas: this.areas, passed: this.passed, flow: this.reportFlow, stateOnly: this.stateOnly, gone: this.gone, goneMembers: this.goneMembers, named: this.namedMembers,
+      down: this.squadDown, lost: this.squadLost, said: this.eventSaid, calls: this.eventCalls, up: this.squadUp, memberDown: this.memberDown, members: this.members, lastCounts: this.lastCounts, zeros: this.zeros, squadPlaced: this.squadPlaced, entered: this.entered, areas: this.areas, passed: this.passed, flow: this.reportFlow, stateOnly: this.stateOnly, gone: this.gone, goneMembers: this.goneMembers, named: this.namedMembers,
       publicArea: /^ambient_/.test(this.activity.name),
     });
     bindDeviceReset(this.runtime);
@@ -914,6 +915,9 @@ export class ActivitySession {
         break;
       case "squad_lost":
         Object.assign(this.squadLost.get(this.api.itemKey(item(msg).bundle, item(msg).typeIndex)) ?? {}, { count: Number(msg.count) });
+        break;
+      case "public_event":
+        this.eventCalls.due = String(msg.name);
         break;
       case "event_incident":
         this.eventSaid.set(`${this.api.itemKey(item(msg).bundle, item(msg).typeIndex)}:${msg.name_hash >>> 0}`, Number(msg.count));

@@ -9,8 +9,6 @@
 // its first half minute, its tiers) and what players wrote down of it in 2014 (the crews, their clocks, the Warsat's bar).
 import { HDR, comment } from "../strike-gen/lib.mjs";
 
-export const FIRST = 465; // capture: an instance's first event was announced 463 and 472 s after the instance started
-export const NEXT = 420; // open value (ours): from when the patrol is back after an event to the next one; no recording has a second event
 export const BACK = 60; // open value (ours): from an event's end until the patrol's enemies who made room for it come back
 export const COMING = 20; // capture: 13 and 31 s from the announcement to the start
 export const MEET = 60; // players' notes: a minute to get to the first drill
@@ -1735,11 +1733,9 @@ def run():
 `;
 }
 
-// A bundle's events, the kinds in turn: [array, its class, how many].
-function rotation(arrays) {
-  const longest = Math.max(...arrays.map(([, , n]) => n));
-  return Array.from({ length: longest }, (_, i) => arrays.filter(([, , n]) => i < n).map(([name]) => `${name}[${i}]`)).flat();
-}
+// The objective of each kind of event, on which the host's word that one is due is heard (PROTOCOL.md public_event).
+const OBJECTIVES = [[/^pf_event_countdown/, "po_event_countdown"], [/^pf_event_dropship/, "po_event_dropship_multipoint"], [/^pf_event_tank/, "po_event_tank"], [/^pf_event_patrol/, "po_event_patrol"], [/^pf_event_vex/, "po_event_vex_block"]];
+const objectiveOf = (name) => OBJECTIVES.find(([is]) => is.test(name))[1];
 
 // `patrol`: the bundles of the same area that have its squad groups, which make room for an event (ambient.mjs).
 function bundleText(world, place, hex, regions, patrol) {
@@ -1757,20 +1753,18 @@ function bundleText(world, place, hex, regions, patrol) {
   const others = warsats.filter((w) => w.others).flatMap((w) => w.others.flatMap((ships, i) => ships
     .map(([ship, how, ...at]) => `    ${w.prefab}[${i}].pf_point[${ship}].${how}(${at.join(", ")})\n`))).join("");
   const ways = targets.map((way, i) => `    ${TARGET}[${i}].goes_to(${way.places ?? way}, ${way.back ?? false})\n`).join("");
-  const outs = Object.fromEntries(targets.flatMap((way, i) => (way.out ? [[`${TARGET}[${i}]`, `        ${TARGET}[${i}].gets_away_by(bundle_${way.out[0]}.${way.out[1]})\n`]] : [])));
+  const outs = Object.fromEntries(targets.flatMap((way, i) => (way.out ? [[`${TARGET}[${i}]`, `            ${TARGET}[${i}].gets_away_by(bundle_${way.out[0]}.${way.out[1]})\n`]] : [])));
   const said = [...(warsats.length ? [`the Warsat, ${warsats.reduce((n, w) => n + w.count, 0)}`] : []), ...(drills.length ? [`the extraction crews, ${drills.length}`] : []), ...(walkers ? [`the Fallen Walker, ${walkers}`] : []), ...(targets.length ? [`the target, ${targets.length}`] : []), ...(sacrifices ? [`the Vex's sacrifices, ${sacrifices}`] : [])];
   const one = said.length === 1 && said[0].endsWith(" 1");
-  return `${head(world, `${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: its public events (bundle 0x${hex}), one after the other: ${said.length > 1 ? `${said.slice(0, -1).join(", ")}, and ${said.at(-1)}` : said[0]} ${one ? "variation" : "variations"}. Capture: the first comes ${FIRST} s after the area's start. Ours: the order, and ${BACK + NEXT} s from one's end to the next, ${BACK} of them until the patrol's enemies come back. Not written: the bundle's other events. ${OURS}`)}
+  return `${head(world, `${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: its public events (bundle 0x${hex}): ${said.length > 1 ? `${said.slice(0, -1).join(", ")}, and ${said.at(-1)}` : said[0]} ${one ? "variation" : "variations"}. When one comes, and which, is the host's to say (event_times.rs). Ours: ${BACK} s from its end until the patrol's enemies come back. Not written: the bundle's other events. ${OURS}`)}
 
 @activity_bundle(0x${hex})
-${patrol.map((b) => `encounter_handle bundle_${b}\n`).join("")}${arrays.map(([name, cls, n]) => `static_array<${cls}, ${n}> ${name}\n`).join("")}int first_event = ${FIRST}
-int next_event = ${NEXT}
-
+${patrol.map((b) => `encounter_handle bundle_${b}\n`).join("")}${arrays.map(([name, cls, n]) => `static_array<${cls}, ${n}> ${name}\n`).join("")}
 @startup()
 script sc_public_events():
-${lands}${others}${ways}${arrays.map(([name]) => `    for event in ${name}:\n        event.arm()\n`).join("")}    sleep(first_event)
-    while true:
-${rotation(arrays).map((e) => `${outs[e] ?? ""}${patrol.map((b) => `        bundle_${b}.make_room()\n`).join("")}        ${e}.run()\n        sleep(${BACK})\n${patrol.map((b) => `        bundle_${b}.event_is_over()\n`).join("")}        sleep(next_event)\n`).join("")}`;
+${lands}${others}${ways}${arrays.map(([name]) => `    for event in ${name}:\n        event.arm()\n`).join("")}    while true:
+        sleep(1)
+${arrays.flatMap(([name, , n]) => Array.from({ length: n }, (_, i) => `${name}[${i}]`)).map((e) => `        if ${e}.pf_preset.${objectiveOf(e)}.is_due():\n${outs[e] ?? ""}${patrol.map((b) => `            bundle_${b}.make_room()\n`).join("")}            ${e}.run()\n            sleep(${BACK})\n${patrol.map((b) => `            bundle_${b}.event_is_over()\n`).join("")}`).join("")}`;
 }
 
 // The bundles of a world that have public events written here.

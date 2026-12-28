@@ -47,6 +47,7 @@ class Runtime:
         self.tick, self.now, self.tick_hz = 0, 0, 10
         self.threads, self.pending, self.changes = [], [], []
         self.natives = {}                 # (bundle, typeId, typeIndex) -> Row
+        self.event_due = None             # the public event the host wants to begin (public_event), until its script hears of it
         self.by_name = {}                 # (bundle, name) -> Row
         self.players, self.spawned = {}, False
         self.squad_reports, self.lifetime = 0, None
@@ -281,10 +282,6 @@ class Runtime:
         for m in sorted(self.bundle_mods, key=lambda m: any(d.type == 'encounter_handle' for d in m.decls)):
             h = self.bundle_of(m)
             self.bundle_insts[h] = self.instantiate(m, '', h, '')
-        # LAB: public events this many seconds after the area starts and after one another (events.mjs has the real waits)
-        wait = os.environ.get('D1_SCRIPTHOST_EVENT_WAIT', '').strip()
-        for inst in self.bundle_insts.values() if self.ambient and wait.isdigit() else []:
-            inst.fields.update({k: int(wait) for k in ('first_event', 'next_event') if k in inst.fields})
         self.root = self.instantiate(self.root_mod, '', rb, '')
         self.root_bundle = rb
         self.phases = []
@@ -760,6 +757,8 @@ class Runtime:
             n = self.natives.get((msg['bundle'], 1, msg['type_index']))
             if isinstance(n, N.Squad):
                 n.lost = int(msg['count'])
+        elif t == 'public_event':
+            self.event_due = str(msg['name'])
         elif t == 'event_incident':
             n = self.natives.get((msg['bundle'], 32, msg['type_index']))
             if isinstance(n, N.PlayerObjective):

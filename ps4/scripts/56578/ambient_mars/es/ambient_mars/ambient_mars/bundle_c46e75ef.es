@@ -3,10 +3,9 @@
 #
 # es\ambient_mars\ambient_mars\bundle_c46e75ef.es
 #
-# Mars, slice set 192: its public events (bundle 0xc46e75ef), one after the other: the Warsat, 1,
-# and the target, 2 variations. Capture: the first comes 465 s after the area's start. Ours: the
-# order, and 480 s from one's end to the next, 60 of them until the patrol's enemies come back.
-# Not written: the bundle's other events. Generated
+# Mars, slice set 192: its public events (bundle 0xc46e75ef): the Warsat, 1, and the target, 2
+# variations. When one comes, and which, is the host's to say (event_times.rs). Ours: 60 s from
+# its end until the patrol's enemies come back. Not written: the bundle's other events. Generated
 # (tools/script-host/tools/story-gen/events.mjs). Row: the names. The order of things is ours. Not
 # Bungie's script.
 
@@ -14,8 +13,6 @@
 encounter_handle bundle_e41428a3
 static_array<ambient_mars_event_warsat_only_3, 1> pf_event_countdown_dropship_only
 static_array<ambient_mars_event_target, 2> pf_event_patrol
-int first_event = 465
-int next_event = 420
 
 @startup()
 script sc_public_events():
@@ -25,20 +22,20 @@ script sc_public_events():
         event.arm()
     for event in pf_event_patrol:
         event.arm()
-    sleep(first_event)
     while true:
-        bundle_e41428a3.make_room()
-        pf_event_countdown_dropship_only[0].run()
-        sleep(60)
-        bundle_e41428a3.event_is_over()
-        sleep(next_event)
-        bundle_e41428a3.make_room()
-        pf_event_patrol[0].run()
-        sleep(60)
-        bundle_e41428a3.event_is_over()
-        sleep(next_event)
-        bundle_e41428a3.make_room()
-        pf_event_patrol[1].run()
-        sleep(60)
-        bundle_e41428a3.event_is_over()
-        sleep(next_event)
+        sleep(1)
+        if pf_event_countdown_dropship_only[0].pf_preset.po_event_countdown.is_due():
+            bundle_e41428a3.make_room()
+            pf_event_countdown_dropship_only[0].run()
+            sleep(60)
+            bundle_e41428a3.event_is_over()
+        if pf_event_patrol[0].pf_preset.po_event_patrol.is_due():
+            bundle_e41428a3.make_room()
+            pf_event_patrol[0].run()
+            sleep(60)
+            bundle_e41428a3.event_is_over()
+        if pf_event_patrol[1].pf_preset.po_event_patrol.is_due():
+            bundle_e41428a3.make_room()
+            pf_event_patrol[1].run()
+            sleep(60)
+            bundle_e41428a3.event_is_over()

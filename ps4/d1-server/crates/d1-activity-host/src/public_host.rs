@@ -527,6 +527,10 @@ struct AmbientRuns {
     messages: Vec<(u64, [u8; 8], Vec<u8>)>,
 }
 
+fn unix_seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 /// Who routes the instances' chests and material nodes ([`crate::script_bridge::PublicRowLinks`]).
 const LOOT_OWNER: usize = usize::MAX;
 
@@ -1707,6 +1711,7 @@ impl PublicHost {
                     Ok(mut b) => {
                         self.expire_orphans(&mut b, now);
                         let _ = b.sensor_due(now);
+                        b.begin_event(now, unix_seconds());
                         self.event_tick(&mut b);
                         b.ambient_alive()
                     }

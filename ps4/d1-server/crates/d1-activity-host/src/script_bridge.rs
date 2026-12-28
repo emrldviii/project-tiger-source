@@ -234,6 +234,8 @@ pub enum HostMsg {
     SquadState { bundle: u32, type_index: i16, state: u8 },
     /// `D1_AH_SCRIPTS_SQUAD_GENERATION`: the bodies a squad lost, per cell, since its generation began.
     SquadTally { bundle: u32, type_index: i16, tally: Vec<i32> },
+    /// In a public area's run: the scripts are to begin this public event, whose rows' names begin with `name`.
+    PublicEvent { name: String },
     /// In a public area's run, of the squads of the event that is on: how many each has lost since it came.
     SquadLost { bundle: u32, type_index: i16, count: i32 },
     /// In a public area's run: how often the members' games have said one of the running event's incidents, in all since the run
@@ -2911,6 +2913,8 @@ struct AmbientRun {
     /// How many Vex gave themselves up, and the latest of them: when, and the members whose games said so.
     event_sacrifices: i32,
     event_latest: Vec<(Instant, Vec<Vec<u8>>)>,
+    /// When its events begin, and which.
+    event_calls: crate::event_times::EventCalls,
     event_out: VecDeque<([u8; 8], Vec<u8>)>,
 }
 
@@ -3333,6 +3337,7 @@ impl ScriptBridge {
             event_losses: HashMap::new(),
             event_sacrifices: 0,
             event_latest: Vec::new(),
+            event_calls: crate::event_times::EventCalls::new(bundles, crate::event_times::Lab::from_env()),
             event_out: VecDeque::new(),
         });
         self.begin_run(activity, AMBIENT_INDEX, now);
@@ -3427,6 +3432,18 @@ impl ScriptBridge {
         };
         tracing::info!("⭐ public event ({}): over, {}", a.region, result.map_or("nobody came".to_string(), |r| format!("{r:?}")));
         a.event_over = Some(result);
+        a.event_calls.over(Instant::now());
+    }
+
+    /// Has the area's scripts begin the public event that is due, if one is (`unix`: the wall's clock, seconds since 1970).
+    pub fn begin_event(&mut self, now: Instant, unix: u64) {
+        if self.ambient_started() != Some(true) {
+            return;
+        }
+        let Some(a) = self.ambient.as_mut() else { return };
+        let Some(slot) = a.event_calls.due(now, unix) else { return };
+        tracing::info!("⭐ public event ({}): {} begins, {}", a.region, slot.kind, slot.event);
+        self.send(HostMsg::PublicEvent { name: slot.event });
     }
 
     /// The running event ended since the last call: how, or `None` in it when nobody came.
