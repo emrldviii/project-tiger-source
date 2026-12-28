@@ -1591,7 +1591,8 @@ impl PublicHost {
         on
     }
 
-    /// The area's event ended: everybody who took part and is still here is told and paid. Its messages go to their members.
+    /// The area's event ended: everybody who took part and is still here is told and paid. Its messages go to their members, and a line
+    /// the scripts have the host say to everybody who is here.
     fn event_tick(&self, run: &mut ScriptBridge) {
         let over = run.take_event_over();
         if let Some(result) = over {
@@ -1607,6 +1608,14 @@ impl PublicHost {
         while let Some((player, image)) = run.take_event_message() {
             if let Ok(mut runs) = self.ambient_runs.lock() {
                 runs.messages.push((self.host_id, player, image));
+            }
+        }
+        while let Some(image) = run.take_incident() {
+            // The registry's lock is let go before the ambient map's is taken.
+            let here: Vec<_> = self.registry.lock().ok().and_then(|r| r.get(self.host_id).map(|i| i.members().filter_map(|m| crate::row_encoders::player_key_of_identity(&m.character.identity)).collect())).unwrap_or_default();
+            tracing::info!("⭐ public instance {:#018x}: a line of its scripts goes to {} player(s)", self.host_id, here.len());
+            if let Ok(mut runs) = self.ambient_runs.lock() {
+                runs.messages.extend(here.into_iter().map(|p| (self.host_id, p, image.clone())));
             }
         }
     }
@@ -2855,6 +2864,39 @@ mod tests {
         gave_up(1, 5100);
         gave_up(1, 7000);
         assert_eq!(made(), [3, 4]);
+    }
+
+    #[test]
+    fn everybody_in_the_area_is_told_a_line_of_its_scripts() {
+        use crate::script_bridge::ambient_test_support as t;
+        let (template, log, _, _) = ambient_template(true);
+        let host = 0xD1A0_0000_0000_0BC1;
+        let (mut a, mut b, mut c, mut next) = (template.clone(), template.clone(), template.clone(), template);
+        enter(&mut a, &log, 0xD1A0_0000_0000_0BC2, 1, host, 0);
+        enter(&mut b, &log, 0xD1A0_0000_0000_0BC3, 2, host, 1);
+        let start = Instant::now();
+        (0..8).for_each(|i| a.tick(start + Duration::from_secs(i)));
+        let run = a.ambient_runs.lock().unwrap().runs[&host].clone();
+        t::announce(&mut run.lock().unwrap(), 0x1000_0000 + 1674, start);
+        a.tick(start + Duration::from_secs(9)); // whoever's connection ticks first
+        let line = a.take_event_message().expect("a line");
+        assert_eq!(u32::from_le_bytes(line[4..8].try_into().unwrap()), 1674);
+        // The game shows it to whoever is with the host that says it.
+        assert_eq!(crate::state::incident_sender(&line), Some(host.to_be_bytes()));
+        assert_eq!((b.take_event_message(), a.take_event_message(), b.take_event_message()), (Some(line), None, None), "once each");
+        assert!(!a.routed.takes_part && !run.lock().unwrap().event_is_announced(), "nobody takes part in anything");
+        // Who comes later was not there when it was said.
+        enter(&mut c, &log, 0xD1A0_0000_0000_0BC4, 3, host, 2);
+        assert_eq!(c.take_event_message(), None);
+        // A game opens the next area's instance while its player is still here (Mars, the Barrens): he is told all the same. Who
+        // has left is not.
+        enter(&mut next, &log, 0xD1A0_0000_0000_0BC2, 1, host + 0x100, 0);
+        b.on_leave(start);
+        t::announce(&mut run.lock().unwrap(), 0x1000_0000 + 1674, start);
+        c.tick(start + Duration::from_secs(10));
+        assert!(a.take_event_message().is_some() && c.take_event_message().is_some());
+        assert_eq!((b.take_event_message(), next.take_event_message()), (None, None));
+        assert!(a.ambient_runs.lock().unwrap().messages.is_empty());
     }
 
     #[test]

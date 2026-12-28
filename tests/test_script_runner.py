@@ -677,6 +677,80 @@ script sc_area():
         self.assertEqual((objective[-2]['state'], objective[-2]['tier']), (3, 1))
         self.assertGreater(objective[-2]['now'] - objective[1]['now'], 2990, 'when the time is up')
 
+    def test_two_factions_fight_in_three_stages_and_go(self):
+        """ambient_cosmo's fight of two factions on made-up rows. Each wave is beaten 20 s after it came, but for one that nobody finds the last of."""
+        world, bundle, prefab = 'ambient_made_up', 0x1234, 'pf_event_skirmish'
+        squads = [f'sq_{s}_{n}' for s in 'ab' for n in ('intro_wave[0]', 'mid_wave[0]', 'mid_wave[1]', 'end_wave[0]', 'intro_anchor', 'mid_anchor', 'end_anchor')]
+        lines = [f'pf_preset.po_event_skirmish_{n}' for n in ('intro', 'mid', 'end')]
+        names = [*((n, 32) for n in lines), *((n, 1) for n in squads), ('obj_skirmish', 3)]
+        said_lines = []
+        rows = [{'name': f'{prefab}[0].{n}', 'typeId': t, 'typeIndex': i} for i, (n, t) in enumerate(names)]
+        said, now, due = [], 0, []
+        rt = Runtime(said.append, lambda line: None)
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            es = t / world / 'es' / world
+            (es / world).mkdir(parents=True)
+            own = REPO / 'ps4/scripts/56578/ambient_cosmo/es/ambient_cosmo'
+            for f in own.glob('*_event_skirmish*.esu'):
+                (es / f.name).write_bytes(f.read_bytes())
+            text = self.first_of(prefab, (own / 'ambient_cosmo' / 'bundle_d2c22dcf.es').read_text(encoding='utf-8'))
+            (es / world / 'area.es').write_text(text.replace('0xd2c22dcf', f'{bundle:#x}'), encoding='utf-8')
+            (es / world / 'bundle_34e80eed.es').write_text(self.PATROL, encoding='utf-8')
+            (es / f'{world}.es').write_text(f'@activity("{world}")\n', encoding='utf-8')
+            orders = [fnv1('a_wave_fight_1'), fnv1('a_wave_retreat'), fnv1('b_wave_fight'), fnv1('b_wave_retreat'), 0xEE61CD64, 0x5BEEE037]
+            (t / f'{world}.json').write_text(json.dumps({'world': world, 'bundles': [{'bundle': bundle, 'rows': rows}]}), encoding='utf-8')
+            (t / f'{world}.orders.json').write_text(json.dumps({str(bundle): [{'name': rows[-1]['name'], 'typeIndex': rows[-1]['typeIndex'],
+                                                                             'tasks': [{'name': n, 'influencer': i + 1} for i, n in enumerate(orders)]}]}), encoding='utf-8')
+            for m in ({'type': 'hello', 'activity': world, 'tick_hz': 10, 'bundles_path': str(t / f'{world}.json')},
+                      {'type': 'active_bundles', 'bundles': [bundle, 0x5678]}, {'type': 'start'}, {'type': 'public_event', 'name': f'{prefab}[0]'}):
+                rt.handle(m, [t / world])
+        shown, came, out, most, told, fading, rushed = [], [], {}, 0, {}, {}, []
+        while now < 4000:
+            now += 1
+            for m in [m for at, m in due if at == now]:
+                out[m['type_index']] = m['count']
+                rt.handle({'type': 'squad_alive', 'bundle': bundle, **m}, [])
+            rt.handle({'type': 'tick', 'now': now}, [])
+            said_lines += [(m['name_hash'], now // 10) for m in said if m['type'] == 'announce']
+            for c in [c for m in said if m['type'] == 'rows' for c in m['changes']]:
+                at, state = c['item']['typeIndex'], c['state']
+                name = names[at][0]
+                if c['kind'] == 'playerObjective':
+                    shown.append(name)
+                elif c['kind'] == 'squad' and state.get('bodies'):
+                    self.assertEqual(told.setdefault(name, orders[state['task']]), orders[state['task']], 'the game takes a squad away that gets another order')
+                    if state['placedAt'] == now:
+                        came.append((name, now // 10))
+                        out[at] = state['bodies']
+                        left = 1 if name == 'sq_b_mid_wave[0]' else 0
+                        due += [(now + 20, {'type_index': at, 'count': state['bodies']})] + [(now + 200, {'type_index': at, 'count': left})] * name.endswith(']')
+                elif c['kind'] == 'squad':
+                    if out.get(at) and not 55 <= now - fading.get(at, now) <= 65:
+                        rushed.append((name, now // 10))
+                    out[at] = 0
+                    fading.pop(at, None)
+                if c['kind'] == 'squad' and state.get('bodies') and fnv1('temper_despawn') in state.get('temperaments', []):
+                    fading.setdefault(at, now)
+            most = max(most, sum(out.values()))
+            self.assertEqual([m for m in said if m['type'] == 'error' or 'missing' in m], [])
+            said.clear()
+        self.assertEqual(shown, [], 'an objective would be a banner')
+        self.assertEqual([n for n, _ in said_lines], [0xA2DD920A, 0x8753E5BA], 'a line as it begins and one as it is over')
+        self.assertTrue(said_lines[0][1] < 5 and 290 <= said_lines[1][1] < 297, said_lines)
+        first = {n: next(at for m, at in came if m == n) for n in squads}
+        stages = [{n for n in squads if a <= first[n] < b} for a, b in ((0, 77), (77, 182), (182, 400))]
+        self.assertEqual([sorted({n.split('_')[2] for n in s}) for s in stages], [['intro'], ['mid'], ['end']])
+        times = lambda n: [at for m, at in came if m == n]
+        self.assertGreater(len(times('sq_a_intro_wave[0]')), 2, 'who falls is replaced')
+        self.assertEqual(len(times('sq_a_intro_anchor')), 1)
+        self.assertGreater(times('sq_b_mid_wave[0]')[1] - times('sq_b_mid_wave[0]')[0], 60, 'the one nobody finds goes by himself')
+        self.assertLessEqual(most, 26, 'also when nobody beats the strong ones')
+        self.assertEqual((told['sq_a_end_wave[0]'], told['sq_b_end_anchor']), (fnv1('a_wave_fight_1'), fnv1('b_wave_retreat')), "to the enemy's hill, and on its own")
+        self.assertEqual(rushed, [], 'whoever is left is told to fade away and is taken away 6 s later, not sooner and not later')
+        self.assertEqual(sum(out.values()), 0, 'and nobody is left')
+        self.assertLess(max(at for _, at in came), 295)
+
     def sacrifices(self, let_through, came=True):
         """ambient_venus's own Vex event on made-up rows: its objective, the lines that were said and each squad a cloud let out, as [second,
         squad, bodies, its task, the point the cloud stood at]. The first `let_through` of those on their way to the conflux give themselves

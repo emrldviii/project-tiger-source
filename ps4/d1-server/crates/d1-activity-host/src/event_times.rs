@@ -37,6 +37,8 @@ const WARSAT: &str = "Defend the Warsat";
 const WALKER: &str = "Destroy the Fallen Walker";
 const TARGET: &str = "Eliminate the Target";
 const VEX: &str = "Prevent Vex Sacrifices";
+/// Not a public event to the players, but it comes in the place of one (their notes).
+const FIGHT: &str = "The enemy is moving against each other";
 
 /// How long a window is open (players' timers).
 const WINDOW: u64 = 4 * 60;
@@ -48,9 +50,17 @@ const STAYS: u64 = 4 * 60;
 const SETTLED: Duration = Duration::from_secs(30);
 /// The scripts' own pause after an event, until the patrol's enemies are back (`BACK`, tools/script-host/tools/story-gen/events.mjs).
 const BACK: Duration = Duration::from_secs(60);
+/// LAB: a fight of two factions has no objective to tell its end by, so this is how long it goes on (`STAGES` and what comes after
+/// them, there).
+const FIGHTS: Duration = Duration::from_secs(310);
 
 pub const AREAS: &[Area] = &[
-    Area { bundle: 0xD2C2_2DCF, name: "Skywatch", windows: &[28, 58], kinds: &[(WARSAT, &[("pf_event_countdown_2factions", 1)])] },
+    Area {
+        bundle: 0xD2C2_2DCF,
+        name: "Skywatch",
+        windows: &[28, 58],
+        kinds: &[(WARSAT, &[("pf_event_countdown_2factions", 1)]), (FIGHT, &[("pf_event_skirmish", 1)])],
+    },
     Area {
         bundle: 0x358E_BAE1,
         name: "Mothyards",
@@ -73,7 +83,12 @@ pub const AREAS: &[Area] = &[
         ],
     },
     Area { bundle: 0x7C28_45CF, name: "The Divide", windows: &[16, 43], kinds: &[(WALKER, &[("pf_event_tank_drop", 3)])] },
-    Area { bundle: 0x3D2F_A81A, name: "Rocketyard", windows: &[26], kinds: &[(TARGET, &[("pf_event_patrol", 2)])] },
+    Area {
+        bundle: 0x3D2F_A81A,
+        name: "Rocketyard",
+        windows: &[26],
+        kinds: &[(TARGET, &[("pf_event_patrol", 2)]), (FIGHT, &[("pf_event_skirmish", 1)])],
+    },
     Area {
         bundle: 0x2521_1ADD,
         name: "Archer's Line",
@@ -120,13 +135,14 @@ pub const AREAS: &[Area] = &[
         kinds: &[(WARSAT, &[("pf_event_countdown_2factions", 1)]), (TARGET, &[("pf_event_patrol", 2)])],
     },
     Area { bundle: 0xE098_4F46, name: "The Hollows", windows: &[52], kinds: &[(TARGET, &[("pf_event_patrol", 1)])] },
-    // Not in the players' timers: the window is ours.
+    // Not in the players' timers: the windows of these two are ours.
+    Area { bundle: 0x6B77_9E60, name: "Ishtar Commons", windows: &[20, 50], kinds: &[(FIGHT, &[("pf_event_skirmish", 1)])] },
     Area { bundle: 0xAD07_6D44, name: "Rubicon Wastes", windows: &[10], kinds: &[(TARGET, &[("pf_event_patrol", 2)])] },
     Area {
         bundle: 0x9F54_29A5,
         name: "The Barrens",
         windows: &[2, 32],
-        kinds: &[(WARSAT, &[("pf_event_countdown_dropship", 1)]), (TARGET, &[("pf_event_patrol", 2)])],
+        kinds: &[(WARSAT, &[("pf_event_countdown_dropship", 1)]), (TARGET, &[("pf_event_patrol", 2)]), (FIGHT, &[("pf_event_skirmish", 1)])],
     },
     Area {
         bundle: 0xC46E_75EF,
@@ -241,7 +257,8 @@ impl EventCalls {
             let turns = lab.turns(area);
             let event = turns.get(self.turn % turns.len().max(1))?.clone();
             self.turn += 1;
-            self.next = Some(now + Duration::from_secs(86_400)); // until this one is over
+            // The others until this one is over.
+            self.next = Some(now + if event.starts_with("pf_event_skirmish") { FIGHTS + BACK + lab.wait } else { Duration::from_secs(86_400) });
             return Some(Slot { at: unix, kind: "in turn (D1_SCRIPTHOST_EVENT_WAIT)", event });
         }
         if now.saturating_duration_since(since) < SETTLED {
@@ -356,5 +373,9 @@ mod tests {
         assert_eq!(run("")[..3], named(&[(60, "pf_event_patrol[0]"), (280, "pf_event_vex_block[0]"), (500, "pf_event_patrol[1]")]));
         assert_eq!(run("vex")[..2], named(&[(60, "pf_event_vex_block[0]"), (280, "pf_event_vex_block[1]")]));
         assert_eq!(run("walker"), [], "it has none");
+        // Nothing says that a fight of two factions is over: the next one waits until it is, also if somebody plays another objective.
+        let mut calls = EventCalls::new(&[0x6B77_9E60], Some(Lab { wait: Duration::from_secs(60), only: String::new() }));
+        let begins: Vec<_> = (0..1000u64).filter(|t| calls.due(zero + Duration::from_secs(*t), HOUR * 3600 + t).is_some()).collect();
+        assert_eq!(begins, [60, 60 + 310 + 60 + 60, 60 + 2 * 430]);
     }
 }

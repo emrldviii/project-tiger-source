@@ -77,7 +77,7 @@ the written groups (dropships), and:
 | 80 | taken_invasion_party[2] | 3 | no objective of its own |
 | 80 | taken_invasion_party[3] | 3 | no objective of its own |
 | 104 | vex_mega_warpgate | 1 | no objective of its own |
-| 120 | pf_event_skirmish[0] | 14 | no objective of its own |
+| 120 | pf_event_skirmish[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 120 | mini_taken_invasion_core | 1 | no objective of its own |
 | 120 | taken_invasion_party[0] | 3 | no objective of its own |
 | 120 | taken_invasion_party[1] | 3 | no objective of its own |

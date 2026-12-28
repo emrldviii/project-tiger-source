@@ -13,7 +13,7 @@ import { findBullshcript, loadBullshcript } from "../src/bullshcript.mjs";
 import { IncidentTable } from "../src/incidents.mjs";
 import { ScriptSet, synthesiseLifetimeBinders } from "../src/scripts.mjs";
 import { ActivitySession, bundlesPathFor, readBundlesFile } from "../src/session.mjs";
-import { CREWS, DEFEND, DEPLOY, DRILLS, HOLD, HUNT, LOSES, MEET, SACRIFICES, TARGETS, TIME, WALKERS, WARSATS } from "../tools/story-gen/events.mjs";
+import { CREWS, DEFEND, DEPLOY, DRILLS, FIGHTERS, FADING, HOLD, HOLDERS, HUNT, LOSES, MEET, SACRIFICES, SKIRMISHES, SAYS, STAGES, TARGETS, TIME, WALKERS, WARSATS } from "../tools/story-gen/events.mjs";
 import { AMBIENT_WORLDS, APART, RETURN, WAIT, beaconsOf, groupsOf } from "../tools/story-gen/ambient.mjs";
 
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../ps4/scripts/56578");
@@ -238,6 +238,50 @@ for (const world of new Set([DRILLS, WARSATS, WALKERS, TARGETS, SACRIFICES].flat
       assert.deepEqual(done.map((o) => o.tier), [through ? 2 : 3], hex);
       if (vex) assert.equal(done[0].progress.min, LOSES - through, `${hex}: each who gave himself up counts once`);
       assert.deepEqual(objective.at(-1).navPoints, [], `${hex}: the marker goes`);
+    }
+  });
+}
+
+for (const world of Object.keys(SKIRMISHES)) {
+  it(`${world}: two factions fight in three stages, with a line as it begins and as it is over, and are gone`, { skip: skipFor(world) }, async () => {
+    const bs = await loadBullshcript();
+    const bundles = readBundlesFile(bundlesPathFor(world));
+    const { scripts } = synthesiseLifetimeBinders(ScriptSet.fromDir(bs.api, resolve(SCRIPTS, world)), bundles);
+    for (const hex of Object.keys(SKIRMISHES[world])) {
+      const bundle = parseInt(hex, 16);
+      const rows = bundles.bundles.find((b) => b.bundle >>> 0 === bundle).rows;
+      const nameOf = (item) => rows.find((r) => r.typeId === item.typeId && r.typeIndex === item.typeIndex).name.replace("pf_event_skirmish[0].", "");
+      const { messages, session } = await run(world, bs, bundles, scripts, bundle);
+      assert.deepEqual(messages.find((m) => m.type === "ready").unresolved, [], hex);
+      const [due, shown, lines, came, out, answers] = [30, [], [], new Map(), new Map(), [[300, { type: "public_event", name: "pf_event_skirmish[0]" }]]];
+      let most = 0;
+      const long = STAGES.reduce((a, b) => a + b);
+      for (let now = 1; now < (due + long + FADING + 30) * session.tickHz; now++) {
+        const say = answers.filter(([at]) => at === now).flatMap(([, m]) => session.handle({ bundle, ...m }));
+        const said = [...say, ...session.handle({ now, type: "tick" })];
+        lines.push(...said.filter((m) => m.type === "announce").map((m) => [m.name_hash, now / session.tickHz - due]));
+        for (const { item, kind, state } of said.filter((m) => m.type === "rows").flatMap((m) => m.changes)) {
+          if (item.bundle >>> 0 !== bundle) continue;
+          if (kind === "playerObjective") shown.push(nameOf(item));
+          if (kind !== "squad") continue;
+          const name = nameOf(item);
+          if (state.bodies > 0 && state.placedAt === now) {
+            came.set(name, [...(came.get(name) ?? []), now / session.tickHz - due]);
+            for (const [s, count] of [[2, state.bodies], [20, 0]]) answers.push([now + s * session.tickHz, { type: "squad_alive", type_index: item.typeIndex, count }]);
+          }
+          out.set(name, state.bodies ?? 0);
+          most = Math.max(most, [...out.values()].reduce((a, b) => a + b));
+        }
+      }
+      assert.deepEqual(shown, [], `${hex}: an objective would be a banner`);
+      assert.deepEqual(lines.map(([name]) => name), [SAYS.begins, SAYS.ends].map(Number), hex);
+      assert.ok(lines[0][1] < 5 && lines[1][1] >= long && lines[1][1] < long + 8, `${hex}: ${lines}`);
+      assert.equal(came.size, 14, `${hex}: every squad of it`);
+      const from = { intro: 0, mid: STAGES[0], end: STAGES[0] + STAGES[1] };
+      for (const [name, times] of came) assert.ok(times[0] >= from[name.split("_")[2]] && times.at(-1) < long + 6, `${hex} ${name}: ${times}`);
+      assert.ok(came.get("sq_a_intro_wave[0]").length > 2, `${hex}: who falls is replaced`);
+      assert.ok(most >= 2 * FIGHTERS[0] + 2 * HOLDERS && most <= 2 * (FIGHTERS[0] + FIGHTERS[1] + 2 * HOLDERS), `${hex}: ${most} at once`);
+      assert.deepEqual([...out.values()].filter(Boolean), [], `${hex}: and nobody is left`);
     }
   });
 }

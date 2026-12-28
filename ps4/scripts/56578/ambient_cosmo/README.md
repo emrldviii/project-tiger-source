@@ -47,7 +47,7 @@ the written groups (dropships), and:
 | --- | --- | --- | --- |
 | 0 | amb_strike2_phase04 | 2 | strike |
 | 0 | pf_event_countdown_2factions[0] | 10 | a public event: written, in the bundle's own script (events.mjs) |
-| 0 | pf_event_skirmish[0] | 14 | no objective of its own |
+| 0 | pf_event_skirmish[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 0 | mini_taken_invasion_core | 1 | no objective of its own |
 | 0 | taken_invasion_party[0] | 5 | no objective of its own |
 | 0 | taken_invasion_party[1] | 5 | no objective of its own |
@@ -78,7 +78,7 @@ the written groups (dropships), and:
 | 152 | smpl_hive_strike_arena01 | 2 | strike |
 | 160 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 160 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
-| 160 | pf_event_skirmish[0] | 14 | no objective of its own |
+| 160 | pf_event_skirmish[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 160 | mini_taken_invasion_core | 1 | no objective of its own |
 | 160 | taken_invasion_party[0] | 5 | no objective of its own |
 | 160 | taken_invasion_party[1] | 5 | no objective of its own |

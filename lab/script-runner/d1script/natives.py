@@ -764,6 +764,10 @@ class PlayerObjective(Row):
             self.rt.event_due = None
         return due
 
+    def m_announce(self, name=None, *_):
+        """The host says an incident of the game's own to everybody who is here, by its name or that one's hash: one of the game's lines."""
+        self.rt.g_announce_incident(int(name, 16) if str(name).lower().startswith('0x') else fnv1(str(name)))
+
     def m_count_incident(self, name=None, *_):
         """How often the game has said that incident while an event of the area was on, in all."""
         return self.said.get(fnv1(str(name)), 0)

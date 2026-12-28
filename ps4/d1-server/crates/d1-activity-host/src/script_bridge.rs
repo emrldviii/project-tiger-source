@@ -3553,6 +3553,12 @@ impl ScriptBridge {
         Some(self.run.as_ref().is_some_and(|r| r.started && r.halted.is_none()))
     }
 
+    /// Tests: which events the area has, and when they come.
+    #[cfg(test)]
+    pub fn set_event_calls(&mut self, calls: crate::event_times::EventCalls) {
+        self.ambient.as_mut().expect("an area's run").event_calls = calls;
+    }
+
     /// Lab/tests: replaces the knob (`D1_AH_STATUS_FILE`); `None` turns the status file off.
     pub fn set_status_file(&mut self, path: Option<std::path::PathBuf>) {
         self.status = path.map(|p| crate::status_file::StatusFile::new(p, Instant::now()));
@@ -5820,8 +5826,8 @@ impl ScriptBridge {
             tracing::warn!("script bridge: no incident of 56578 is named {name_hash:#010x}; not announced");
             return;
         };
-        // Only a patrol's run names this host in the head; every other mission's bytes stay as they were.
-        let (host, patrol) = (self.host_id, self.patrol_run());
+        // Only a patrol's run and a public area's name this host in the head; every other mission's bytes stay as they were.
+        let (host, patrol) = (self.host_id, self.ambient.is_some() || self.patrol_run());
         let head = move |counter| if patrol { host_incident_head(counter, host) } else { incident_head(counter, wipe_incident_key(host)) };
         let sent = match (self.config.incidents.payload_selector(id), player.map(|p| (p, self.record_of(p)))) {
             (Some(0), None) => self.queue_wipe_incident(id, |counter| Some(head(counter))),
@@ -7690,6 +7696,11 @@ pub(crate) mod ambient_test_support {
     pub fn say(b: &mut ScriptBridge, type_id: u8, type_index: i16, kind: &str, state: Value, now: Instant) {
         let item = ItemRef { bundle: AMBIENT_BUNDLE, type_id, type_index };
         b.apply(SidecarMsg::Rows { changes: vec![ItemChange { item, kind: kind.into(), state, initial: false, wire: None }] }, now);
+    }
+
+    /// The scripts have the host say one of the game's lines.
+    pub fn announce(b: &mut ScriptBridge, name_hash: u32, now: Instant) {
+        b.apply(SidecarMsg::Announce { name_hash, player: None }, now);
     }
 
     struct Fake {

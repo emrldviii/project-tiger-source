@@ -71,7 +71,7 @@ the written groups (dropships), and:
 | 144 | pf_event_countdown_dropship[0] | 11 | a public event: written, in the bundle's own script (events.mjs) |
 | 144 | pf_event_patrol[0] | 1 | a public event: written, in the bundle's own script (events.mjs) |
 | 144 | pf_event_patrol[1] | 1 | a public event: written, in the bundle's own script (events.mjs) |
-| 144 | pf_event_skirmish[0] | 14 | no objective of its own |
+| 144 | pf_event_skirmish[0] | 14 | a public event: written, in the bundle's own script (events.mjs) |
 | 144 | mini_taken_invasion_core | 1 | no objective of its own |
 | 144 | taken_invasion_party[0] | 3 | no objective of its own |
 | 144 | taken_invasion_party[1] | 3 | no objective of its own |

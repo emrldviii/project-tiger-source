@@ -4,7 +4,8 @@
 // The public events of the ambient worlds (ambient.mjs writes them beside the squad groups). An event is a prefab: the same
 // rows below `pf_event_<kind>[n].` in every area that has it, so one script a kind does for all. Written so far: the
 // extraction crews (`pf_event_dropship_multipoint_fallen`), the Warsat (`pf_event_countdown_*`), the Fallen Walker
-// (`pf_event_tank_drop`), the target (`pf_event_patrol`) and the Vex's sacrifices (`pf_event_vex_block`). What an event does is ours, from the names of its rows, what a
+// (`pf_event_tank_drop`), the target (`pf_event_patrol`), the Vex's sacrifices (`pf_event_vex_block`) and the fight between two
+// factions (`pf_event_skirmish`). What an event does is ours, from the names of its rows, what a
 // recorded patrol shows of one (notes/d1-live-captures-patrol-tower-2026-11-06.md: how long after the area's start it comes,
 // its first half minute, its tiers) and what players wrote down of it in 2014 (the crews, their clocks, the Warsat's bar).
 import { HDR, comment } from "../strike-gen/lib.mjs";
@@ -126,6 +127,22 @@ export const COVER_GOES = 0.4;
 export const SACRIFICES = { ambient_venus: { "5e4d227e": 3, "900b8f02": 3 } };
 const SACRIFICE = "pf_event_vex_block";
 
+// The fight of two factions ("The enemy is moving against each other"). Not a public event to the players: a line above the super's bar when
+// it begins and when it is over (SAYS), no banner, no marker, no clock, no result and no pay.
+export const STAGES = [75, 105, 110]; // players' notes: some five minutes, with ever stronger ones; content: three stages; how long each is, is ours
+export const FIGHTERS = [5, 4]; // open values (ours): enemies in a side's first wave and in its second one; the content has no count
+export const HOLDERS = 2; // open value (ours): the strong ones of a stage, who hold their side's hill
+export const LAST_STAND = 40; // ours: how long those of the stage before still hold it as well, so that not too many are there at once
+export const NEXT_WAVE = 5; // open value (ours): seconds from a wave's end to the next (players' notes: whoever falls is replaced all the time)
+export const HIDES = 60; // ours: what is left of a wave after so long fades away and the next one comes
+// The orders of its objective (content): to the enemy's hill and on its own one. The two that send a side away are not given: the game
+// takes a squad away at once that is told to leave while it is out, and puts it back at the next word about it (seen in the game).
+// The names' hashes of the two lines (content: a text of the game's is filed under the hash of the incident that shows it).
+export const SAYS = { begins: "0xA2DD920A", ends: "0x8753E5BA" };
+const SIDES = [["a", "a_wave_fight_1", "a_wave_retreat"], ["b", "b_wave_fight", "b_wave_retreat"]];
+export const SKIRMISHES = { ambient_cosmo: { d2c22dcf: 1, "3d2fa81a": 1 }, ambient_venus: { "6b779e60": 1 }, ambient_mars: { "9f5429a5": 1 } };
+const SKIRMISH = "pf_event_skirmish";
+
 // The Warsats by world and bundle: the prefab, how many of it, its ships and the order that has a wave come close (content).
 // `only`: ships bring every wave; else every second one, and the others have a place of their own on the ground.
 const [SKIFF, HARVESTER, TOMB_SHIP, CLOUD] = ["skiff", "harvester", "tomb_ship", "cloud"];
@@ -180,7 +197,7 @@ const OURS = "Generated (tools/script-host/tools/story-gen/events.mjs). Row: the
 // Whether a group of a bundle's squads is an event written here (ambient.mjs says so in its README).
 export function isWritten(world, hex, group) {
   const at = /^(\w+)\[(\d+)\]$/.exec(group);
-  const counts = { [PREFAB]: DRILLS[world]?.[hex]?.length, [WALKER]: WALKERS[world]?.[hex], [TARGET]: TARGETS[world]?.[hex]?.length, [SACRIFICE]: SACRIFICES[world]?.[hex] };
+  const counts = { [PREFAB]: DRILLS[world]?.[hex]?.length, [WALKER]: WALKERS[world]?.[hex], [TARGET]: TARGETS[world]?.[hex]?.length, [SACRIFICE]: SACRIFICES[world]?.[hex], [SKIRMISH]: SKIRMISHES[world]?.[hex] };
   const count = at?.[1] in counts ? counts[at[1]] : WARSATS[world]?.[hex]?.find((w) => w.prefab === at?.[1])?.count;
   return Number(at?.[2]) < (count ?? 0);
 }
@@ -1733,8 +1750,120 @@ def run():
 `;
 }
 
+function skirmishPreset(world) {
+  return `${head(world, `${world}_event_skirmish_preset.esu`)}${comment(`What is shown of the fight of two factions (rows <event>.pf_preset.*): the game's own line as it begins, "The enemy is moving against each other", and as it is over, "The enemy weakens and retreats". Its three objectives ("Take Them All Out", "Target Elite Forces") are never shown: the game puts up the banner of a public event for one (seen in the game), and a player's video of the original has the line alone. The first is only there to hear from the host that a fight is due. ${OURS}`)}
+
+player_objective po_event_skirmish_intro
+
+def begins():
+    po_event_skirmish_intro.announce("${SAYS.begins}")
+
+def ends():
+    po_event_skirmish_intro.announce("${SAYS.ends}")
+`;
+}
+
+function skirmishText(world) {
+  const all = (s) => [`sq_${s}_intro_wave[0]`, `sq_${s}_mid_wave[0]`, `sq_${s}_mid_wave[1]`, `sq_${s}_end_wave[0]`];
+  const holders = (s) => ["intro", "mid", "end"].map((n) => `sq_${s}_${n}_anchor`);
+  const list = (names) => `[${names.join(", ")}]`;
+  const told = (names, order, pad = "    ") => `${pad}for sq in ${list(names)}:\n${pad}    sq.set_task("${order}")\n`;
+  const everyone = list(SIDES.flatMap(([s]) => [...all(s), ...holders(s)]));
+  return `${head(world, `${world}_event_skirmish.esu`)}${comment(`"The enemy is moving against each other" (rows <event>.*): two factions fight over a place for some five minutes, in three stages with ever stronger enemies, and then go. Whoever falls is replaced. Nobody takes part in it and nothing is paid, beyond what the enemies drop. Players' notes of 2014: all of that. Content: the squads of the three stages, where they come from and each side's hill. ${OURS}`)}
+
+${world}_event_skirmish_preset pf_preset
+${SIDES.map(([s]) => `static_array<squad, 1> sq_${s}_intro_wave\nstatic_array<squad, 2> sq_${s}_mid_wave\nstatic_array<squad, 1> sq_${s}_end_wave\n${holders(s).map((n) => `squad ${n}\n`).join("")}`).join("")}objective obj_skirmish
+
+int stage = 0  # 1 to 3 while they fight
+
+def arm():
+    ready()
+${SIDES.map(([s]) => `    sc_${s}_first.wake()\n    sc_${s}_second.wake()\n    sc_${s}_holders.wake()\n`).join("")}
+# The waves go for the enemy's hill, the strong ones stay on their own.
+def ready():
+    for sq in ${everyone}:
+        sq.set_objective(obj_skirmish)
+${SIDES.map(([s, there, own]) => told(all(s), there) + told(holders(s), own)).join("")}
+# Whoever is left of it fades away: told to, and taken away ${FADING} s later. Left to go by themselves, 7 to 8 s after they were told, they
+# were gone without fading (seen in the game).
+def goes(sq):
+    if not sq.held_down(1):
+        sq.activate_temperament("${FADES}")
+        sleep(${FADING})
+    sq.remove()
+    sq.deactivate_temperament("${FADES}")
+
+# A wave comes, and this ends a moment after it is beaten. What is left of it after ${HIDES} s fades away.
+def comes(sq, bodies):
+    sq.place(bodies)
+    sleep(3)
+    sleep_until_timeout(stage == 0 or sq.held_down(1), ${HIDES})
+    if stage > 0:
+        goes(sq)
+        sleep(${NEXT_WAVE})
+
+# The strong ones of the stage before stay a while beside the new ones, if they still stand, and fade away.
+def take_over(sq, before):
+    sq.place(${HOLDERS})
+    sleep_until_timeout(stage == 0 or before.held_down(1), ${LAST_STAND})
+    if stage > 0:
+        goes(before)
+${SIDES.map(([s]) => `
+script sc_${s}_first():
+    while true:
+        sleep_until(stage > 0)
+        while stage > 0:
+            if stage == 1:
+                comes(sq_${s}_intro_wave[0], ${FIGHTERS[0]})
+            elif stage == 2:
+                comes(sq_${s}_mid_wave[0], ${FIGHTERS[0]})
+            else:
+                comes(sq_${s}_end_wave[0], ${FIGHTERS[0]})
+
+script sc_${s}_second():
+    while true:
+        sleep_until(stage > 1)
+        while stage > 1:
+            comes(sq_${s}_mid_wave[1], ${FIGHTERS[1]})
+
+# The strong ones of a stage come once.
+script sc_${s}_holders():
+    while true:
+        sleep_until(stage == 1)
+        sq_${s}_intro_anchor.place(${HOLDERS})
+        sleep_until(stage != 1)
+        if stage == 2:
+            take_over(sq_${s}_mid_anchor, sq_${s}_intro_anchor)
+            sleep_until(stage != 2)
+        if stage == 3:
+            take_over(sq_${s}_end_anchor, sq_${s}_mid_anchor)
+        sleep_until(stage == 0)
+`).join("")}
+def run():
+    ready()
+    pf_preset.begins()
+    sleep(2)
+    stage = 1
+    sleep(${STAGES[0]})
+    stage = 2
+    sleep(${STAGES[1]})
+    stage = 3
+    sleep(${STAGES[2]})
+    stage = 0
+    pf_preset.ends()
+    everyone = ${everyone}
+    for sq in everyone:
+        if not sq.held_down(1):
+            sq.activate_temperament("${FADES}")
+    sleep(${FADING})
+    for sq in everyone:
+        sq.remove()
+        sq.deactivate_temperament("${FADES}")
+`;
+}
+
 // The objective of each kind of event, on which the host's word that one is due is heard (PROTOCOL.md public_event).
-const OBJECTIVES = [[/^pf_event_countdown/, "po_event_countdown"], [/^pf_event_dropship/, "po_event_dropship_multipoint"], [/^pf_event_tank/, "po_event_tank"], [/^pf_event_patrol/, "po_event_patrol"], [/^pf_event_vex/, "po_event_vex_block"]];
+const OBJECTIVES = [[/^pf_event_countdown/, "po_event_countdown"], [/^pf_event_dropship/, "po_event_dropship_multipoint"], [/^pf_event_tank/, "po_event_tank"], [/^pf_event_patrol/, "po_event_patrol"], [/^pf_event_vex/, "po_event_vex_block"], [/^pf_event_skirmish/, "po_event_skirmish_intro"]];
 const objectiveOf = (name) => OBJECTIVES.find(([is]) => is.test(name))[1];
 
 // `patrol`: the bundles of the same area that have its squad groups, which make room for an event (ambient.mjs).
@@ -1746,7 +1875,8 @@ function bundleText(world, place, hex, regions, patrol) {
   const walkers = WALKERS[world]?.[hex] ?? 0;
   const targets = TARGETS[world]?.[hex] ?? [];
   const sacrifices = SACRIFICES[world]?.[hex] ?? 0;
-  const arrays = [...warsats.map((w) => [w.prefab, warsatKind(world, w), w.count]), ...(drills.length ? [[PREFAB, classes[0], drills.length]] : []), ...(walkers ? [[WALKER, `${world}_event_walker`, walkers]] : []), ...(targets.length ? [[TARGET, `${world}_event_target`, targets.length]] : []), ...(sacrifices ? [[SACRIFICE, `${world}_event_vex`, sacrifices]] : [])];
+  const skirmishes = SKIRMISHES[world]?.[hex] ?? 0;
+  const arrays = [...warsats.map((w) => [w.prefab, warsatKind(world, w), w.count]), ...(drills.length ? [[PREFAB, classes[0], drills.length]] : []), ...(walkers ? [[WALKER, `${world}_event_walker`, walkers]] : []), ...(targets.length ? [[TARGET, `${world}_event_target`, targets.length]] : []), ...(sacrifices ? [[SACRIFICE, `${world}_event_vex`, sacrifices]] : []), ...(skirmishes ? [[SKIRMISH, `${world}_event_skirmish`, skirmishes]] : [])];
   const lands = warsats.filter((w) => w.lands).flatMap((w) => w.lands.map((ships, i) => ships
     .map(([ship, way, marker, turns = false]) => `    ${w.prefab}[${i}].pf_point[${ship}].comes_from(${way}, ${marker}, ${turns})\n`).join("")
     + `    ${w.prefab}[${i}].ships(${ships[0][0]}, ${ships.at(-1)[0]})\n`)).join("");
@@ -1754,7 +1884,7 @@ function bundleText(world, place, hex, regions, patrol) {
     .map(([ship, how, ...at]) => `    ${w.prefab}[${i}].pf_point[${ship}].${how}(${at.join(", ")})\n`))).join("");
   const ways = targets.map((way, i) => `    ${TARGET}[${i}].goes_to(${way.places ?? way}, ${way.back ?? false})\n`).join("");
   const outs = Object.fromEntries(targets.flatMap((way, i) => (way.out ? [[`${TARGET}[${i}]`, `            ${TARGET}[${i}].gets_away_by(bundle_${way.out[0]}.${way.out[1]})\n`]] : [])));
-  const said = [...(warsats.length ? [`the Warsat, ${warsats.reduce((n, w) => n + w.count, 0)}`] : []), ...(drills.length ? [`the extraction crews, ${drills.length}`] : []), ...(walkers ? [`the Fallen Walker, ${walkers}`] : []), ...(targets.length ? [`the target, ${targets.length}`] : []), ...(sacrifices ? [`the Vex's sacrifices, ${sacrifices}`] : [])];
+  const said = [...(warsats.length ? [`the Warsat, ${warsats.reduce((n, w) => n + w.count, 0)}`] : []), ...(drills.length ? [`the extraction crews, ${drills.length}`] : []), ...(walkers ? [`the Fallen Walker, ${walkers}`] : []), ...(targets.length ? [`the target, ${targets.length}`] : []), ...(sacrifices ? [`the Vex's sacrifices, ${sacrifices}`] : []), ...(skirmishes ? [`the fight of two factions, ${skirmishes}`] : [])];
   const one = said.length === 1 && said[0].endsWith(" 1");
   return `${head(world, `${world}\\bundle_${hex}.es`)}${comment(`${place[0].toUpperCase()}${place.slice(1)}, slice set ${regions.join(", ")}: its public events (bundle 0x${hex}): ${said.length > 1 ? `${said.slice(0, -1).join(", ")}, and ${said.at(-1)}` : said[0]} ${one ? "variation" : "variations"}. When one comes, and which, is the host's to say (event_times.rs). Ours: ${BACK} s from its end until the patrol's enemies come back. Not written: the bundle's other events. ${OURS}`)}
 
@@ -1768,7 +1898,7 @@ ${arrays.flatMap(([name, , n]) => Array.from({ length: n }, (_, i) => `${name}[$
 }
 
 // The bundles of a world that have public events written here.
-export const eventBundles = (world) => [...new Set([...Object.keys(DRILLS[world] ?? {}), ...Object.keys(WARSATS[world] ?? {}), ...Object.keys(WALKERS[world] ?? {}), ...Object.keys(TARGETS[world] ?? {}), ...Object.keys(SACRIFICES[world] ?? {})])];
+export const eventBundles = (world) => [...new Set([...Object.keys(DRILLS[world] ?? {}), ...Object.keys(WARSATS[world] ?? {}), ...Object.keys(WALKERS[world] ?? {}), ...Object.keys(TARGETS[world] ?? {}), ...Object.keys(SACRIFICES[world] ?? {}), ...Object.keys(SKIRMISHES[world] ?? {})])];
 
 // The files of a world's public events: [path below es/<world>, text]. `regions(hex)`: the slice sets a bundle is in; `patrol(hex)`: the
 // bundles with squad groups that share one of them.
@@ -1803,6 +1933,10 @@ export function eventFiles(world, place, regions, patrol) {
       [`${world}_event_vex_preset.esu`, vexPreset(world)],
       [`${world}_event_vex_cloud.esu`, vexCloud(world)],
       [`${world}_event_vex.esu`, vexText(world)],
+    ] : []),
+    ...(SKIRMISHES[world] ? [
+      [`${world}_event_skirmish_preset.esu`, skirmishPreset(world)],
+      [`${world}_event_skirmish.esu`, skirmishText(world)],
     ] : []),
     ...[...classes].map(([name, text]) => [`${name}.esu`, text]),
     ...bundles.map((hex) => [`${world}/bundle_${hex}.es`, bundleText(world, place, hex, regions(hex), patrol(hex))]),

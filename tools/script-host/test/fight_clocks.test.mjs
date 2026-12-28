@@ -55,6 +55,7 @@ const NAMED = [
   ["_event_warsat_drop_one.esu", "not fighting", "a public event's next wave: it ends with its own four minutes or the Warsat"],
   ["_event_warsat_only_3.esu", "not fighting", "a public event's next wave: it ends with its own four minutes or the Warsat"],
   ["_event_walker.esu", "not fighting", "a public event's next ship: it ends with its own five minutes or the Walker"],
+  ["_event_skirmish.esu", "stage == 0", "two factions' next wave, whoever hides: the fight ends with its own five minutes, and nobody has to win it"],
   ["arena_champion_defend.esu", "run_done", "a Prison of Elders twist on objects, not enemies"],
   ["arena_champion_destroy.esu", "run_done", "a Prison of Elders twist on objects, not enemies"],
   ["arena_champion_cabal.es", "cabal_destroy_objects_twist.gone()", "the same twist"],

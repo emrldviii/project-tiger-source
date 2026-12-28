@@ -64,6 +64,8 @@ objective's marker hangs on him (`nav_point_activate(member)`).
 game said an incident of the event's: `vex_block_sacrifice` comes once for each Vex who gives himself up at a conflux (`event_incident`). A squad is told up to six
 temperaments.
 Enemies who are to go get `activate_temperament("temper_despawn")` and fade away; a mission's temperaments are not sent yet.
+`<objective>.announce(name)` has the host say one of the game's own lines to everybody in the area (`announce`), by an incident's name or its hash. It
+shows nothing of the objective itself.
 When one comes, and which, is the host's to say (`event_times.rs`, by the clock): `public_event` names it and `<objective>.is_due()` is true once.
 LAB, on the activity host: `D1_SCRIPTHOST_EVENT_WAIT=60` has them come in turn, 60 s after the area starts and after one another;
 `D1_SCRIPTHOST_EVENT_KIND=vex` with it only those whose rows' name has the word in it.

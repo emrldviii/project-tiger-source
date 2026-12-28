@@ -53,6 +53,7 @@ export function bindSquadReports(runtime, reports, itemKey, assistReports, waitS
   // survivors sets carried without starting a new wave.
   const bodies = writer.bodies.bind(writer);
   writer.bodies = (row, count, change) => {
+    if (count > 0) count = waitStateByWriter.get(writer)?.asks || count; // place(n) below
     // The script's own remove() or kill(), where it reaches the client (named_members.mjs comeAndGo): gone at once.
     if (waitState?.gone && comeAndGo()) {
       const key = itemKey(row.bundle, row.typeIndex);
@@ -260,6 +261,20 @@ export function installNatives56578(bs, log) {
       if (method !== "count_lost") return undefined;
       return waitStateByWriter.get(self.writer)?.lost?.get(bs.api.itemKey(self.row.bundle, self.row.typeIndex))?.count ?? 0;
     });
+    // <squad>.place(n) of a public area: n bodies, where BullShcript has as many as the content's roster (no number of bodies is in it).
+    bs.nativeRegistry.rowVerb(
+      (self) => self.row?.typeId === self.types.Squad && waitStateByWriter.get(self.writer)?.publicArea,
+      (self, method, args) => {
+        if (method !== "place" || !(Number(args[0]) > 0)) return undefined;
+        const state = waitStateByWriter.get(self.writer);
+        state.asks = Number(args[0]);
+        try {
+          return bs.nativeRegistry.lookup("place")(self, []);
+        } finally {
+          state.asks = 0;
+        }
+      },
+    );
     // <player_objective>.is_due(): the host wants this public event to begin (public_event); true once for each time it says so.
     bs.nativeRegistry.rowVerb((self) => self.row?.typeId === self.types.PlayerObjective, (self, method) => {
       if (method !== "is_due") return undefined;
