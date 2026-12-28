@@ -31,6 +31,11 @@ back. Slurs and threats are never sent. Swearing is; "Hide bad language" in F10 
 Type `/g `, `/f ` or `/w name ` to switch to global, fireteam or a whisper; `/r ` answers the last whisper.
 `/mute name` hides someone for you, `/mute` alone lists who is hidden. `/help` lists the server's commands. While the box is open the game gets no keys.
 
+### Ability colours
+
+Your grenade and melee boxes take the colour of your subclass, as in Destiny 2: orange for solar, purple for void, blue
+for arc. Switch it off and they are the game's blue again. Only you see it.
+
 ### Item maker
 
 Your own guns, armor, sparrows and shaders, put together from what the game has ([lab/item-maker](../lab/item-maker/README.md)). It is not on the

@@ -384,4 +384,5 @@ run-mods: $(MODS_TEST) $(MODRUN)
 	rm -rf build/mods/tmp
 	./$(MODS_TEST) ../mods build/mods/tmp src/settings.c
 	./$(MODRUN) ../mods/chat ../mods/chat/events.txt > build/mods/chat-session.txt
+	./$(MODRUN) ../mods/ability-colours ../mods/ability-colours/events.txt > build/mods/ability-colours-session.txt
 check: run-mods

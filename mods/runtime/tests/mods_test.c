@@ -520,6 +520,36 @@ static void abilities(void) {
     element = "";
 }
 
+/* the ability colours mod, as it comes with the release */
+static void ability_colours(void) {
+    element = "";
+    start(mods_dir, NULL, "our", "");
+    CHECK(info("ability-colours").name[0] && !info("ability-colours").on); /* off until switched on */
+    element = "void";
+    frame(0.1);
+    NOT_SAW("abilities");
+    CHECK(d1mod_set_on("ability-colours", 1)); /* in the middle of the game */
+    SAW("abilities 7686282\n");
+    clear();
+    element = "solar";
+    frame(0.1);
+    element = "arc";
+    frame(0.1);
+    frame(0.1);
+    SAW("abilities 13785628\nabilities 5022642\n");
+    CHECK(count("abilities ") == 2);
+    clear();
+    element = "";
+    frame(0.1);
+    SAW("abilities -1\n");
+    element = "solar";
+    frame(0.1);
+    clear();
+    CHECK(d1mod_set_on("ability-colours", 0));
+    CHECK(count("abilities -1") == 1 && count("abilities ") == 1);
+    element = "";
+}
+
 /* the example in the documents for mod authors runs, and does what it says */
 static void documented(void) {
     static char script[8192];
@@ -1005,6 +1035,7 @@ int main(int argc, char** argv) {
     switching();
     documented();
     abilities();
+    ability_colours();
     chat();
     reviewed();
     d1mod_stop();
