@@ -19,7 +19,7 @@
 //! packet when it differs (56578 0xB62E58), so every member has to go through every step: who has nothing to do gets a 23
 //! with no slots. A step that is not the next one ends the game (0xB51C9B, 0xB5366D).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::entity::{EntitySlotMask, ENTITY_INDEX_COUNT, ENTITY_MASK_BYTES};
@@ -85,7 +85,8 @@ struct LeftBehind {
 pub struct SlotLedger {
     epoch: u8,
     holders: BTreeMap<usize, Holder>,
-    left_behind: BTreeMap<usize, LeftBehind>,
+    /// By area and who let go of it: two may walk out of one area, one after the other.
+    left_behind: BTreeMap<(usize, usize), LeftBehind>,
 }
 
 impl SlotLedger {
@@ -117,24 +118,28 @@ impl SlotLedger {
     /// udt 32: `from`'s game let go of `slots` in `area`. Its player is still in the area, as a rule.
     pub fn let_go(&mut self, from: usize, area: usize, slots: &EntitySlotMask, gone: bool, now: Instant) {
         if slots.count() > 0 {
-            self.left_behind.insert(area, LeftBehind { from, slots: slots.clone(), since: now, gone });
+            self.left_behind.insert((area, from), LeftBehind { from, slots: slots.clone(), since: now, gone });
         }
     }
 
     /// The areas `member` let go of and is out of now that it is in `area`. Back in one, it has everything there again.
     pub fn walked(&mut self, member: usize, area: usize, now: Instant) -> Vec<usize> {
-        self.left_behind.retain(|a, l| l.from != member || (*a != area && (l.gone || now.saturating_duration_since(l.since) < WALKS_OUT)));
+        self.left_behind.retain(|(a, _), l| l.from != member || (*a != area && (l.gone || now.saturating_duration_since(l.since) < WALKS_OUT)));
         for l in self.left_behind.values_mut().filter(|l| l.from == member) {
             l.gone = true;
         }
-        self.left_behind.iter().filter(|(_, l)| l.gone).map(|(a, _)| *a).collect()
+        self.left_behind.iter().filter(|(_, l)| l.gone).map(|((a, _), _)| *a).collect::<BTreeSet<_>>().into_iter().collect()
     }
 
     /// `heir` is in `area`, whose last game let go of it: how much it carries on with.
     pub fn take_up(&mut self, area: usize, heir: usize) -> usize {
-        let Some(l) = self.left_behind.remove(&area) else { return 0 };
-        self.abandon(l.from, heir, &l.slots);
-        l.slots.count()
+        let left: Vec<_> = self.left_behind.iter().filter(|((a, _), l)| *a == area && l.gone).map(|(k, _)| *k).collect();
+        let mut n = 0;
+        for l in left.iter().filter_map(|k| self.left_behind.remove(k)) {
+            self.abandon(l.from, heir, &l.slots);
+            n += l.slots.count();
+        }
+        n
     }
 
     /// Up to `count` more slots for `member`, from the end that no member's own range comes to.
@@ -306,6 +311,21 @@ mod tests {
         l.let_go(1, 13, &set([1]), true, later(101));
         l.purge(&set([1]));
         assert_eq!(l.take_up(13, 0), 0, "nothing is left of it");
+    }
+
+    #[test]
+    fn two_who_walk_out_of_one_area_leave_both_their_parts() {
+        let now = Instant::now();
+        let mut l = SlotLedger::default();
+        l.join(0, 0..500);
+        l.join(1, 500..1000);
+        l.join(2, 1000..1500);
+        l.let_go(0, 7, &set([1, 2]), false, now);
+        l.let_go(1, 7, &set([501]), false, now);
+        assert_eq!(l.walked(0, 13, now), [7]);
+        assert_eq!(l.take_up(7, 2), 2, "the second one's player is still there");
+        assert_eq!(l.walked(1, 13, now), [7]);
+        assert_eq!(l.take_up(7, 2), 1);
     }
 
     #[test]
