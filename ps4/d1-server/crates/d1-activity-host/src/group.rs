@@ -51,10 +51,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use d1_mp::identity::bot_ids;
 
 use crate::entity::{EntitySlotMask, ENTITY_INDEX_COUNT};
+use crate::slot_handover::{SlotLedger, SlotOrder};
 use crate::messages::ReplicateMembership as RM;
 
 /// Member slots in a membership image (`11840 / 592`).
@@ -112,6 +114,8 @@ pub struct Member {
     step_kills: u32,
     /// Its answer to the group's slice-set request ([`RM::MEMBER_REQUEST_TOKEN`]).
     request_token: u8,
+    /// The area it is in (its slice set / 8), once it reported one ([`GroupLink::in_area`]).
+    area: Option<usize>,
 }
 
 impl Member {
@@ -177,6 +181,13 @@ pub struct InstanceGroup {
     /// The cinematic activity played here and the last of its scene steps a member finished or
     /// skipped: that scene is over for every member.
     cinematic_over: Option<(u32, usize)>,
+    /// Who holds which entity slots.
+    slots: SlotLedger,
+    /// Its members share a fight: what one leaves behind goes to another.
+    hands_over: bool,
+    /// A public instance's own area, and the member whose game runs what lives in it ([`Self::runner`]).
+    home: Option<usize>,
+    runner: Option<usize>,
 }
 
 impl InstanceGroup {
@@ -223,6 +234,49 @@ impl InstanceGroup {
         let from = self.physics_host;
         self.physics_host = self.members.values().min_by_key(|m| m.joined).map(|m| m.slot);
         Migration { from, to: self.physics_host }
+    }
+
+    /// The member whose game runs a public instance's area: the physics host, until it is elsewhere and another member is
+    /// there. Its connection stays with the instance when its player walks on, and nobody ran the enemies around the ones who
+    /// stayed. Not the same as [`Self::physics_host`], whom the membership names as the session's host.
+    pub fn runner(&self) -> Option<usize> {
+        self.runner.filter(|s| self.members.contains_key(s)).or(self.physics_host)
+    }
+
+    /// Who carries on with what is left in `area`: the member who runs a public instance's area, else the earliest there, and
+    /// not `leaver`.
+    fn heir(&self, area: usize, leaver: Option<usize>) -> Option<usize> {
+        let there = |m: &&Member| Some(m.slot) != leaver && m.area == Some(area);
+        let runner = self.runner().filter(|_| self.home == Some(area)).and_then(|r| self.members.get(&r));
+        runner.filter(there).or_else(|| self.members.values().filter(there).min_by_key(|m| m.joined)).map(|m| m.slot)
+    }
+
+    /// `slot` left the instance, or its game starts over. Somebody has to say what is left in its slots: the one who carries
+    /// on where it was, or anybody.
+    fn release_slots_of(&mut self, slot: usize, area: Option<usize>) {
+        let others = || self.members.values().filter(|m| m.slot != slot);
+        let heir = area.and_then(|a| self.heir(a, Some(slot)));
+        let heir = heir.or_else(|| self.runner().filter(|r| *r != slot && self.members.contains_key(r)));
+        let heir = heir.or_else(|| others().min_by_key(|m| m.joined).map(|m| m.slot));
+        self.slots.leave(slot, heir.filter(|_| self.hands_over));
+    }
+
+    fn release_slots(&mut self, slot: usize) {
+        if let Some(area) = self.members.get(&slot).map(|m| m.area) {
+            self.release_slots_of(slot, area);
+        }
+    }
+
+    fn settle_runner(&mut self) {
+        let Some(home) = self.home else { return };
+        let now = self.runner();
+        let there = |m: &&Member| m.area == Some(home);
+        if now.and_then(|s| self.members.get(&s)).is_none_or(|m| m.area.is_some_and(|a| a != home)) {
+            if let Some(next) = self.members.values().filter(there).min_by_key(|m| m.joined).map(|m| m.slot) {
+                tracing::info!("⭐ shared instance: area {home} passes from peer slot {now:?} to peer slot {next}, who is in it");
+                self.runner = Some(next);
+            }
+        }
     }
 
     /// ⭐ Write this instance's members into a membership image built for one of them (the solo
@@ -348,6 +402,9 @@ pub struct Joined {
     pub generation: u64,
     /// Set when this join elected a physics host (the instance was empty).
     pub migration: Option<Migration>,
+    /// The instance's replication epoch, for the join result, and the member's entity slots ([`SlotLedger::join`]).
+    pub epoch: u8,
+    pub entities: EntitySlotMask,
 }
 
 /// How many places of the list a client looks through for a player ([`InstanceGroup::bot_seats`]).
@@ -408,10 +465,13 @@ impl InstanceGroups {
                 g.next_join
             }
         };
-        g.members.insert(slot, Member { conn, slot, identity: id.try_into().unwrap(), properties: props.to_vec(), joined, in_world: false, step_kills: 0, request_token: 0 });
+        // On the same connection: a new load, and nothing of the old one is his any more.
+        g.release_slots(slot);
+        g.members.insert(slot, Member { conn, slot, identity: id.try_into().unwrap(), properties: props.to_vec(), joined, in_world: false, step_kills: 0, request_token: 0, area: None });
+        let (epoch, entities) = g.slots.join(slot, entity_range(slot));
         let migration = if g.physics_host.is_none() { Some(g.elect_earliest()) } else { None };
         g.generation += 1;
-        Ok(Joined { slot, physics_host: g.physics_host, generation: g.generation, migration })
+        Ok(Joined { slot, physics_host: g.physics_host, generation: g.generation, migration, epoch, entities })
     }
 
     /// Hold a place for each of `peers` that has none. `fresh` (a new startup of `host`) first drops
@@ -443,11 +503,16 @@ impl InstanceGroups {
     /// is forgotten (its scripts' state belongs to the instance, which reconciles a new arrival).
     pub fn leave(&mut self, host: u64, conn: u64) -> Option<Migration> {
         let g = self.groups.get_mut(&host)?;
-        let slot = g.members.values().find(|m| m.conn == conn)?.slot;
+        let (slot, area) = g.members.values().find(|m| m.conn == conn).map(|m| (m.slot, m.area))?;
         g.members.remove(&slot);
         g.views.remove(&slot);
         g.generation += 1;
         let migration = (g.physics_host == Some(slot)).then(|| g.elect_earliest());
+        if g.runner == Some(slot) {
+            g.runner = None;
+        }
+        g.settle_runner();
+        g.release_slots_of(slot, area);
         if g.members.is_empty() {
             self.groups.remove(&host);
         }
@@ -678,6 +743,99 @@ impl GroupLink {
         }
     }
 
+    /// This member's own instance group, while it is in one.
+    fn with_group<T>(&self, f: impl FnOnce(&mut InstanceGroup, usize) -> T) -> Option<T> {
+        let (host, slot) = (self.host?, self.slot?);
+        let mut groups = self.lock();
+        Some(f(groups.groups.get_mut(&host)?, slot))
+    }
+
+    /// This member is in slice set `region` now.
+    pub fn in_area(&self, region: u32, now: Instant) {
+        let area = region as usize >> 3;
+        self.with_group(|g, slot| {
+            if let Some(m) = g.members.get_mut(&slot) {
+                m.area = Some(area);
+            }
+            g.settle_runner();
+            for left in g.slots.walked(slot, area, now) {
+                if let Some(heir) = g.heir(left, None) {
+                    let n = g.slots.take_up(left, heir);
+                    tracing::info!("⭐ shared instance: peer slot {heir} carries on with the {n} entities left behind in area {left}");
+                }
+            }
+        });
+    }
+
+    /// udt 32: this member's game let go of `slots` in `area`, which its player is walking out of. Who is there then carries on
+    /// with them ([`Self::in_area`]), or who comes there next.
+    pub fn let_go(&self, area: usize, slots: &EntitySlotMask, now: Instant) {
+        self.with_group(|g, slot| {
+            let there = g.members.get(&slot).is_some_and(|m| m.area == Some(area));
+            g.slots.let_go(slot, area, slots, !there, now);
+            if let Some(heir) = g.heir(area, Some(slot)).filter(|_| !there) {
+                g.slots.take_up(area, heir);
+            }
+        });
+    }
+
+    /// Whether the games of this instance hand over what one leaves behind: they share a fight.
+    pub fn set_hands_over(&self, on: bool) {
+        self.with_group(|g, _| g.hands_over = on);
+    }
+
+    pub fn hands_over(&self) -> bool {
+        self.with_group(|g, _| g.hands_over).unwrap_or(false)
+    }
+
+    /// Whether steps of the handover are due: a grant waits for them.
+    pub fn slot_orders_due(&self) -> bool {
+        self.with_group(|g, slot| g.slots.due(slot)).unwrap_or(false)
+    }
+
+    /// The instance is slice set `region`'s public instance.
+    pub fn set_home(&self, region: u32) {
+        self.with_group(|g, _| {
+            g.home = Some(region as usize >> 3);
+            g.settle_runner();
+        });
+    }
+
+    /// Whether this member's game runs the area of its public instance ([`InstanceGroup::runner`]). One in no instance has
+    /// nobody else who could.
+    pub fn runs_the_area(&self) -> bool {
+        self.with_group(|g, slot| g.runner() == Some(slot)).unwrap_or(true)
+    }
+
+    /// udt 25: this member's game left `slots` behind in `area`. The earliest other member there carries on with them.
+    /// Returns who.
+    pub fn abandon_slots(&self, area: usize, slots: &EntitySlotMask) -> Option<usize> {
+        self.with_group(|g, slot| {
+            let heir = g.heir(area, Some(slot)).unwrap_or(slot);
+            g.slots.abandon(slot, heir, slots);
+            heir
+        })
+    }
+
+    /// udt 26: nothing is left in `slots`.
+    pub fn purge_slots(&self, slots: &EntitySlotMask) {
+        self.with_group(|g, _| g.slots.purge(slots));
+    }
+
+    /// udt 19 and 20: more entity slots for this member, and some it gave back.
+    pub fn more_slots(&self, count: u32) -> Option<EntitySlotMask> {
+        self.with_group(|g, slot| g.slots.more(slot, count))
+    }
+
+    pub fn give_back_slots(&self, slots: &EntitySlotMask) {
+        self.with_group(|g, slot| g.slots.give_back(slot, slots));
+    }
+
+    /// The handover's steps this connection has to send, in order.
+    pub fn take_slot_orders(&self) -> Vec<SlotOrder> {
+        self.with_group(|g, slot| g.slots.take(slot)).unwrap_or_default()
+    }
+
     /// This member's game took up a slice-set request: every member's list says so.
     pub fn answered_request(&self, token: u8) {
         let (Some(host), Some(slot)) = (self.host, self.slot) else { return };
@@ -712,13 +870,13 @@ impl GroupLink {
         }
     }
 
-    /// Only the elected physics host reports another member's kills. Resolve
+    /// Only the member who runs the area reports another member's kills. Resolve
     /// under the membership lock so a migration or slot reuse cannot redirect XP.
     /// Whether a member took them.
     pub(crate) fn report_step_kills(&self, player: [u8; 8], kills: u32) -> bool {
         let mut groups = self.lock();
         let Some(g) = self.host.and_then(|h| groups.groups.get_mut(&h)) else { return false };
-        if self.slot.is_none() || g.physics_host != self.slot { return false; }
+        if self.slot.is_none() || g.runner() != self.slot { return false; }
         let Some(m) = g.members.values_mut().find(|m| m.conn != self.conn
             && crate::scoreboard_rows::native_identity(&m.identity) == Some(player))
         else { return false };
@@ -828,6 +986,78 @@ mod tests {
     }
 
     #[test]
+    fn a_public_area_is_run_by_somebody_who_is_in_it() {
+        let groups = InstanceGroups::shared();
+        let (mut a, mut b, mut c) = (GroupLink::new(groups.clone(), 1), GroupLink::new(groups.clone(), 2), GroupLink::new(groups.clone(), 3));
+        for (l, n) in [(&mut a, 0xA1), (&mut b, 0xB2), (&mut c, 0xC3)] {
+            l.join(1, &join_request(HOST, n, 0xF1)).unwrap();
+        }
+        let now = Instant::now();
+        let runs = |l: [&GroupLink; 3]| l.map(|l| l.runs_the_area());
+        a.set_home(56);
+        b.in_area(56, now);
+        assert_eq!(runs([&a, &b, &c]), [true, false, false], "the first is still on its way");
+        a.in_area(56, now);
+        c.in_area(104, now);
+        a.in_area(104, now);
+        assert_eq!(runs([&a, &b, &c]), [false, true, false], "it walked on, the second stays");
+        assert_eq!(groups.lock().unwrap().get(HOST).unwrap().physics_host(), a.slot(), "the session's host stays who it was");
+        a.in_area(56, now);
+        assert_eq!(runs([&a, &b, &c]), [false, true, false], "back: the other keeps it");
+        b.in_area(104, now);
+        assert_eq!(runs([&a, &b, &c]), [true, false, false]);
+        a.in_area(104, now);
+        assert_eq!(runs([&a, &b, &c]), [true, false, false], "nobody there: as it was");
+        b.in_area(56, now);
+        assert_eq!(runs([&a, &b, &c]), [false, true, false]);
+        drop(b);
+        assert_eq!(runs([&a, &a, &c]), [true, true, false], "it left");
+    }
+
+    #[test]
+    fn what_a_member_leaves_behind_goes_to_one_who_is_there() {
+        let groups = InstanceGroups::shared();
+        let (mut a, mut b, mut c) = (GroupLink::new(groups.clone(), 1), GroupLink::new(groups.clone(), 2), GroupLink::new(groups, 3));
+        for (l, n) in [(&mut a, 0xA1), (&mut b, 0xB2), (&mut c, 0xC3)] {
+            l.join(1, &join_request(HOST, n, 0xF1)).unwrap();
+        }
+        let now = Instant::now();
+        let mut left = EntitySlotMask::empty();
+        left.set(9);
+        a.in_area(104, now);
+        b.in_area(56, now);
+        c.in_area(104, now);
+        assert_eq!(a.abandon_slots(13, &left), c.slot(), "not the earlier one elsewhere");
+        let none = EntitySlotMask::empty();
+        let claims = |l: &GroupLink| match &l.take_slot_orders()[..] {
+            [SlotOrder::Claim { epoch, slots }] => (*epoch, slots.clone()),
+            o => panic!("{o:?}"),
+        };
+        assert_eq!([claims(&a), claims(&b), claims(&c)], [(1, none.clone()), (1, none.clone()), (1, left.clone())]);
+        a.in_area(56, now);
+        assert_eq!(c.abandon_slots(13, &left), c.slot(), "nobody else there: itself");
+        assert_eq!([claims(&a), claims(&b), claims(&c)], [(2, none.clone()), (2, none.clone()), (2, left.clone())]);
+        // The enemies of an area are named as it is let go of, a moment before its player is out of it. Nobody else is there: they
+        // wait for the next one.
+        c.let_go(13, &left, now);
+        c.in_area(56, now);
+        assert!(![&a, &b, &c].iter().any(|l| l.slot_orders_due()));
+        b.in_area(104, now);
+        assert_eq!([claims(&a), claims(&b), claims(&c)], [(3, none.clone()), (3, left.clone()), (3, none.clone())]);
+        // Somebody is: he carries on at once.
+        a.in_area(104, now);
+        b.let_go(13, &left, now);
+        assert!(!a.slot_orders_due(), "its player is still in it");
+        b.in_area(56, now);
+        assert_eq!([claims(&a), claims(&b), claims(&c)], [(4, left), (4, none.clone()), (4, none.clone())]);
+        // One leaves the instance: all he had, for one who is where he was.
+        a.set_hands_over(true);
+        a.in_area(56, now);
+        drop(b);
+        assert_eq!([claims(&a), claims(&c)], [(5, entity_mask(1)), (5, none)]);
+    }
+
+    #[test]
     fn a_refused_join_still_leaves_the_old_instance() {
         let groups = InstanceGroups::shared();
         for n in 0..MEMBER_CAPACITY as u64 {
@@ -838,6 +1068,7 @@ mod tests {
         assert!(a.join(HOST, &join_request(HOST + 1, 0xA1, 0xF2)).is_err());
         assert!(groups.lock().unwrap().get(HOST).is_none(), "no ghost member");
         assert_eq!((a.host(), a.slot()), (None, None));
+        assert!(a.runs_the_area(), "it is served alone");
     }
 
     #[test]

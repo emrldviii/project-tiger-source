@@ -557,6 +557,10 @@ struct AmbientRuns {
     orphans: BTreeMap<(u64, u32, i16), Instant>,
     /// Who takes part in each instance's public event, and the messages about one that wait for a member's connection.
     engaged: HashMap<u64, Vec<crate::rewards::CharacterRef>>,
+    /// Each member's last kill, and when a squad of each instance's public event last lost somebody. Only the game that runs the
+    /// area says the latter, for everybody's kills.
+    kills: HashMap<(u64, crate::rewards::CharacterRef), Instant>,
+    event_losses: HashMap<u64, Instant>,
     messages: Vec<(u64, [u8; 8], Vec<u8>)>,
 }
 
@@ -681,7 +685,7 @@ impl Clone for PublicRows {
 }
 
 /// The region a bubble key names.
-fn region_of(key: InstanceKey) -> Option<u32> {
+pub(crate) fn region_of(key: InstanceKey) -> Option<u32> {
     match key {
         InstanceKey::Bubble { region, .. } => Some(region),
         InstanceKey::Social(_) => None,
@@ -946,11 +950,8 @@ pub struct PublicHost {
     claim: u64,
     /// Where this connection's clock was, and when ([`Self::follow_clock`]).
     own_clock: Option<(u32, Instant)>,
-    /// What each squad of the area has lost by this member's game (its generation, and how many), when one of the public event's last
-    /// lost somebody, and when this member last killed an enemy ([`Self::kills_in_event`]).
+    /// What each squad of the area has lost by this member's game: its generation, and how many.
     squad_losses: HashMap<RowKey, (u32, i32)>,
-    event_loss: Option<Instant>,
-    own_kill: Option<Instant>,
     character: u64,
     selected: Option<InstanceKey>,
     /// The open-world layer, when the host was given one ([`Self::with_open_world`]).
@@ -1039,8 +1040,6 @@ impl PublicHost {
             loot: Arc::default(),
             own_clock: None,
             squad_losses: HashMap::new(),
-            event_loss: None,
-            own_kill: None,
             worlds: Arc::new(Mutex::new(HashMap::new())),
             host_id: 0,
             public_checksums: Arc::new(HashMap::new()),
@@ -1080,7 +1079,7 @@ impl PublicHost {
         self.grant_held_back = None;
     }
 
-    /// The member who ran the world left and this one is elected: its grant, as a frame of
+    /// The member who ran the world left it and this one runs it now: its grant, as a frame of
     /// authority alone (the caller stamps it, `init = 0`). Once.
     pub fn take_over(&mut self) -> Option<Result<Vec<u8>, String>> {
         if !self.guest {
@@ -1094,6 +1093,33 @@ impl PublicHost {
             b.authority = Some(grant.clone());
         }
         Some(self.personal.as_ref().ok_or("no encoder on this public host".to_string()).and_then(|encode| encode(Some(grant), &[])))
+    }
+
+    /// Another member runs the world now (this one is elsewhere): everything it was granted is taken away, as a frame of
+    /// authority alone. Only `applied` ends a grant (eboot 0x2A1AB0, #1306); without it the game would take the area up again
+    /// on its return, beside the one who has it then. Once.
+    pub fn hand_over(&mut self) -> Option<Result<Vec<u8>, String>> {
+        if self.guest {
+            return None;
+        }
+        let machine = crate::row_encoders::machine_of_identity(&self.identity.identity)?;
+        let grant = d1_oracle::sensor::SensorAuthority::join_grant(machine, self.join_bubbles?);
+        let mut taken = grant.clone();
+        for block in (0..u128::BITS as usize).filter(|b| grant.changed >> b & 1 == 1) {
+            let entry = 4 + 12 * block;
+            taken.image[entry..entry + 12].fill(0);
+            taken.image[entry + 10] = 1;
+            // Its next grant is a new one.
+            let count = self.renewals.entry(block).or_default();
+            *count = count.saturating_add(1);
+        }
+        self.guest = true;
+        self.grant_held_back = Some(grant);
+        (self.gave_up, self.renew_due) = (BTreeMap::new(), 0);
+        if let Some(b) = self.last_built.as_mut() {
+            b.authority = None;
+        }
+        Some(self.encode_authority(taken))
     }
 
     /// udt 32: the client's game gave `block` up and takes it again only on a new sequence number. It is due back
@@ -1459,6 +1485,8 @@ impl PublicHost {
         runs.counts.retain(|k, _| k.0 != host_id);
         runs.orphans.retain(|k, _| k.0 != host_id);
         runs.engaged.remove(&host_id);
+        runs.kills.retain(|k, _| k.0 != host_id);
+        runs.event_losses.remove(&host_id);
         runs.messages.retain(|m| m.0 != host_id);
         if runs.runs.remove(&host_id).is_some() {
             tracing::info!("public ambient: instance {host_id:#018x} is empty; its ambient run stops (D1_AH_PUBLIC_AMBIENT)");
@@ -1500,7 +1528,7 @@ impl PublicHost {
             let members: Vec<_> = rows.iter().filter(|r| r.kind == crate::row_encoders::KIND_ACTOR).cloned().collect();
             b.on_ambient_row_states(&members);
             if b.event_enemy_is_hurt() {
-                self.takes_part(&mut b);
+                self.takes_part(&self.identity, &mut b);
             }
         };
     }
@@ -1534,22 +1562,31 @@ impl PublicHost {
         }
         let Some(run) = self.ambient_runs.lock().ok().and_then(|r| r.runs.get(&self.host_id).cloned()) else { return };
         let Ok(mut b) = run.lock() else { return };
+        let on = b.event_is_on(); // the last of them ends it
         b.on_event_losses(tallies);
         for t in tallies {
             let now = (t.generation, t.lost.iter().sum());
             let was = self.squad_losses.insert(RowKey { group: t.group, kind: 1, index: t.index }, now);
             if b.is_the_events(t.group) && now.1 > was.filter(|w| w.0 == now.0).map_or(0, |w| w.1) {
-                self.event_loss = Some(Instant::now());
+                if let Ok(mut runs) = self.ambient_runs.lock() {
+                    runs.event_losses.insert(self.host_id, Instant::now());
+                }
             }
         }
-        if b.event_is_on() && self.kills_in_event() {
-            self.takes_part(&mut b);
+        if on {
+            self.killers_take_part(&mut b);
         }
     }
 
-    /// This member killed an enemy, and a squad of the public event lost somebody at the same time: neither report says more.
-    fn kills_in_event(&self) -> bool {
-        [self.own_kill, self.event_loss].iter().all(|at| at.is_some_and(|at| at.elapsed() <= KILL_AND_LOSS))
+    /// Whoever killed an enemy as a squad of the public event lost somebody takes part: neither report says more.
+    fn killers_take_part(&self, b: &mut ScriptBridge) {
+        let recent = |at: &Instant| at.elapsed() <= KILL_AND_LOSS;
+        let killers: Vec<_> = self.ambient_runs.lock().ok().filter(|r| r.event_losses.get(&self.host_id).is_some_and(recent)).map_or_else(Vec::new, |r| {
+            r.kills.iter().filter(|((host, _), at)| *host == self.host_id && recent(at)).map(|((_, who), _)| who.clone()).collect()
+        });
+        for who in &killers {
+            self.takes_part(who, b);
+        }
     }
 
     /// This member's game reports something while the area's public event runs: `trigger`, a player trigger he went through, and
@@ -1565,29 +1602,33 @@ impl PublicHost {
             b.on_event_use(id);
         }
         if killed {
-            self.own_kill = Some(Instant::now());
+            if let Ok(mut runs) = self.ambient_runs.lock() {
+                runs.kills.insert((self.host_id, self.identity.clone()), Instant::now());
+            }
+            if b.event_is_on() {
+                self.killers_take_part(&mut b);
+            }
         }
         // A trigger of the area outside an event, or one of the patrol's, is the scripts' business alone.
         let came = trigger.is_some_and(|t| b.on_event_trigger(t) && b.is_the_events(t.0));
-        if !(came && b.event_is_announced()) && !(killed && b.event_is_on() && self.kills_in_event()) {
-            return;
+        if came && b.event_is_announced() {
+            self.takes_part(&self.identity, &mut b);
         }
-        self.takes_part(&mut b);
     }
 
-    /// This member takes part in the area's public event from now on: he is told so, once.
-    fn takes_part(&self, b: &mut ScriptBridge) {
-        let Some(player) = self.player_key() else { return };
+    /// The member `who` takes part in the area's public event from now on: he is told so, once.
+    fn takes_part(&self, who: &crate::rewards::CharacterRef, b: &mut ScriptBridge) {
+        let Some(player) = crate::row_encoders::player_key_of_identity(&who.identity) else { return };
         let new = self.ambient_runs.lock().is_ok_and(|mut runs| {
             let engaged = runs.engaged.entry(self.host_id).or_default();
-            let new = !engaged.contains(&self.identity);
+            let new = !engaged.contains(who);
             if new {
-                engaged.push(self.identity.clone());
+                engaged.push(who.clone());
             }
             new
         });
         if new {
-            tracing::info!("⭐ public instance {:#018x}: this member takes part in the public event", self.host_id);
+            tracing::info!("⭐ public instance {:#018x}: player {:#018x} takes part in the public event", self.host_id, u64::from_be_bytes(player));
             b.say_event(player, &[crate::public_events::INCIDENT_EVENT_ENGAGED]);
         }
     }
@@ -1602,7 +1643,7 @@ impl PublicHost {
         let Some(run) = self.ambient_runs.lock().ok().and_then(|r| r.runs.get(&self.host_id).cloned()) else { return };
         let Ok(mut b) = run.lock() else { return };
         if b.event_enemy_is_hurt() {
-            self.takes_part(&mut b);
+            self.takes_part(&self.identity, &mut b);
         }
         let engaged = self.ambient_runs.lock().is_ok_and(|r| r.engaged.get(&self.host_id).is_some_and(|e| e.contains(&self.identity)));
         let takes_part = engaged || (self.routed.takes_part && b.event_is_over());
@@ -1685,6 +1726,7 @@ impl PublicHost {
         if let Some(e) = runs.engaged.get_mut(&self.host_id) {
             e.retain(|c| *c != self.identity);
         }
+        runs.kills.remove(&(self.host_id, self.identity.clone()));
         let me = self.player_key();
         runs.messages.retain(|m| m.0 != self.host_id || Some(m.1) != me);
         let gone: Vec<_> =
@@ -2625,6 +2667,44 @@ mod tests {
         assert_eq!(granted.lock().unwrap().last(), Some(&(true, 0)), "a frame of authority alone");
     }
 
+    /// The one who ran it walked on: its areas are ended (`applied`), and granted under a new number when it runs them again.
+    #[test]
+    fn a_member_who_walked_on_is_not_granted_the_area_any_more() {
+        let key = InstanceKey::Bubble { destination: Destination::Earth, region: 56 };
+        let list = PublicRegionList::parse(key, "t", "0xeaaf16e2 0xc 0 1 1\n");
+        let tables: Arc<Mutex<Vec<Option<d1_oracle::sensor::SensorAuthority>>>> = Arc::default();
+        let t = tables.clone();
+        let encode: PersonalEncoder = Arc::new(move |authority, _| {
+            t.lock().unwrap().push(authority);
+            Ok(vec![0x56])
+        });
+        let mut a = host_with(&[(key, Ok(vec![0x56]))]).with_personal_frames(&[list.clone()], encode);
+        a.identity.identity = vec![7; 40];
+        a.join_bubbles = Some(22);
+        a.role = Some(HostRole::PublicInstance { kind: JoinKind::Starts, mission_host: 1 });
+        assert!(a.personal_frame(&list.clients, 0xD1A0_0000_0000_0A00, Some(22)).is_some());
+        // Its machine, number and end mark for area 7, and which areas the table names.
+        let last = || {
+            let t = tables.lock().unwrap().last().unwrap().clone().expect("a table");
+            let e = &t.image[4 + 12 * 7..][..12];
+            (e[0], u16::from_le_bytes([e[8], e[9]]), e[10], t.changed)
+        };
+        let all = last().3;
+        assert_eq!(last(), (7, 1, 0, all));
+        assert!(a.take_over().is_none(), "it runs it");
+        a.gave_up(7, Instant::now());
+        assert!(a.hand_over().is_some_and(|f| f.is_ok()) && a.hand_over().is_none(), "once");
+        assert_eq!(last(), (0, 0, 1, all));
+        assert!(a.take_renewal(Instant::now() + Duration::from_secs(5)).is_none(), "nothing is due back");
+        assert!(a.repeat_frame(&[0x56]).is_some());
+        assert!(tables.lock().unwrap().last().unwrap().is_none(), "nor in a repeat of its list");
+        for number in [2, 3] {
+            assert!(a.take_over().is_some_and(|f| f.is_ok()));
+            assert_eq!(last(), (7, number, 0, all));
+            assert!(a.hand_over().is_some_and(|f| f.is_ok()));
+        }
+    }
+
     // ---- D1_AH_PUBLIC_AMBIENT (offline: a fake sidecar, no client) ----
 
     /// Region 56 of Earth with the player records and two squad rows of the ambient bundle, an open
@@ -2727,6 +2807,11 @@ mod tests {
         b.ambient_losses(&lost(t::AMBIENT_BUNDLE, 1));
         (91..93).for_each(|s| b.tick(at(s)));
         assert_eq!(types(&b), Some(vec![415]), "now one did");
+        // The game that runs the area is the only one to say so, for the other's kill too.
+        a.event_report(None, None, true);
+        b.ambient_losses(&lost(t::AMBIENT_BUNDLE, 2));
+        (93..95).for_each(|s| a.tick(at(s)));
+        assert_eq!((types(&a), types(&b)), (Some(vec![415]), None));
         objective(json!({"state": 0}), at(100));
         a.tick(at(100));
         assert_eq!((types(&a), types(&b), sidecar.lock().unwrap().events_paid.len()), (None, None, 1));

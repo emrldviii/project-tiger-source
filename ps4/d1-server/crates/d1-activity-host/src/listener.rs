@@ -615,6 +615,12 @@ impl AhConnection {
         // ⭐⭐ The udt-5 sensor frame, once the instance is Live. Armed only by `D1_AH_SENSOR_PHASE`;
         // driven from the tick as well as inbound traffic so it does not depend on the client
         // talking. Sent exactly once.
+        for push in self.instance.slot_orders() {
+            events.push(AhEvent::WantsToPush {
+                user_defined_type: push.message.user_defined_type(),
+            });
+            events.extend(self.try_push(push));
+        }
         if let Some(push) = self.instance.sensor_due(now) {
             events.push(AhEvent::WantsToPush {
                 user_defined_type: push.message.user_defined_type(),

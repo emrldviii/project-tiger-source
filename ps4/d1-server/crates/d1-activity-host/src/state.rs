@@ -1723,6 +1723,15 @@ impl ActivityInstance {
             if let (Some(p), Some(&block)) = (self.public.as_mut(), struct_image.first()) {
                 p.gave_up(block, now);
             }
+            // The list of what the game ran in that area: those who stay go on with it.
+            if let Some(link) = self.group.as_ref().filter(|g| g.hands_over()) {
+                if let (Some(&area), Some(slots)) = (struct_image.first(), crate::slot_handover::slots_of(struct_image)) {
+                    link.let_go(usize::from(area), &slots, now);
+                    if slots.count() > 0 {
+                        tracing::info!("⭐ shared instance {:#018x}: peer slot {:?} lets go of {} entities in area {area}", self.ah_id, link.slot(), slots.count());
+                    }
+                }
+            }
         }
         if let ClientMessage::ClientAuthoritativeDataUpdate { struct_image } = msg {
             self.track_current_slice(struct_image);
@@ -1749,6 +1758,9 @@ impl ActivityInstance {
             match self.public.as_mut().and_then(|p| p.on_slice_report(&world, struct_image, self.ah_id, Some(self.bubble_count as usize).filter(|&n| n > 0), now)) {
                 Some(Ok((key, frame))) => {
                     tracing::info!("⭐ public instance: serving {key:?}'s sensor list ({} bytes)", frame.len());
+                    if let (Some(g), Some(region)) = (&self.group, crate::public_host::region_of(key)) {
+                        g.set_home(region);
+                    }
                     self.sensor_payload = Some(frame);
                     self.sensor_sent = false;
                     self.sensor_last_sent = None;
@@ -1881,6 +1893,7 @@ impl ActivityInstance {
         }
         // ⭐⭐ The udt-5 sensor frame rides after the reply, once the instance is Live. It is armed
         // only when the run set `D1_AH_SENSOR_PHASE`, and it goes out exactly once.
+        out.extend(self.slot_orders());
         out.extend(self.sensor_due(now));
         if !out.is_empty() {
             self.last_pushed = now;
@@ -2027,6 +2040,10 @@ impl ActivityInstance {
             p.tick(now);
         }
         if !matches!(self.state, InstanceState::Live) || self.heartbeats == 0 {
+            return None;
+        }
+        // [`Self::slot_orders`] first: a game that is granted an area fills the squads whose enemies it does not have.
+        if self.group.as_ref().is_some_and(|g| g.slot_orders_due()) {
             return None;
         }
         // D1_AH_SCRIPTS_INTERACTABLE: the mission bridge's rows for this public instance's list.
@@ -2283,9 +2300,9 @@ impl ActivityInstance {
     /// Stamped like every frame (stamp mode, `D1_AH_SENSOR_STAMP`); without it nothing is sent.
     fn public_rows_due(&mut self, now: Instant) -> Option<AhPush> {
         self.follow_clock(now);
-        let runs_the_world = self.group.as_ref().is_some_and(|g| g.is_physics_host());
+        let runs_the_world = self.group.as_ref().is_none_or(|g| g.runs_the_area());
         let public = self.public.as_mut().filter(|p| p.is_public_instance())?;
-        if let Some(grant) = runs_the_world.then(|| public.take_over()).flatten() {
+        if let Some(grant) = if runs_the_world { public.take_over() } else { public.hand_over() } {
             let built = grant.and_then(|mut payload| {
                 let stamp = self.sensor_stamp.as_mut().ok_or("no stamp mode (D1_AH_SENSOR_STAMP)")?;
                 stamp.stamp_init(&mut payload, now, false, crate::codec::SchemaCodec::sensor_stamp_bit)?;
@@ -2293,12 +2310,12 @@ impl ActivityInstance {
             });
             match built {
                 Ok(payload) => {
-                    tracing::info!("⭐ public instance {:#x}: its world passes to this member", self.ah_id);
+                    tracing::info!("⭐ public instance {:#x}: its world passes {} this member", self.ah_id, if runs_the_world { "to" } else { "from" });
                     self.sensors_sent += 1;
                     self.last_pushed = now;
                     return Some(AhPush::new(self.ah_id, AhMessage::SensorAuthUpdate { payload }));
                 }
-                Err(e) => tracing::warn!("public instance {:#x}: the grant was not sent: {e}", self.ah_id),
+                Err(e) => tracing::warn!("public instance {:#x}: the change of who runs its world was not sent: {e}", self.ah_id),
             }
         }
         if let Some((block, grant)) = public.take_renewal(now) {
@@ -2700,6 +2717,8 @@ impl ActivityInstance {
                 // instance's host id, not this connection's own.
                 let mut group_slot = None;
                 let mut group_host = None;
+                // The epoch its game starts at and its entity slots: the instance's, once it has members.
+                let (mut epoch, mut group_entities) = (self.replication_epoch, None);
                 if let Some(link) = self.group.as_mut() {
                     match link.join(self.ah_id, struct_image) {
                         Ok((host, j)) => {
@@ -2715,6 +2734,7 @@ impl ActivityInstance {
                             }
                             group_host = Some(host);
                             group_slot = Some(j.slot);
+                            (epoch, group_entities) = (j.epoch, Some(j.entities));
                         }
                         Err(e) => tracing::warn!("⚠ shared instance refused the join ({e}); serving it solo"),
                     }
@@ -2732,7 +2752,7 @@ impl ActivityInstance {
                 if let Some(p) = self.public.as_mut() {
                     // The membership peer slot is the players group's record index.
                     p.set_peer_slot(group_slot);
-                    p.set_guest(group_slot.is_some() && !self.group.as_ref().is_some_and(|g| g.is_physics_host()));
+                    p.set_guest(group_slot.is_some() && !self.group.as_ref().is_some_and(|g| g.runs_the_area()));
                     if p.on_join(struct_image, &self.activity_name, self.ah_id, now).is_public_instance() {
                         // Stream O3 (integration review, finding 10): a public instance runs no
                         // mission script and grants nothing for the mission: the mission host
@@ -2764,7 +2784,7 @@ impl ActivityInstance {
                     struct_image,
                     self.ah_id,
                     &self.session_id,
-                    self.replication_epoch,
+                    epoch,
                 );
                 result.keepalive_interval_ms = self.keepalive_interval.as_millis().min(
                     u128::from(u16::MAX),
@@ -2814,14 +2834,8 @@ impl ActivityInstance {
                     // NOT an alternative - that branch writes `db+0x120B8`, never `ac+0x64AA`,
                     // and `ac+0x64AA` is written in exactly one place in the whole image: here.
                     // MP(H): a shared instance grants by peer slot (500 each, as the live hosts did).
-                    let grant = match group_slot {
-                        Some(slot) => {
-                            self.entities.grant_all();
-                            self.entities.free(&crate::group::entity_mask(slot));
-                            self.entities.allocate(crate::group::ENTITY_INDICES_PER_PEER as u32)
-                        }
-                        None => self.entities.grant_all(),
-                    };
+                    // A slot another member carries on with is not granted (crate::slot_handover).
+                    let grant = group_entities.unwrap_or_else(|| self.entities.grant_all());
                     out.push(AhPush::new(recipient, AhMessage::EntitySlotsAllocated(grant)));
 
                     // udt 1 - ⭐ NOT `empty()`. Load-bearing three times over: establish-client,
@@ -2858,7 +2872,8 @@ impl ActivityInstance {
             // Still honoured if it comes: the client's pool policy frees down to a high-water mark
             // and re-requests below a low-water one, so a live activity does keep asking.
             ClientMessage::AllocateEntityIndices { count } => {
-                let grant = self.entities.allocate(*count);
+                let shared = self.group.as_ref().and_then(|g| g.more_slots(*count));
+                let grant = shared.unwrap_or_else(|| self.entities.allocate(*count));
                 self.granted_batches += 1;
                 if matches!(self.state, InstanceState::Joined) {
                     self.state = InstanceState::Live;
@@ -2866,7 +2881,10 @@ impl ActivityInstance {
                 vec![AhPush::new(recipient, AhMessage::EntitySlotsAllocated(grant))]
             }
             ClientMessage::FreeEntityIndices(mask) => {
-                self.entities.free(mask);
+                match &self.group {
+                    Some(g) if g.slot().is_some() => g.give_back_slots(mask),
+                    _ => self.entities.free(mask),
+                }
                 Vec::new()
             }
 
@@ -2963,8 +2981,9 @@ impl ActivityInstance {
             }
 
             // udt 25 abandon_entity_slots / 26 request_purge_entity_slots, answered with 23 / 24
-            // when D1_AH_SLOT_HANDOVER=1 (see [`Self::answer_slot_handover`]).
-            ClientMessage::Other { user_defined_type: udt @ (25 | 26), struct_image } if self.slot_handover => {
+            // when D1_AH_SLOT_HANDOVER=1, on a public instance (see [`Self::answer_slot_handover`]) and
+            // where a fireteam shares the mission.
+            ClientMessage::Other { user_defined_type: udt @ (25 | 26), struct_image } if self.slot_handover || self.group.as_ref().is_some_and(|g| g.hands_over()) => {
                 self.answer_slot_handover(*udt, struct_image).into_iter().collect()
             }
 
@@ -3768,9 +3787,12 @@ impl ActivityInstance {
             self.player_rows_sensed(&update.player_rows);
             if let Some(p) = self.public.as_mut() {
                 p.player_rows_sensed(&update.player_rows, self.player_mirror);
-                p.ambient_sense(&update.counts, &update.squads);
-                p.ambient_row_states(&update.rows);
-                p.ambient_losses(&update.tallies);
+                // What lives there is reported by the game that runs it: one that walked out of it reports it gone.
+                if self.group.as_ref().is_none_or(|g| g.runs_the_area()) || !p.is_public_instance() {
+                    p.ambient_sense(&update.counts, &update.squads);
+                    p.ambient_row_states(&update.rows);
+                    p.ambient_losses(&update.tallies);
+                }
             }
             if let Some(c) = self.crucible.as_ref() {
                 c.player_rows_sensed(&update.player_rows);
@@ -4082,8 +4104,23 @@ impl ActivityInstance {
     ///
     /// Not reproduced: the live host merged 25s that arrived together into one 23, and sent a few
     /// 23s unprompted. One answer per message here.
+    ///
+    /// In a shared instance the answers are the instance's ([`crate::slot_handover`]): every member gets its own, in order
+    /// ([`Self::slot_orders`]).
     fn answer_slot_handover(&mut self, udt: u32, image: &[u8]) -> Option<AhPush> {
         const SET: std::ops::Range<usize> = 4..0x604;
+        if let Some(link) = self.group.as_ref().filter(|g| g.slot().is_some()) {
+            let slots = crate::slot_handover::slots_of(image)?;
+            let (area, n) = (usize::from(*image.first()?), slots.count());
+            if udt == 25 {
+                let heir = link.abandon_slots(area, &slots);
+                tracing::info!("⭐ shared instance {:#018x}: peer slot {:?} left {n} entities behind in area {area}: peer slot {heir:?} carries on with them", self.ah_id, link.slot());
+            } else {
+                link.purge_slots(&slots);
+                tracing::info!("⭐ shared instance {:#018x}: nothing is left in {n} entity slots, says peer slot {:?}", self.ah_id, link.slot());
+            }
+            return None;
+        }
         let set = image.get(SET)?;
         self.slot_handover_seq = self.slot_handover_seq.wrapping_add(1);
         let seq = self.slot_handover_seq;
@@ -4106,6 +4143,32 @@ impl ActivityInstance {
         };
         tracing::info!("⭐ udt {udt} from the client: answering udt {answer} with its slot set, counter {seq}");
         Some(AhPush::new(self.ah_id, AhMessage::Opaque { user_defined_type: answer, bytes }))
+    }
+
+    /// Two or more players share the enemies of this instance: a mission's or a public area's, not a match (one area that
+    /// nobody leaves) and not a social space.
+    fn shares_a_fight(&self) -> bool {
+        self.group.as_ref().is_some_and(|g| g.peers().len() > 1)
+            && !self.crucible.as_ref().is_some_and(|c| c.active())
+            && crate::open_world::SocialSpace::from_world_name(&self.activity_name).is_none()
+    }
+
+    /// The slot handover's steps this connection has to send. Before any grant of authority: a game that is granted an area
+    /// makes the enemies it does not have.
+    pub fn slot_orders(&mut self) -> Vec<AhPush> {
+        let Some(link) = self.group.as_ref() else { return Vec::new() };
+        // For good: the last one of a fireteam still has what the others left him.
+        if link.peers().len() > 1 {
+            link.set_hands_over(self.shares_a_fight());
+        }
+        let orders = link.take_slot_orders();
+        orders
+            .into_iter()
+            .map(|o| {
+                let (user_defined_type, bytes) = o.message();
+                AhPush::new(self.ah_id, AhMessage::Opaque { user_defined_type, bytes })
+            })
+            .collect()
     }
 
     /// Serve a world clock base in ms (see `GlobalActivityState::TIME_BASE_MS`).
@@ -4177,6 +4240,9 @@ impl ActivityInstance {
         tracing::info!("⭐ client is now in slice set {index} (hash {hash:#010x}, was {:?})", self.current_slice);
         if self.current_slice.is_some() { self.squad_live.reset(); }
         self.current_slice = Some(index);
+        if let Some(g) = &self.group {
+            g.in_area(index, self.last_heard);
+        }
         self.current_slice_token = image.get(0x1F8).copied().unwrap_or(0);
         if matches!(self.slice_load, Some((target, _)) if target == index) {
             self.slice_load = None;
@@ -5907,6 +5973,74 @@ mod tests {
         let [(udt, purged)] = opaque(i.on_client_message(&msg, now)).try_into().unwrap();
         assert_eq!((udt, purged.len(), purged[0], purged[1]), (24, 0x604, 4, 2));
         assert_eq!(&purged[4..], &abandon[4..0x604]);
+    }
+
+    /// A fireteam in one instance: the enemies one player leaves behind go to the one who stays, and both games go through
+    /// every step (they drop each other's packets at different epochs).
+    #[test]
+    fn a_fireteams_handover_reaches_every_member_in_order() {
+        let now = Instant::now();
+        let groups = crate::group::InstanceGroups::shared();
+        let host = 0xD1A0_0000_0025_0001u64;
+        let member = |conn: u64| {
+            let mut i = ActivityInstance::new(host + conn, "d1ah-slots", now);
+            i.set_group(crate::group::GroupLink::new(groups.clone(), conn));
+            i.on_connect(now);
+            let mut img = vec![0u8; 0x100];
+            img[8..16].copy_from_slice(&host.to_le_bytes());
+            img[0x20..0x28].copy_from_slice(&(0xA + conn).to_le_bytes());
+            let out = i.on_client_message(&ClientMessage::JoinRequest { struct_image: img }, now);
+            let start = out.iter().find_map(|p| match &p.message { AhMessage::JoinResult(r) => Some(r.replication_epoch), _ => None });
+            let slots = out.iter().find_map(|p| match &p.message { AhMessage::EntitySlotsAllocated(m) => Some(m.clone()), _ => None });
+            (i, start.unwrap(), slots.unwrap())
+        };
+        let in_area = |i: &mut ActivityInstance, area: u32| {
+            let mut udt21 = vec![0u8; 0x220];
+            udt21[0xB8..0xBC].copy_from_slice(&(area << 3).to_le_bytes());
+            udt21[0xBC..0xC0].copy_from_slice(&1u32.to_le_bytes());
+            i.on_client_message(&ClientMessage::ClientAuthoritativeDataUpdate { struct_image: udt21 }, now);
+        };
+        // (udt, epoch, the slots named) of what a connection sends.
+        let steps = |out: Vec<AhPush>| -> Vec<(u32, u8, usize)> {
+            out.into_iter()
+                .filter_map(|p| match p.message {
+                    AhMessage::Opaque { user_defined_type: udt @ (23 | 24), bytes } => {
+                        Some((udt, bytes[udt as usize - 23], crate::slot_handover::slots_of(&bytes).unwrap().count()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let says = |udt: u32, first: u8| {
+            let mut image = vec![0u8; 0x608];
+            (image[0], image[4]) = (first, 0b111);
+            ClientMessage::Other { user_defined_type: udt, struct_image: image }
+        };
+        let (mut a, epoch, own) = member(0);
+        assert_eq!((epoch, own.count()), (0, 500));
+        in_area(&mut a, 13);
+        assert!(steps(a.on_client_message(&says(25, 13), now)).is_empty(), "alone in a mission: as before");
+        let (mut b, ..) = member(1);
+        in_area(&mut b, 13);
+        assert_eq!(steps(a.on_client_message(&says(25, 13), now)), [(23, 1, 0)]);
+        in_area(&mut a, 7);
+        assert_eq!(steps(b.slot_orders()), [(23, 1, 3)], "the one who stayed carries on with them");
+        assert_eq!(steps(b.on_client_message(&says(26, 4), now)), [(24, 2, 3)]);
+        assert_eq!(steps(a.slot_orders()), [(24, 2, 3)]);
+        assert!(b.slot_orders().is_empty() && a.slot_orders().is_empty());
+        // One of them keeps living there; who comes in now starts where the others are, without its slots.
+        in_area(&mut a, 13);
+        assert_eq!(steps(a.on_client_message(&says(25, 13), now)), [(23, 3, 0)]);
+        drop(a);
+        let (mut a, epoch, own) = member(2);
+        assert_eq!((epoch, own.count(), own.get(0), own.get(3)), (4, 500, false, false), "none of what the first one had");
+        assert!(a.slot_orders().is_empty());
+        assert_eq!(steps(b.slot_orders()), [(23, 3, 3), (23, 4, 497)], "whoever leaves: the other carries on");
+        // The enemies come with the area (32), before the leaver's game says that its player is out of it.
+        in_area(&mut a, 13);
+        assert!(steps(b.on_client_message(&says(32, 13), now)).is_empty() && a.slot_orders().is_empty());
+        in_area(&mut b, 7);
+        assert_eq!(steps(a.slot_orders()), [(23, 5, 3)]);
     }
 
     /// ⭐ A changed membership carries the next update number, or the client never re-reads the

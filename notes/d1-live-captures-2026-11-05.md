@@ -216,7 +216,23 @@ Earlier attempts did not reach 165:
 
 **Incident 2938 comes with it.** In A Guardian Rises the host sent a 2938 within half a second of every 23/24 exchange: 524, 580, 772, 866 and 934 s, and on cine_reveal's host at its one handover. A few others came at 570, 618, 851 and 928 s, likely other slot or authority changes. Its body is 27 bytes: a counter that rises by one with each of the host's incidents, then a repeated pair of ids. The other bodies the host sent are 58 bytes for 2426 (the join), 38 for 808, 13 for 1170 and 79 for the closing chain beginning 789. Sending 2938 needs its 56578 id, which the three matched pairs only bracket ("What decodes").
 
-**Our host answers none of this**: 25 and 26 fall through unanswered. So in our runs the client's abandoned slots are never claimed or purged. Whether that costs anything (slots running out on a long run, entities left behind after a transition) is untested.
+**The u8 is the instance's replication epoch** (read in the 56578 executable on 28 December):
+- the join result starts it (`+0x194`), udt 42 `advance_replication_epoch` moves it as well, and each world keeps it at `+0x135C4`;
+- a 23 may carry the epoch the game is at or the next one, a 24 and a 42 only the next one. Anything else ends the game (`0xB51C9B`, `0xB5366D`, `0xB50613`);
+- **two games tell each other their instances and epochs with every packet, and drop the packet when they differ** (`0xB62E58`). So every member of an instance has to go through every step. A 23 with an empty slot set does that and nothing else (`0xB51926`);
+- a game that gets a 23 takes over what it has a copy of (`0xB51D60`) and asks to purge the rest.
+
+**What a game ran is named with the area, before that** (56578, 28 December; two players in one patrol):
+- udt 32 `abdicate_authority` is {u8 area, slot set at `+0x04`}. The set is every entity the game ran in the area and has just let go of, its living enemies among them (`0xB5A680`): 50 to 96 slots on leaving a busy area, where the 25 after it named 7 to 13. It came up to half a second before the same game reported the next area, so also before the host gave the area to the other player. With nothing to hand over it is empty;
+- a claim takes over a copy whose owner is gone like any other;
+- **a grant comes after the claim.** As a game is granted the area it is in, it links the units it runs there to their squads (`0x2A1440` calls `0x1BF900`), and a squad is filled up by what it asks for less what is lost and what stands (`0x102C10`). Enemies nobody claims stay where they are, cannot be hurt, and are not counted: the next owner makes the squads anew beside them;
+- a player who leaves the instance sends none of this. The other games keep his entities with no owner (`0xB5AFC0`). In our run he came back 5 minutes later, had the same slots again, and the other game ended 80 ms after he was in the area. That the old entities in those slots were the reason is our reading. With his slots handed over, the same steps did not end the game (one try).
+
+**What our host does** (`slot_handover.rs`): the earliest other member in the area gets the 23 with the slots, the leaver itself where nobody else is, and all others an empty one; the 24 goes to everybody. A 32 is handed on in the same way once its player is out of the area, or as somebody comes there; and all the slots of a member who leaves the instance go to one who stays, so nobody is given a slot that a game still has something in. A fireteam's mission does this from two members on; a public instance always. Before, only the leaver was answered, and in a mission nobody: what one player's game ran stayed behind with no game to run it, so the others could not kill it (a two-player patrol on 25 December).
+
+**Seen with two players** (28 December, a patrol of the Cosmodrome): the enemies of an area mostly go on for the one who is there. Not solved: one Dreg stood still, enemies killed there made several death sounds, and Fallen came in invisible and died at once. No cause found yet.
+
+Not passed on: the squads' own bookkeeping (their B, `0x80800357`: the generation and the members lost). A game that gets an area reads it first (`0x104A5A`), so without it the dead of an unfinished squad may come again. Whether that is behind the invisible Fallen is not known.
 
 ## Restoration's public start (activity 166)
 
