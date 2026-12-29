@@ -16,7 +16,12 @@ def place():
     _squad[0].place(1)
 
 def remove():
-    _squad[0].clear()
+    _squad[0].remove()
+
+# The target is dead: as long as its row asks for a body, the game makes it again whenever it loads the area anew or gets it from
+# another member who left.
+def done():
+    _squad[0].remove()
 
 def is_away():
     return _squad[0].is_away()

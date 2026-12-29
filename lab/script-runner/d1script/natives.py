@@ -91,6 +91,7 @@ class Squad(EventRow):
         self.bodies = 0     # what the script asked for, 0: the stand-in's
         self.spawn_mode = 0     # how it comes: 0 placed by itself, CARRIED, LET_GO (Actor.m_drop_squad)
         self.taken_at = None    # its last placement, once remove() took it away
+        self.cells = 0      # how many cells that one counted
         self.temperaments = []  # names (hashes) its members are told (_temperament)
         self.stands_by_members = False  # a named member of it was placed by itself (Actor.m_place)
         self.lost = 0       # a public event's: how many are gone since it was placed (squad_lost)
@@ -161,8 +162,13 @@ class Squad(EventRow):
         if self.placed_at is None and self.taken_at is not None:
             # Taken away: still the placement it was, of no one, as tools/script-host says it. As a row that was never placed it
             # would be the client's own default, and once a squad has been out that makes the content's own bodies (seen in the
-            # game: a beaten event's waves filled up again).
+            # game: a beaten event's waves filled up again). Every cell it had is counted with no one: the client keeps what it was
+            # last asked for in the others and fills them again (row_encoders.rs does it for the public areas alone).
             st['placedAt'], st['bodies'] = self.taken_at, 0
+            if self.cells > 1:
+                st['roster'] = [0] * self.cells
+        elif self.placed_at is not None:
+            self.cells = len(st.get('roster', ()))
         self.emit(st)
 
     def m_place(self, bodies=0, *_):

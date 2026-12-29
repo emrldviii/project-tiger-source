@@ -4,7 +4,8 @@
 # es\patrol_shat_com01\patrol_shat_com01_unknown.esu
 #
 # The hidden mission (rows com_patrol_unknown._player_objective_*): three things to do, one after the other, with a text that is question
-# marks and gets readable with progress, or by itself after some minutes (destiny.fandom.com, "Patrol"). Row: twelve texts for each. Capture
+# marks and gets readable with progress, or by itself after some minutes (destiny.fandom.com, "Patrol"). Row: twelve texts for each: a
+# question mark, one each for the first, the second and the final thing, and two names of it, each in four stages of getting readable. Capture
 # (one): an incident at the start, at the second and at the third, bounty_complete and its own when done, and one 2.4 seconds later. Ours:
 # which three, how many, the time, and the pay: 100 Vanguard reputation, 500 Glimmer and 750 XP. Not
 # written: _player_objective_gather (no public area has material nodes yet), _crit_kill, _death and _loot, _loot_listener, _seq_full_decrypt.
@@ -38,15 +39,16 @@ def goal_of(kind):
         return 3
     return 5
 
-def step(kind):
+def step(kind, turn):
     int before = count_of(kind)
     int goal = goal_of(kind)
     int done = 0
-    int text = 0
+    int name = 4 + 4 * random_range(0, 1)  # which of its two
+    int text = 0  # how readable it is, 0 to 4: at 0 it says which of the three this is
     int readable = 0
     int time = 0  # tenths of a second
     objective_of(kind).set_patrol(9)
-    objective_of(kind).set_directive(0)
+    objective_of(kind).set_directive(turn)
     objective_of(kind).progress_activate(0, goal)
     objective_of(kind).set_active()
     while done < goal and not dropped:
@@ -57,14 +59,14 @@ def step(kind):
             if done > goal:
                 done = goal
             objective_of(kind).progress_update(done)
-        readable = time // 160
-        if 11 * done // goal > readable:
-            readable = 11 * done // goal
-        if readable > 11:
-            readable = 11
+        readable = time // 450
+        if (4 * done + goal - 1) // goal > readable:
+            readable = (4 * done + goal - 1) // goal
+        if readable > 4:
+            readable = 4
         if readable > text:
             text = readable
-            objective_of(kind).set_directive(text)
+            objective_of(kind).set_directive(name + text - 1)
             objective_of(kind).set_active()
 
 def run():
@@ -74,7 +76,7 @@ def run():
     announce_incident(0xab739068 + random_range(0, 1))
     sleep(0.1)  # numbers drawn at the same time are not independent
     way = random_range(0, 1)
-    step(kind)
+    step(kind, 1)
     for turn in range(2):
         if not dropped:
             objective_of(kind).clear()
@@ -85,7 +87,7 @@ def run():
                 announce_incident(0x19c10b7c + random_range(0, 1))
             else:
                 announce_incident(0xd4f5c804 + random_range(0, 1))
-            step(kind)
+            step(kind, turn + 2)
     if not dropped:
         pay_patrol_mission(100, 500, 750, 0x38e1fd1c)
         objective_of(kind).show_complete()

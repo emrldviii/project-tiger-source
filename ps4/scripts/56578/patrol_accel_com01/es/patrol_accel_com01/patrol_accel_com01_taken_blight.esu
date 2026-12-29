@@ -28,7 +28,7 @@ def step(calm, met):
         _blight.delete_object()
 
 def seen():
-    return _sq_taken[0].was_reported_alive() or _sq_taken[1].was_reported_alive()
+    return watch0.has_come() or watch1.has_come()
 
 def is_done():
     return watch0.is_dead() and watch1.is_dead()
@@ -37,4 +37,4 @@ def remove():
     if _blight.is_present():
         _blight.delete_object()
     for sq in _sq_taken:
-        sq.clear()
+        sq.remove()

@@ -5,22 +5,33 @@
 #
 # Whether a squad is dead (no row). Ours, as for a VIP mission's target: dead when it is reported down while its area stays loaded, with a
 # kill of the fireteam's within 2 seconds. One whose area streamed out comes back when a member is near again. One that the game never
-# brought in, 30 seconds after the last kill while the others of its group came, is not waited for.
+# brought in, 30 seconds after the last kill while the others of its group came, is not waited for. A dead one is taken away: as long as
+# its row asks for its bodies, the game makes them again whenever it loads the area anew or gets it from another member who left.
 
 bool dead = false
 int bodies = 0
-int gone = 0  # tenths of a second since it went
+int waited = 0  # tenths of a second since it was placed
+int gone = 0  # and since it went
+bool came = false  # the game reported it once
 bool shot = false  # a kill of the fireteam's within 2 seconds of that
 bool away = false  # its area streamed out
 
 def begin(sq, count):
     dead = false
     bodies = count
+    waited = 0
     gone = 0
     away = false
     sq.place(count)
 
+def end(sq):
+    dead = true
+    sq.remove()
+
 def step(sq, calm, met):
+    waited = waited + 1
+    if sq.was_reported_alive():
+        came = true
     if dead:
         pass
     elif sq.is_away():
@@ -28,8 +39,8 @@ def step(sq, calm, met):
     elif away:
         begin(sq, bodies)
     elif not sq.was_reported_alive():
-        if met and calm > 300:
-            dead = true
+        if met and calm > 300 and waited > 300:
+            end(sq)
     elif sq.is_alive():
         gone = 0
     else:
@@ -39,10 +50,13 @@ def step(sq, calm, met):
         if calm < 20:
             shot = true
         if shot and gone > 10:  # down for a second with its area still loaded: it did not stream out
-            dead = true
+            end(sq)
         elif gone > 20:
             sq.place(bodies)
             gone = 0
 
 def is_dead():
     return dead
+
+def has_come():
+    return came

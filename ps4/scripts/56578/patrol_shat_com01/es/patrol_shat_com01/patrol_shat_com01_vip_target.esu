@@ -18,8 +18,15 @@ def place():
     _squad[1].place()
 
 def remove():
-    _squad[0].clear()
-    _squad[1].clear()
+    _squad[0].remove()
+    _squad[1].remove()
+
+# The target is dead: as long as a row asks for its bodies, the game makes them again whenever it loads the area anew or gets it from
+# another member who left. Guards who still stand stay.
+def done():
+    _squad[0].remove()
+    if not _squad[1].is_alive():
+        _squad[1].remove()
 
 def is_away():
     return _squad[0].is_away()

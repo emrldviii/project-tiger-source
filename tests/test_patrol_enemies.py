@@ -299,6 +299,16 @@ class PatrolEnemies(unittest.TestCase):
             self.assertEqual(target.wave, 1, 'a member is near again')
             self.assertEqual(run(3, alive(1), {'type': 'kill', 'key': 'x', 'count': 1}), [], 'another enemy')
             self.assertEqual(paid(run(2, {'type': 'kill', 'key': 'x', 'count': 1}, alive(0))), [(50, 50, 250, 0x994CEB7E)])
+            self.assertEqual((target.placed, target.taken_at is None), (False, False), 'its row asks for nobody: whoever gets the area next makes none')
+            # The client keeps what it was asked for in a cell that is not counted: each one the squad had is.
+            sent = []
+            for cells in (2, 3):
+                rt.squad_cells = {target.name: cells}
+                with mock.patch.object(target, 'emit', sent.append):
+                    target.m_place(1)
+                    target.m_remove()
+                self.assertEqual((sent[-2]['roster'], sent[-1]['roster'], sent[-1]['bodies']), ([1] * cells, [0] * cells, 0))
+            rt.squad_cells = {}
             run(5)
 
             # Scan: its faction speaks; the object is there until it is used, and nothing else counts.
@@ -467,6 +477,7 @@ class PatrolEnemies(unittest.TestCase):
                 said = []
                 for n in these:
                     said = run(each, {'type': 'kill', 'key': 'x', 'count': 1}, alive(n, 0))
+                    self.assertEqual((n.placed, n.taken_at is None), (False, False), 'its row asks for nobody: whoever gets the area next makes none')
                 self.assertEqual(here(group), [], 'a blight goes with its squads')
                 return said
 
@@ -501,9 +512,16 @@ class PatrolEnemies(unittest.TestCase):
             clear(one, 6, 14)
             self.assertEqual([m['reputation'] for m in clear(two, 6, 14)], [50])
             self.assertEqual(here(boss), [])
-            # Dropped, nothing of it stays.
+            # One squad dead and everybody away for a while: back again, the others have to come before they can count as dead.
             run(6)
             take()
+            first = [n for k, n in sorted(mine.items()) if isinstance(n, Squad) and k.startswith(one)]
+            run(1, *[alive(n, 2) for n in first])
+            run(2, {'type': 'kill', 'key': 'x', 'count': 1}, alive(first[0], 0))
+            run(40, {'type': 'active_bundles', 'bundles': [PATROL_AREA]})
+            run(5, {'type': 'active_bundles', 'bundles': [PATROL_AREA, HUNT_AREA]})
+            self.assertEqual([n.placed for n in first], [False] + [True] * 5)
+            # Dropped, nothing of it stays.
             self.assertTrue(here(one))
             run(1, {'type': 'mission_dropped'})
             self.assertEqual(here('taken_hunt'), [])
@@ -560,21 +578,24 @@ class PatrolEnemies(unittest.TestCase):
                 self.assertEqual(len(now()), 1, 'one at a time')
                 step = steps[now()[0]]
                 done.append(now()[0])
+                self.assertEqual(step.directive, len(done), 'the text that says which of the three it is')
                 if len(done) == 1:
                     run(60)
-                    self.assertTrue(3 <= step.directive <= 4, 'readable by itself, slowly')
+                    self.assertIn(step.directive, (4, 8), 'readable by itself, slowly')
                 for i in range(step.progress[1]):
                     self.assertEqual(step.progress[0], i, 'only its own deeds count')
                     if i == 1:
                         run(1, *[deed(o) for o in steps if steps[o] is not step])
                         self.assertEqual(step.progress[0], i)
                     got = run(0.3, deed(done[-1]))
+                    self.assertGreater(step.directive, 3, 'from the first deed on it is the name of the thing')
+                self.assertIn(step.directive, (7, 11), 'done: one of its two names, readable')
                 lines += got
             self.assertEqual(len(set(done)), 3)
             self.assertIn(lines[0]['name_hash'], (0x19C10B7C, 0x19C10B7D))
             self.assertIn(lines[1]['name_hash'], (0xD4F5C804, 0xD4F5C805))
             self.assertEqual([(m['reputation'], m['glimmer'], m['xp'], m['incident']) for m in lines[2:]], [(100, 500, 750, 0x38E1FD1C)])
-            self.assertEqual((step.stage, step.directive), (3, 11))
+            self.assertEqual(step.stage, 3)
             self.assertIn(run(6)[0]['name_hash'], range(0x01D5BA2C, 0x01D5BA2F))
             self.assertEqual([n.stage for n in steps.values()], [0] * 3)
 

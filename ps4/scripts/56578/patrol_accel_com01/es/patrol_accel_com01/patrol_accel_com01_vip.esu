@@ -57,6 +57,7 @@ def run(target):
     if dropped:
         target.remove()
     else:
+        target.done()
         pay_patrol_mission(50, 50, 250, 0x994ceb7e)
         _player_objective.show_complete()
         sleep(5)  # as long as the game keeps it on the screen
