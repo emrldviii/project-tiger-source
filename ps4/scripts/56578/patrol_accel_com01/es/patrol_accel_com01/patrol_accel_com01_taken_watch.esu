@@ -17,6 +17,10 @@ bool shot = false  # a kill of the fireteam's within 2 seconds of that
 bool away = false  # its area streamed out
 
 def begin(sq, count):
+    came = false  # a new hunt: nobody of it was seen yet
+    again(sq, count)
+
+def again(sq, count):
     dead = false
     bodies = count
     waited = 0
@@ -37,7 +41,7 @@ def step(sq, calm, met):
     elif sq.is_away():
         away = true
     elif away:
-        begin(sq, bodies)
+        again(sq, bodies)
     elif not sq.was_reported_alive():
         if met and calm > 300 and waited > 300:
             end(sq)
