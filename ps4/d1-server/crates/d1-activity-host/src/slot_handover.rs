@@ -135,7 +135,8 @@ impl SlotLedger {
     pub fn take_up(&mut self, area: usize, heir: usize) -> usize {
         let left: Vec<_> = self.left_behind.iter().filter(|((a, _), l)| *a == area && l.gone).map(|(k, _)| *k).collect();
         let mut n = 0;
-        for l in left.iter().filter_map(|k| self.left_behind.remove(k)) {
+        for k in left {
+            let Some(l) = self.left_behind.remove(&k) else { continue };
             self.abandon(l.from, heir, &l.slots);
             n += l.slots.count();
         }
