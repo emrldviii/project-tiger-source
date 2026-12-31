@@ -237,7 +237,7 @@ Earlier attempts did not reach 165:
 - a list that comes too late, after the other game made its own, is purged;
 - what a member who leaves the instance had in an area goes to the one who has that area now, and all his other slots to one who stays, so nobody is given a slot that a game still has something in.
 
-**What was wrong before** (28 December to 31 December): with nobody left in an area the list waited for the next one to come, and was forgotten when that was the leaver. A fireteam that walks through a door together and comes back found its enemies standing still, and so did a lone player. A test in `group.rs` walks one to three players in and out at random by the rules above: most walks ended like that before, none does now. Not seen in the game yet.
+**What was wrong before** (28 December to 31 December): with nobody left in an area the list waited for the next one to come, and was forgotten when that was the leaver. A fireteam that walks through a door together and comes back found its enemies standing still, and so did a lone player. A test in `group.rs` walks one to three players in and out at random by the rules above: most walks ended like that before, none does now. Seen in the game with one player (31 December, in and out of the Steppes many times: nobody stood still), not with two yet.
 
 Not passed on: the squads' own bookkeeping (their B, `0x80800357`: the generation and the members lost). A game that gets an area reads it first (`0x104A5A`), so without it the dead of an unfinished squad may come again. Whether that is behind the invisible Fallen is not known.
 
