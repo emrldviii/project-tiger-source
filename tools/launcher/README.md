@@ -206,6 +206,10 @@ grows or a spinner turns).
   described under "Settings" below, **Cancel** or Esc leaves without saving. In the web UI, **Options** opens the settings
   pages, the same on Windows, Linux and macOS: Display, Controls, Keys, Game and, in a tester release, Servers (`ui/src/screens/DisplayScreen.tsx`, `ControlsScreen.tsx`, `KeysScreen.tsx`, `GameScreen.tsx`, `ServersScreen.tsx`). Each saves
   its own keys only; **Other settings** opens this screen for the groups that have no page yet.
+- **Events** (web UI): which public event, enemies on the move or Taken invasion comes in which patrol area, and when
+  (`ui/src/screens/EventsScreen.tsx`). The servers have them by the clock alone, so the page works them out itself (`ui/src/events/`)
+  and asks no server; `event_times.rs` in the activity host writes its table and a test there holds the two together. A server that is
+  told otherwise for a test (`D1_SCRIPTHOST_EVENT_WAIT`, `D1_SCRIPTHOST_EVENT_KIND`), or runs without `D1_AH_PUBLIC_AMBIENT`, does not follow it.
 - **Messages**: what used to be Windows message boxes (a start that failed, the bug report written, a step still running) are
   dialogs in the same look, with **Copy details** for the long ones; Enter or Esc presses the main button.
 

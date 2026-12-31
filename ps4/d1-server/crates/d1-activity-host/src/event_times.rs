@@ -428,6 +428,52 @@ mod tests {
         assert_ne!(slots(&AREAS[1], HOUR), slots(&AREAS[1], HOUR + 1), "not every hour the same");
     }
 
+    /// The launcher's Events page works the same events out by itself (`tools/launcher/ui/src/events`): from these tables, and with this
+    /// sample its own test compares what it makes of them. After a change here: `D1_WRITE_LAUNCHER_EVENTS=1 cargo test -p d1-activity-host
+    /// the_launcher_shows`, and a launcher release, as the older ones go on by their own tables.
+    #[test]
+    fn the_launcher_shows_the_events_that_come() {
+        let scripts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/56578");
+        let planets = [("ambient_cosmo", "Earth"), ("ambient_moon", "Moon"), ("ambient_venus", "Venus"), ("ambient_mars", "Mars")];
+        let of: BTreeMap<u32, &str> = planets
+            .iter()
+            .flat_map(|(world, planet)| std::fs::read_dir(scripts.join(format!("{world}/es/{world}/{world}"))).unwrap().map(move |f| (f.unwrap().path(), *planet)))
+            .filter_map(|(f, planet)| {
+                let text = std::fs::read_to_string(f).unwrap();
+                Some((u32::from_str_radix(text.split("@activity_bundle(0x").nth(1)?.get(..8)?, 16).ok()?, planet))
+            })
+            .collect();
+        let rows = |rows: Vec<serde_json::Value>| rows.iter().map(|r| format!("    {r}")).collect::<Vec<_>>().join(",\n");
+        let areas = AREAS.iter().map(|a| {
+            let kinds: Vec<_> = a.kinds.iter().map(|k| k.0).collect();
+            serde_json::json!({ "bundle": a.bundle, "planet": of[&a.bundle], "name": a.name, "windows": a.windows, "kinds": kinds })
+        });
+        let invaded = INVADED.iter().map(|a| serde_json::json!({ "bundle": a.bundle, "beside": a.beside, "planet": of[&a.bundle], "name": a.name }));
+        let table = format!(
+            "{{\n  \"window\": {WINDOW},\n  \"comes\": {COMES},\n  \"stays\": {STAYS},\n  \"settled\": {},\n  \"every\": {EVERY},\n  \"invasion\": {INVASION},\n  \
+             \"invasionStays\": {INVASION_STAYS},\n  \"eventTakes\": {EVENT_TAKES},\n  \"moves\": {},\n  \"areas\": [\n{}\n  ],\n  \"invaded\": [\n{}\n  ]\n}}\n",
+            SETTLED.as_secs(),
+            serde_json::json!([FIGHT, PIKES]),
+            rows(areas.collect()),
+            rows(invaded.collect()),
+        );
+        let (from, seconds) = (HOUR * 3600 + 1234, 4 * 3600);
+        let mut all: Vec<_> = coming(from, seconds).into_iter().map(|(a, s)| (s.at, a.name, s.kind)).collect();
+        let hours = from / 3600 - 1..=(from + seconds) / 3600;
+        all.extend(INVADED.iter().flat_map(|a| hours.clone().flat_map(|h| invasions(a, h)).map(|s| (s.at, a.name, s.kind))));
+        all.retain(|e| (from..from + seconds).contains(&e.0));
+        all.sort();
+        let sample = format!("{{\n  \"from\": {from},\n  \"seconds\": {seconds},\n  \"events\": [\n{}\n  ]\n}}\n", rows(all.iter().map(|e| serde_json::json!(e)).collect()));
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../tools/launcher/ui/src/events");
+        for (name, text) in [("table.json", table), ("sample.json", sample)] {
+            if std::env::var_os("D1_WRITE_LAUNCHER_EVENTS").is_some() {
+                std::fs::write(ui.join(name), &text).unwrap();
+            }
+            let theirs = std::fs::read_to_string(ui.join(name)).unwrap_or_default().replace('\r', "");
+            assert!(theirs == text, "{name}: the launcher has other events, see above this test");
+        }
+    }
+
     #[test]
     fn the_taken_invade_the_areas_that_have_scripts_for_it_and_no_public_event_at_the_time() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");

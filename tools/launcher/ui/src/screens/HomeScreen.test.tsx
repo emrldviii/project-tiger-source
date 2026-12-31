@@ -8,6 +8,7 @@ import { noFriends, type FriendsView } from "./FriendsPanel";
 import type { InfoState } from "@/bridge/messages";
 
 afterEach(cleanup);
+const onEvents = vi.fn();
 
 const info: InfoState = { rotation: "", players: "", status: "", news: "Servers restart soon", teleport: false, teleportKey: "F1", language: 1, setup: "Setup 5 of 5", setupState: "Setup complete", setupNext: "", setupHint: "", activitiesWhy: "" };
 const friends: FriendsView = {
@@ -21,7 +22,7 @@ const friends: FriendsView = {
 describe("HomeScreen", () => {
   it("has one Play button for each Our servers mode and says not available for missing data", () => {
     const onAction = vi.fn();
-    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} />);
+    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} onEvents={onEvents} />);
     fireEvent.click(screen.getByRole("button", { name: "Play: Our servers" }));
     fireEvent.click(screen.getByRole("button", { name: "Play: Our servers, hosted on this PC" }));
     expect(onAction.mock.calls.map(([a]) => a.payload)).toEqual([{ mode: "ours" }, { mode: "this-pc" }]);
@@ -31,7 +32,7 @@ describe("HomeScreen", () => {
 
   it("friends: hosts, and joins only with a whole code", () => {
     const onAction = vi.fn();
-    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} />);
+    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} onEvents={onEvents} />);
     const code = `tiger-${"a1".repeat(48)}`;
     const join = screen.getByRole("button", { name: "Join" }) as HTMLButtonElement;
     fireEvent.click(screen.getByRole("button", { name: "Host for friends" }));
@@ -44,7 +45,7 @@ describe("HomeScreen", () => {
 
   it("test server sends its session and activity, and test tools use the bridge", () => {
     const onAction = vi.fn();
-    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} />);
+    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} onEvents={onEvents} />);
     fireEvent.change(screen.getByLabelText("Session"), { target: { value: "mission1" } });
     fireEvent.change(screen.getByLabelText("Activity number"), { target: { value: "168" } });
     fireEvent.click(screen.getByRole("button", { name: "Play: Test server" }));
@@ -63,7 +64,7 @@ describe("HomeScreen", () => {
 
   it("test server's Play together starts the hosted shared set and is no Session option", () => {
     const onAction = vi.fn();
-    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} />);
+    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} onEvents={onEvents} />);
     fireEvent.click(screen.getByRole("button", { name: "Play together" }));
     expect(onAction.mock.calls.map(([a]) => a)).toEqual([{ type: "home/play", payload: { mode: "test", session: "test-together" } }]);
     expect(screen.queryByRole("option", { name: "Play together" })).toBeNull();
@@ -73,25 +74,33 @@ describe("HomeScreen", () => {
 describe("Home buttons", () => {
   it("each opens its screen through home/open, and a non-tester release has only Options and Known issues", () => {
     const onAction = vi.fn();
-    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} />);
+    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" onAction={onAction} onEvents={onEvents} />);
     for (const name of ["Options", "Setup 5 of 5", "Send report", "Save report", "Known issues", "Missions & strikes"]) {
       fireEvent.click(screen.getByRole("button", { name }));
     }
     expect(onAction.mock.calls.map(([a]) => a.payload.target)).toEqual(
       ["settings", "setup", "report-send", "report-save", "known-issues", "activities"]);
     cleanup();
-    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" testerMode={false} onAction={onAction} />);
+    render(<HomeScreen info={info} friends={noFriends} releaseLabel="" testerMode={false} onAction={onAction} onEvents={onEvents} />);
     expect(screen.queryByRole("button", { name: "Setup 5 of 5" })).toBeNull();
     expect(screen.getByRole("button", { name: "Options" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Known issues" })).toBeTruthy();
   });
 });
 
+it("Events opens its page here, and the host is not asked", () => {
+  const onAction = vi.fn();
+  render(<HomeScreen info={info} friends={noFriends} releaseLabel="" testerMode={false} onAction={onAction} onEvents={onEvents} />);
+  fireEvent.click(screen.getByRole("button", { name: "Events" }));
+  expect(onEvents).toHaveBeenCalledOnce();
+  expect(onAction).not.toHaveBeenCalled();
+});
+
 describe("Setup state and Missions & strikes", () => {
   it("shows the Setup state, a pending step as what Play does, and why Missions & strikes is off", () => {
     const onAction = vi.fn();
     const needed = { ...info, setup: "Setup 3 of 5", setupState: "Setup needed", setupNext: "Find the game", setupHint: "Point Destiny at your dump.", activitiesWhy: "Our servers only." };
-    render(<HomeScreen info={needed} friends={noFriends} releaseLabel="" onAction={onAction} />);
+    render(<HomeScreen info={needed} friends={noFriends} releaseLabel="" onAction={onAction} onEvents={onEvents} />);
     expect(screen.getByRole("button", { name: "Setup 3 of 5" })).toBeTruthy();
     expect(screen.getByText("Setup needed")).toBeTruthy();
     expect(screen.getByText(/Next: Find the game\./)).toBeTruthy();
@@ -107,7 +116,7 @@ describe("Setup state and Missions & strikes", () => {
 describe("Language", () => {
   it("shows the current language in its own name, offers the shipped ones, and sends the chosen id", () => {
     const onAction = vi.fn();
-    render(<HomeScreen info={{ ...info, language: 5 }} friends={noFriends} releaseLabel="" onAction={onAction} />);
+    render(<HomeScreen info={{ ...info, language: 5 }} friends={noFriends} releaseLabel="" onAction={onAction} onEvents={onEvents} />);
     const select = screen.getByLabelText("Language") as HTMLSelectElement;
     expect(select.value).toBe("5");
     expect(Array.from(select.options).map((o) => o.text)).toEqual(
@@ -121,7 +130,7 @@ describe("Language", () => {
 describe("FriendsPanel", () => {
   it("adds, accepts, declines and removes through the bridge", () => {
     const onAction = vi.fn();
-    render(<HomeScreen info={info} friends={friends} releaseLabel="" onAction={onAction} />);
+    render(<HomeScreen info={info} friends={friends} releaseLabel="" onAction={onAction} onEvents={onEvents} />);
     fireEvent.change(screen.getByLabelText("Guardian name"), { target: { value: "Dee" } });
     fireEvent.click(screen.getByRole("button", { name: "Add friend" }));
     fireEvent.click(screen.getByRole("button", { name: "Accept Bob" }));
@@ -137,14 +146,14 @@ describe("FriendsPanel", () => {
   });
 
   it("shows the server's error text without crashing", () => {
-    render(<HomeScreen info={info} friends={{ ...noFriends, loaded: true, error: "No such Guardian." }} releaseLabel="" onAction={vi.fn()} />);
+    render(<HomeScreen info={info} friends={{ ...noFriends, loaded: true, error: "No such Guardian." }} releaseLabel="" onAction={vi.fn()} onEvents={onEvents} />);
     expect(screen.getByRole("alert").textContent).toBe("No such Guardian.");
   });
 });
 
 describe("Language list from the game files", () => {
   const names = (info2: typeof info) => {
-    render(<HomeScreen info={info2} friends={noFriends} releaseLabel="" onAction={vi.fn()} />);
+    render(<HomeScreen info={info2} friends={noFriends} releaseLabel="" onAction={vi.fn()} onEvents={onEvents} />);
     return Array.from((screen.getByLabelText("Language") as HTMLSelectElement).options).map((o) => o.text);
   };
   it("lists only the languages the copy has, in the usual order", () => {

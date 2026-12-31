@@ -5,6 +5,7 @@ import { listenToHost, postClientAction } from "@/bridge/host";
 import { parseHostMessage, type ClientAction, type ControlsState, type DisplayState, type GameState, type KeysState, type ServersState, type InfoState, type InitState, type UpdateState } from "@/bridge/messages";
 import { ControlsScreen } from "@/screens/ControlsScreen";
 import { DisplayScreen } from "@/screens/DisplayScreen";
+import { EventsScreen } from "@/screens/EventsScreen";
 import { GameScreen } from "@/screens/GameScreen";
 import { noFriends, type FriendsView } from "@/screens/FriendsPanel";
 import { HomeScreen } from "@/screens/HomeScreen";
@@ -43,6 +44,7 @@ export default function App() {
   const [keys, setKeys] = useState<KeysState | null>(null);
   const [servers, setServers] = useState<ServersState | null>(null);
   const [tab, setTab] = useState<SettingsTab | null>(null);  // the settings page that is open; null: the home
+  const [events, setEvents] = useState(false);  // the Events page is open
 
   useEffect(() => listenToHost((raw) => {
     const message = parseHostMessage(raw);
@@ -91,6 +93,7 @@ export default function App() {
   if (info && tab === "game") return <GameScreen state={game} onAction={postClientAction} nav={nav} />;
   if (info && tab === "keys") return <KeysScreen state={keys} onAction={postClientAction} nav={nav} />;
   if (info && tab === "servers") return <ServersScreen state={servers} onAction={postClientAction} nav={nav} />;
-  if (info) return <HomeScreen info={info} friends={friends} releaseLabel={init.releaseLabel} testerMode={init.testerMode} onAction={homeAction} />;
+  if (info && events) return <EventsScreen onBack={() => setEvents(false)} />;
+  if (info) return <HomeScreen info={info} friends={friends} releaseLabel={init.releaseLabel} testerMode={init.testerMode} onAction={homeAction} onEvents={() => setEvents(true)} />;
   return <UpdateScreen state={update} releaseLabel={init.releaseLabel} onAction={postClientAction} />;
 }

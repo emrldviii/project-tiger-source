@@ -11,6 +11,7 @@ interface HomeScreenProps {
   releaseLabel: string;
   testerMode?: boolean;  // a tester release: Setup, the reports and the update check are its buttons (as on the old home)
   onAction: (action: ClientAction) => void;
+  onEvents: () => void;  // the patrols' events, a page that needs no host
 }
 
 const panels: { key: "rotation" | "players" | "status" | "news"; title: string }[] = [
@@ -46,7 +47,7 @@ export function languageChoices(info: InfoState): { id: number; name: string }[]
   return saved && !have.includes(saved) ? [...have, { id: saved.id, name: `${saved.name} (not in your copy of the game)` }] : have;
 }
 
-export function HomeScreen({ info, friends, releaseLabel, testerMode = true, onAction }: HomeScreenProps) {
+export function HomeScreen({ info, friends, releaseLabel, testerMode = true, onAction, onEvents }: HomeScreenProps) {
   const [session, setSession] = useState<TestSession>("orbit");
   const [activity, setActivity] = useState("");
   const [code, setCode] = useState("");
@@ -74,6 +75,7 @@ export function HomeScreen({ info, friends, releaseLabel, testerMode = true, onA
         Project Tiger
       </h1>
       <nav aria-label="Launcher" className="mb-6 flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={onEvents}>Events</Button>
         {tools.filter((t) => testerMode || !t.tester).map((t) => (
           <Button key={t.target} size="sm" variant="outline" onClick={() => open(t.target)}>{t.label}</Button>
         ))}
