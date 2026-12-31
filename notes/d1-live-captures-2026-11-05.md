@@ -228,9 +228,16 @@ Earlier attempts did not reach 165:
 - **a grant comes after the claim.** As a game is granted the area it is in, it links the units it runs there to their squads (`0x2A1440` calls `0x1BF900`), and a squad is filled up by what it asks for less what is lost and what stands (`0x102C10`). Enemies nobody claims stay where they are, cannot be hurt, and are not counted: the next owner makes the squads anew beside them;
 - a player who leaves the instance sends none of this. The other games keep his entities with no owner (`0xB5AFC0`). In our run he came back 5 minutes later, had the same slots again, and the other game ended 80 ms after he was in the area. That the old entities in those slots were the reason is our reading. With his slots handed over, the same steps did not end the game (one try).
 
-**What our host does** (`slot_handover.rs`): the earliest other member in the area gets the 23 with the slots, the leaver itself where nobody else is, and all others an empty one; the 24 goes to everybody. A 32 is handed on in the same way once its player is out of the area, or as somebody comes there; and all the slots of a member who leaves the instance go to one who stays, so nobody is given a slot that a game still has something in. A fireteam's mission does this from two members on; a public instance always. Before, only the leaver was answered, and in a mission nobody: what one player's game ran stayed behind with no game to run it, so the others could not kill it (a two-player patrol on 25 December).
+- **a game never takes up again by itself what it let go of** (31 December): its mark is 0xFE at the entity's `+0x01` (`0xB5A607`), and only a claim (`0xB51D60`) or a request for one object (`0xBABEA0`) takes that away. Getting the area back does not. Until then the enemy stands still and nothing hurts it;
+- a game takes a claim only in the world its player is in (`0xBA2BD0`). For another one it asks to purge all it is told, and a purge takes a copy away whoever ran it (`0xB539F0`).
 
-**Seen with two players** (28 December, a patrol of the Cosmodrome): the enemies of an area mostly go on for the one who is there. Not solved: one Dreg stood still, enemies killed there made several death sounds, and Fallen came in invisible and died at once. No cause found yet.
+**What our host does** (`slot_handover.rs`, `group.rs`):
+- every list of a 32 is answered with a 23: for whoever gets the area, else for the leaver itself, also a lone player's on patrol. All others get an empty one, and a 24 goes to everybody;
+- an area passes in this order: it is taken away from the one game, that one sends its 32 (also with nothing in it), the other one gets the claim and then the grant. It waits a second at most;
+- a list that comes too late, after the other game made its own, is purged;
+- what a member who leaves the instance had in an area goes to the one who has that area now, and all his other slots to one who stays, so nobody is given a slot that a game still has something in.
+
+**What was wrong before** (28 December to 31 December): with nobody left in an area the list waited for the next one to come, and was forgotten when that was the leaver. A fireteam that walks through a door together and comes back found its enemies standing still, and so did a lone player. A test in `group.rs` walks one to three players in and out at random by the rules above: most walks ended like that before, none does now. Not seen in the game yet.
 
 Not passed on: the squads' own bookkeeping (their B, `0x80800357`: the generation and the members lost). A game that gets an area reads it first (`0x104A5A`), so without it the dead of an unfinished squad may come again. Whether that is behind the invisible Fallen is not known.
 

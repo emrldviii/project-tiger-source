@@ -1936,9 +1936,6 @@ impl ActivityInstance {
             if let Some(link) = self.group.as_ref().filter(|g| g.hands_over()) {
                 if let (Some(&area), Some(slots)) = (struct_image.first(), crate::slot_handover::slots_of(struct_image)) {
                     link.let_go(usize::from(area), &slots, now);
-                    if slots.count() > 0 {
-                        tracing::info!("⭐ shared instance {:#018x}: peer slot {:?} lets go of {} entities in area {area}: {slots}", self.ah_id, link.slot(), slots.count());
-                    }
                 }
             }
         }
@@ -2123,7 +2120,7 @@ impl ActivityInstance {
         }
         // ⭐⭐ The udt-5 sensor frame rides after the reply, once the instance is Live. It is armed
         // only when the run set `D1_AH_SENSOR_PHASE`, and it goes out exactly once.
-        out.extend(self.slot_orders());
+        out.extend(self.slot_orders(now));
         out.extend(self.sensor_due(now));
         if !out.is_empty() {
             self.last_pushed = now;
@@ -4510,19 +4507,30 @@ impl ActivityInstance {
     /// Two or more players share the enemies of this instance: a mission's or a public area's, not a match (one area that
     /// nobody leaves) and not a social space.
     fn shares_a_fight(&self) -> bool {
-        self.group.as_ref().is_some_and(|g| g.peers().len() > 1)
-            && !self.crucible.as_ref().is_some_and(|c| c.active())
+        self.group.as_ref().is_some_and(|g| g.peers().len() > 1) && self.has_a_fight()
+    }
+
+    /// A public area, or the patrol that its players came with.
+    fn is_patrol_ground(&self) -> bool {
+        self.public.as_ref().is_some_and(|p| p.is_public_instance()) || self.activity_name.contains("patrol")
+    }
+
+    fn has_a_fight(&self) -> bool {
+        !self.crucible.as_ref().is_some_and(|c| c.active())
             && crate::open_world::SocialSpace::from_world_name(&self.activity_name).is_none()
     }
 
     /// The slot handover's steps this connection has to send. Before any grant of authority: a game that is granted an area
     /// makes the enemies it does not have.
-    pub fn slot_orders(&mut self) -> Vec<AhPush> {
+    pub fn slot_orders(&mut self, now: Instant) -> Vec<AhPush> {
         let Some(link) = self.group.as_ref() else { return Vec::new() };
-        // For good: the last one of a fireteam still has what the others left him.
-        if link.peers().len() > 1 {
-            link.set_hands_over(self.shares_a_fight());
+        // For good: the last one of a fireteam still has what the others left him. On patrol also for a lone player, who walks in
+        // and out of the same areas.
+        let patrol = self.is_patrol_ground() && self.has_a_fight();
+        if link.peers().len() > 1 || patrol {
+            link.set_hands_over(patrol || self.shares_a_fight());
         }
+        link.tick(now);
         let orders = link.take_slot_orders();
         orders
             .into_iter()
@@ -6584,23 +6592,23 @@ mod tests {
         in_area(&mut b, 13);
         assert_eq!(steps(a.on_client_message(&says(25, 13), now)), [(23, 1, 0)]);
         in_area(&mut a, 7);
-        assert_eq!(steps(b.slot_orders()), [(23, 1, 3)], "the one who stayed carries on with them");
+        assert_eq!(steps(b.slot_orders(now)), [(23, 1, 3)], "the one who stayed carries on with them");
         assert_eq!(steps(b.on_client_message(&says(26, 4), now)), [(24, 2, 3)]);
-        assert_eq!(steps(a.slot_orders()), [(24, 2, 3)]);
-        assert!(b.slot_orders().is_empty() && a.slot_orders().is_empty());
+        assert_eq!(steps(a.slot_orders(now)), [(24, 2, 3)]);
+        assert!(b.slot_orders(now).is_empty() && a.slot_orders(now).is_empty());
         // One of them keeps living there; who comes in now starts where the others are, without its slots.
         in_area(&mut a, 13);
         assert_eq!(steps(a.on_client_message(&says(25, 13), now)), [(23, 3, 0)]);
         drop(a);
         let (mut a, epoch, own) = member(2);
         assert_eq!((epoch, own.count(), own.get(0), own.get(3)), (4, 500, false, false), "none of what the first one had");
-        assert!(a.slot_orders().is_empty());
-        assert_eq!(steps(b.slot_orders()), [(23, 3, 3), (23, 4, 497)], "whoever leaves: the other carries on");
+        assert!(a.slot_orders(now).is_empty());
+        assert_eq!(steps(b.slot_orders(now)), [(23, 3, 3), (23, 4, 497)], "whoever leaves: the other carries on");
         // The enemies come with the area (32), before the leaver's game says that its player is out of it.
         in_area(&mut a, 13);
-        assert!(steps(b.on_client_message(&says(32, 13), now)).is_empty() && a.slot_orders().is_empty());
+        assert!(steps(b.on_client_message(&says(32, 13), now)).is_empty() && a.slot_orders(now).is_empty());
         in_area(&mut b, 7);
-        assert_eq!(steps(a.slot_orders()), [(23, 5, 3)]);
+        assert_eq!(steps(a.slot_orders(now)), [(23, 5, 3)]);
     }
 
     /// ⭐ A changed membership carries the next update number, or the client never re-reads the
@@ -8482,6 +8490,7 @@ mod tests {
             i.set_sensor_stamp();
             i.set_sensor_payload(full.clone());
             let world = ServedWorld {
+                name: "social_landing".into(),
                 team0: full.clone(),
                 team_minus1: full.clone(),
                 cast: shareable.then(|| CastFrames { authority: base.clone(), team0: bare.clone(), team_minus1: bare.clone(), personal: None }),

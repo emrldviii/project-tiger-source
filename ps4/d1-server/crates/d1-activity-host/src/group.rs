@@ -56,7 +56,7 @@ use std::time::Instant;
 use d1_mp::identity::bot_ids;
 
 use crate::entity::{EntitySlotMask, ENTITY_INDEX_COUNT};
-use crate::slot_handover::{SlotLedger, SlotOrder};
+use crate::slot_handover::{LetsGo, SlotLedger, SlotOrder};
 use crate::messages::ReplicateMembership as RM;
 
 /// Member slots in a membership image (`11840 / 592`).
@@ -190,6 +190,8 @@ pub struct InstanceGroup {
     slots: SlotLedger,
     /// Its members share a fight: what one leaves behind goes to another.
     hands_over: bool,
+    /// Who has which area of a mission ([`Self::owner`]).
+    owners: BTreeMap<usize, usize>,
     /// A public instance's own area, and the member whose game runs what lives in it ([`Self::runner`]).
     home: Option<usize>,
     runner: Option<usize>,
@@ -261,6 +263,35 @@ impl InstanceGroup {
         runner.filter(there).or_else(|| self.members.values().filter(there).min_by_key(|m| m.joined)).map(|m| m.slot)
     }
 
+    /// Whose game has `area`: the runner's in a public instance, elsewhere as [`crate::shared_scripts`] gives a mission's areas out:
+    /// the earliest member's until it is elsewhere and somebody is there.
+    fn owner(&self, area: usize) -> Option<usize> {
+        if self.home == Some(area) {
+            return self.runner();
+        }
+        let first = || self.members.values().min_by_key(|m| m.joined).map(|m| m.slot);
+        self.owners.get(&area).copied().filter(|m| self.members.contains_key(m)).or_else(first)
+    }
+
+    /// Give each area to somebody who is in it, if its owner is not.
+    fn settle_areas(&mut self, now: Instant) {
+        let ours = |a: &usize| self.home.is_none_or(|h| h == *a);
+        let areas: std::collections::BTreeSet<usize> = self.members.values().filter_map(|m| m.area).filter(ours).collect();
+        let before: Vec<_> = areas.iter().map(|a| (*a, self.owner(*a))).collect();
+        self.settle_runner();
+        for (area, from) in before {
+            if self.home != Some(area) && from.and_then(|s| self.members.get(&s)).is_none_or(|m| m.area.is_some_and(|a| a != area)) {
+                if let Some(next) = self.heir(area, from) {
+                    self.owners.insert(area, next);
+                }
+            }
+            let Some((from, to)) = from.zip(self.owner(area)).filter(|(from, to)| from != to) else { continue };
+            if self.hands_over && self.members.contains_key(&from) {
+                self.slots.pass(area, from, to, now);
+            }
+        }
+    }
+
     /// `slot` left the instance, or its game starts over. Somebody has to say what is left in its slots: the one who carries
     /// on where it was, or anybody.
     fn release_slots_of(&mut self, slot: usize, area: Option<usize>) {
@@ -268,7 +299,8 @@ impl InstanceGroup {
         let heir = area.and_then(|a| self.heir(a, Some(slot)));
         let heir = heir.or_else(|| self.runner().filter(|r| *r != slot && self.members.contains_key(r)));
         let heir = heir.or_else(|| others().min_by_key(|m| m.joined).map(|m| m.slot));
-        self.slots.leave(slot, heir.filter(|_| self.hands_over));
+        let owners: BTreeMap<usize, usize> = (0..64).filter_map(|a| Some((a, self.owner(a).filter(|o| *o != slot)?))).collect();
+        self.slots.leave(slot, heir.filter(|_| self.hands_over), |area| owners.get(&area).copied());
     }
 
     fn release_slots(&mut self, slot: usize) {
@@ -518,8 +550,15 @@ impl InstanceGroups {
         g.views.remove(&slot);
         g.generation += 1;
         let migration = (g.physics_host == Some(slot)).then(|| g.elect_earliest());
-        if g.runner == Some(slot) {
-            g.runner = None;
+        // Each area it had: for one who is there. (Without one, the next member's: `runner`, `owner`.)
+        if g.runner() == Some(slot) || g.runner == Some(slot) {
+            g.runner = g.home.and_then(|home| g.heir(home, Some(slot)));
+        }
+        for area in g.owners.iter().filter(|(_, m)| **m == slot).map(|(a, _)| *a).collect::<Vec<_>>() {
+            match g.heir(area, Some(slot)) {
+                Some(next) => g.owners.insert(area, next),
+                None => g.owners.remove(&area),
+            };
         }
         g.settle_runner();
         g.release_slots_of(slot, area);
@@ -792,26 +831,31 @@ impl GroupLink {
             if let Some(m) = g.members.get_mut(&slot) {
                 m.area = Some(area);
             }
-            g.settle_runner();
-            for left in g.slots.walked(slot, area, now) {
-                if let Some(heir) = g.heir(left, None) {
-                    let n = g.slots.take_up(left, heir);
-                    tracing::info!("⭐ shared instance: peer slot {heir} carries on with the {n} entities left behind in area {left}");
-                }
-            }
+            g.settle_areas(now);
+            g.slots.walked_out(slot, area);
         });
     }
 
-    /// udt 32: this member's game let go of `slots` in `area`, which its player is walking out of. Who is there then carries on
-    /// with them ([`Self::in_area`]), or who comes there next.
+    /// udt 32: this member's game let go of `slots` in `area`, because its player is walking out of it, a film ended there, or the
+    /// area was taken away from it.
     pub fn let_go(&self, area: usize, slots: &EntitySlotMask, now: Instant) {
         self.with_group(|g, slot| {
             let there = g.members.get(&slot).is_some_and(|m| m.area == Some(area));
-            g.slots.let_go(slot, area, slots, !there, now);
-            if let Some(heir) = g.heir(area, Some(slot)).filter(|_| !there) {
-                g.slots.take_up(area, heir);
+            let who = match g.owner(area) == Some(slot) {
+                true if there => LetsGo::Leaving,
+                true => LetsGo::Away,
+                false => LetsGo::Guest,
+            };
+            if slots.count() > 0 {
+                tracing::info!("⭐ shared instance: peer slot {slot} lets go of {} entities in area {area} ({who:?}): {slots}", slots.count());
             }
+            g.slots.let_go(slot, area, slots, who, now);
         });
+    }
+
+    /// What is due by `now` ([`SlotLedger::tick`]).
+    pub fn tick(&self, now: Instant) {
+        self.with_group(|g, slot| g.slots.tick(slot, now));
     }
 
     /// Whether the games of this instance hand over what one leaves behind: they share a fight.
@@ -823,7 +867,7 @@ impl GroupLink {
         self.with_group(|g, _| g.hands_over).unwrap_or(false)
     }
 
-    /// Whether steps of the handover are due: a grant waits for them.
+    /// Whether steps of the handover are due, or another game has to let go first: a grant waits for them.
     pub fn slot_orders_due(&self) -> bool {
         self.with_group(|g, slot| g.slots.due(slot)).unwrap_or(false)
     }
@@ -1073,10 +1117,13 @@ mod tests {
             l.join(1, &join_request(HOST, n, 0xF1)).unwrap();
         }
         let now = Instant::now();
+        let later = |s| now + std::time::Duration::from_secs(s);
+        a.set_hands_over(true);
         let mut left = EntitySlotMask::empty();
         left.set(9);
         a.in_area(104, now);
         b.in_area(56, now);
+        a.let_go(7, &EntitySlotMask::empty(), now); // it had every area
         c.in_area(104, now);
         assert_eq!(a.abandon_slots(13, &left), c.slot(), "not the earlier one elsewhere");
         let none = EntitySlotMask::empty();
@@ -1086,26 +1133,32 @@ mod tests {
         };
         assert_eq!([claims(&a), claims(&b), claims(&c)], [(1, none.clone()), (1, none.clone()), (1, left.clone())]);
         a.in_area(56, now);
+        assert!(c.slot_orders_due(), "the first one had the area: his game says first what it had there");
+        a.let_go(13, &none, now);
+        assert!(!c.slot_orders_due());
         assert_eq!(c.abandon_slots(13, &left), c.slot(), "nobody else there: itself");
         assert_eq!([claims(&a), claims(&b), claims(&c)], [(2, none.clone()), (2, none.clone()), (2, left.clone())]);
-        // The enemies of an area are named as it is let go of, a moment before its player is out of it. Nobody else is there: they
-        // wait for the next one.
+        // The enemies of an area are named as it is let go of, a moment before its player is out of it. Nobody else is there:
+        // his own game carries on with them, and the next one who comes gets them from it.
         c.let_go(13, &left, now);
-        c.in_area(56, now);
         assert!(![&a, &b, &c].iter().any(|l| l.slot_orders_due()));
-        b.in_area(104, now);
-        assert_eq!([claims(&a), claims(&b), claims(&c)], [(3, none.clone()), (3, left.clone()), (3, none.clone())]);
+        c.in_area(56, now);
+        assert_eq!([claims(&a), claims(&b), claims(&c)], [(3, none.clone()), (3, none.clone()), (3, left.clone())]);
+        b.in_area(104, later(3));
+        assert!(b.slot_orders_due() && !c.slot_orders_due(), "not before the other game let go");
+        c.let_go(13, &left, later(3));
+        assert_eq!([claims(&a), claims(&b), claims(&c)], [(4, none.clone()), (4, left.clone()), (4, none.clone())]);
+        assert!(!b.slot_orders_due());
         // Somebody is: he carries on at once.
-        a.in_area(104, now);
-        b.let_go(13, &left, now);
+        a.in_area(104, later(6));
+        b.let_go(13, &left, later(6));
         assert!(!a.slot_orders_due(), "its player is still in it");
-        b.in_area(56, now);
-        assert_eq!([claims(&a), claims(&b), claims(&c)], [(4, left), (4, none.clone()), (4, none.clone())]);
+        b.in_area(56, later(6));
+        assert_eq!([claims(&a), claims(&b), claims(&c)], [(5, left), (5, none.clone()), (5, none.clone())]);
         // One leaves the instance: all he had, for one who is where he was.
-        a.set_hands_over(true);
-        a.in_area(56, now);
+        a.in_area(56, later(9));
         drop(b);
-        assert_eq!([claims(&a), claims(&c)], [(5, entity_mask(1)), (5, none)]);
+        assert_eq!([claims(&a), claims(&c)], [(6, entity_mask(1)), (6, none)]);
     }
 
     #[test]
@@ -1434,5 +1487,283 @@ mod tests {
         };
         assert_eq!(mask(&ma, RM::OCCUPANCY_MASK), 0b01);
         assert!(a.group().unwrap().is_physics_host());
+    }
+
+    /// What a game does with the enemies of one area, as read in the 56578 executable (slot_handover.rs has the places): enough of
+    /// it to walk players in and out of that area at random.
+    mod doors {
+        use super::*;
+        use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+        const DOOR: usize = 7;
+        const TICK: u64 = 50;
+        const ENEMIES: usize = 3;
+
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Run {
+            Mine,
+            Nobody,
+            Other(usize),
+        }
+
+        enum Says {
+            Area(usize),
+            LetGo(BTreeSet<usize>),
+            Abandons(BTreeSet<usize>),
+            Purge(BTreeSet<usize>),
+        }
+
+        enum Hears {
+            Order(SlotOrder),
+            Authority(bool),
+        }
+
+        struct Game {
+            link: GroupLink,
+            area: usize,
+            loaded: Option<u64>, // since when he is out of it
+            granted: bool,
+            linked: bool,
+            guest: bool,
+            renew: Option<u64>,
+            epoch: u8,
+            pool: VecDeque<usize>,
+            sees: BTreeMap<usize, Run>,
+            up: VecDeque<(u64, Says)>,
+            down: VecDeque<(u64, Hears)>,
+        }
+
+        fn slots(m: &EntitySlotMask) -> BTreeSet<usize> {
+            (0..crate::entity::ENTITY_INDEX_COUNT).filter(|i| m.get(*i)).collect()
+        }
+
+        fn mask(s: &BTreeSet<usize>) -> EntitySlotMask {
+            let mut m = EntitySlotMask::empty();
+            s.iter().for_each(|i| {
+                m.set(*i);
+            });
+            m
+        }
+
+        struct Dice(u64);
+        impl Dice {
+            fn roll(&mut self, n: u64) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0 % n
+            }
+        }
+
+        impl Game {
+            fn new(groups: &SharedGroups, n: u64) -> Self {
+                let mut link = GroupLink::new(groups.clone(), n);
+                let (_, joined) = link.join(HOST, &join_request(HOST, 0xA0 + n, 0xF1)).unwrap();
+                link.set_home((DOOR << 3) as u32);
+                let pool = slots(&joined.entities).into_iter().collect();
+                Self {
+                    link, area: 1, loaded: None, granted: false, linked: false, guest: true, renew: None, epoch: joined.epoch, pool,
+                    sees: BTreeMap::new(), up: VecDeque::new(), down: VecDeque::new(),
+                }
+            }
+
+            fn mine(&self) -> BTreeSet<usize> {
+                self.sees.iter().filter(|(_, r)| **r == Run::Mine).map(|(s, _)| *s).collect()
+            }
+
+            fn say(&mut self, now: u64, wait: u64, what: Says) {
+                let at = self.up.back().map_or(0, |u| u.0).max(now + wait);
+                self.up.push_back((at, what));
+            }
+
+            /// udt 32: only by a game that has the area.
+            fn lets_go(&mut self, now: u64, wait: u64) {
+                if std::mem::take(&mut self.granted) {
+                    let mine = self.mine();
+                    mine.iter().for_each(|s| {
+                        self.sees.insert(*s, Run::Nobody);
+                    });
+                    self.linked = false;
+                    self.say(now, wait, Says::LetGo(mine));
+                }
+            }
+
+            fn walks(&mut self, to: usize, now: u64, wait: u64, report: u64) {
+                if self.area == DOOR {
+                    self.lets_go(now, wait);
+                    self.loaded = Some(now);
+                } else if to == DOOR {
+                    self.loaded = None;
+                }
+                self.area = to;
+                self.say(now, wait + report, Says::Area(to));
+            }
+
+            fn hears(&mut self, now: u64, wait: u64, what: Hears, mission: bool) {
+                match what {
+                    Hears::Authority(true) => self.granted = true,
+                    Hears::Authority(false) => self.lets_go(now, wait),
+                    Hears::Order(SlotOrder::Claim { epoch, slots: named }) => {
+                        assert_eq!(epoch, self.epoch.wrapping_add(1));
+                        self.epoch = epoch;
+                        let mut gone = BTreeSet::new();
+                        for s in slots(&named) {
+                            match self.sees.get_mut(&s) {
+                                Some(Run::Mine) => {}
+                                Some(r) if mission || self.area == DOOR => *r = Run::Mine,
+                                _ if self.pool.contains(&s) => {}
+                                _ => {
+                                    gone.insert(s);
+                                }
+                            }
+                        }
+                        if !gone.is_empty() {
+                            self.say(now, wait, Says::Purge(gone));
+                        }
+                    }
+                    Hears::Order(SlotOrder::Purge { epoch, slots: named }) => {
+                        assert_eq!(epoch, self.epoch.wrapping_add(1));
+                        self.epoch = epoch;
+                        for s in slots(&named) {
+                            self.sees.remove(&s);
+                            self.pool.retain(|p| *p != s);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Every enemy that somebody in the area sees is run by the one game that has the area, and there are as many as asked for.
+        fn walk(seed: u64, players: u64, mission: bool, dropouts: bool) -> Result<(), String> {
+            let start = Instant::now();
+            let at = |ms: u64| start + std::time::Duration::from_millis(ms);
+            let groups = InstanceGroups::shared();
+            let mut dice = Dice(seed * 0x9E37_79B9 + 1);
+            let mut games: Vec<Option<Game>> = (0..players).map(|n| Some(Game::new(&groups, n + 1))).collect();
+            let mut back = vec![0u64; players as usize];
+            let end = 60_000;
+            // The last ones to walk stay in the area, long enough for everything to arrive.
+            for now in (0..end + 6000).step_by(TICK as usize) {
+                for n in 0..games.len() {
+                    let wait = dice.roll(3) * TICK;
+                    if games[n].is_none() && (now >= back[n] || now >= end) {
+                        games[n] = Some(Game::new(&groups, n as u64 + 1));
+                    }
+                    let Some(g) = games[n].as_mut() else { continue };
+                    if now < end {
+                        if dropouts && dice.roll(600) == 0 {
+                            games[n] = None;
+                            back[n] = now + dice.roll(8000);
+                            let slot = n;
+                            games.iter_mut().flatten().for_each(|o| o.sees.values_mut().filter(|r| **r == Run::Other(slot)).for_each(|r| *r = Run::Nobody));
+                            continue;
+                        }
+                        if dice.roll(if g.area == DOOR { 60 } else { 40 }) == 0 {
+                            let to = if g.area == DOOR { 1 } else { DOOR };
+                            g.walks(to, now, wait, dice.roll(11) * TICK);
+                        }
+                    } else if now == end && g.area != DOOR {
+                        g.walks(DOOR, now, wait, 0);
+                    }
+                    // The area is unloaded some time after he left it.
+                    if g.loaded.is_some_and(|t| now > t + 3000 + dice.roll(6000)) {
+                        g.loaded = None;
+                        let mine = g.mine();
+                        g.sees.clear();
+                        if !mine.is_empty() {
+                            g.say(now, wait, Says::Abandons(mine));
+                        }
+                    }
+                    // The host.
+                    while g.up.front().is_some_and(|u| u.0 <= now) {
+                        match g.up.pop_front().unwrap().1 {
+                            Says::Area(a) => g.link.in_area((a << 3) as u32, at(now)),
+                            Says::LetGo(s) => {
+                                g.link.let_go(DOOR, &mask(&s), at(now));
+                                g.renew = Some(now + 400);
+                            }
+                            Says::Abandons(s) => {
+                                g.link.abandon_slots(DOOR, &mask(&s));
+                            }
+                            Says::Purge(s) => g.link.purge_slots(&mask(&s)),
+                        }
+                    }
+                    g.link.set_hands_over(true);
+                    g.link.tick(at(now));
+                    let push = |g: &mut Game, h| {
+                        let t = g.down.back().map_or(0, |d| d.0).max(now + wait);
+                        g.down.push_back((t, h));
+                    };
+                    for o in g.link.take_slot_orders() {
+                        push(g, Hears::Order(o));
+                    }
+                    if !g.link.slot_orders_due() {
+                        let runs = g.link.runs_the_area();
+                        if runs && g.guest {
+                            (g.guest, g.renew) = (false, None);
+                            push(g, Hears::Authority(true));
+                        } else if !runs && !g.guest {
+                            (g.guest, g.renew) = (true, None);
+                            push(g, Hears::Authority(false));
+                        } else if g.renew.is_some_and(|t| t <= now) {
+                            g.renew = None;
+                            if !g.guest {
+                                push(g, Hears::Authority(true));
+                            }
+                        }
+                    }
+                    // The game.
+                    while g.down.front().is_some_and(|d| d.0 <= now) {
+                        let what = g.down.pop_front().unwrap().1;
+                        g.hears(now, wait, what, mission);
+                    }
+                    if g.area == DOOR && g.granted && !g.linked {
+                        g.linked = true;
+                        if g.pool.len() < 20 {
+                            g.pool.extend(slots(&g.link.more_slots(50).unwrap()));
+                        }
+                        for _ in g.mine().len()..ENEMIES {
+                            let s = g.pool.pop_front().unwrap();
+                            g.sees.insert(s, Run::Mine);
+                        }
+                    }
+                }
+                // Between the games at the same epoch: what one runs, the others see, unless they run it themselves.
+                for n in 0..games.len() {
+                    let Some((mine, epoch)) = games[n].as_ref().map(|g| (g.mine(), g.epoch)) else { continue };
+                    for (_, o) in games.iter_mut().enumerate().filter(|(o, _)| *o != n) {
+                        let Some(o) = o.as_mut().filter(|o| o.epoch == epoch && (o.area == DOOR || o.loaded.is_some())) else { continue };
+                        for s in &mine {
+                            if o.sees.get(s) != Some(&Run::Mine) {
+                                o.sees.insert(*s, Run::Other(n));
+                            }
+                        }
+                    }
+                }
+            }
+            for (n, g) in games.iter().enumerate() {
+                let g = g.as_ref().unwrap();
+                let runs = |s: &usize, o: usize| games[o].as_ref().unwrap().sees.get(s) == Some(&Run::Mine);
+                let frozen = g.sees.iter().filter(|(s, r)| match r {
+                    Run::Mine => !g.link.runs_the_area(),
+                    Run::Nobody => true,
+                    Run::Other(o) => !runs(s, *o),
+                });
+                if frozen.clone().count() > 0 || g.sees.len() != ENEMIES {
+                    return Err(format!("seed {seed}, {players} players, mission {mission}: player {n} sees {:?}", g.sees));
+                }
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn nobody_stands_still_whoever_walks_in_and_out() {
+            for (players, mission, dropouts) in [(1, false, false), (1, true, false), (2, false, false), (2, true, false), (3, false, false), (3, true, false), (3, false, true), (3, true, true)] {
+                let bad: Vec<_> = (1..=SEEDS).filter_map(|seed| walk(seed, players, mission, dropouts).err()).collect();
+                assert!(bad.is_empty(), "{} of {SEEDS}: {}", bad.len(), bad[0]);
+            }
+        }
+
+        const SEEDS: u64 = 150;
     }
 }

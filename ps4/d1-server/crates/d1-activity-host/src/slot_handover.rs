@@ -14,15 +14,25 @@
 //! nothing: the others keep what they had from him, nobody runs it, and a slot he fills anew when he comes back is taken for
 //! the old thing in it.
 //!
+//! What a game let go of it never takes up again by itself, not even as it gets the area back: only a claim does that (0xB51D60;
+//! its other caller is a single object's request). Until then an enemy stands still and nothing hurts it. So every list of a 32 is
+//! answered, before the area is granted to anybody: with a claim for the next one there, or for the leaver himself where nobody is.
+//! A game takes a claim in the world its player is in (0xBA2BD0) and asks to purge what it is told of another: what he left behind
+//! a public area's door is gone and comes anew, and in a mission his game keeps it going while he is away.
+//!
+//! An area passes from one game to another in this order: it is taken away from the one, that one lists what it had (32, also with
+//! nothing), the other one claims it and only then gets the area. Two games with the area at once each make its enemies.
+//!
 //! The byte in a 23 and a 24 is the instance's replication epoch, not a counter of the connection: the join result starts
 //! it, and udt 42 is `advance_replication_epoch`. Two games compare it on every packet they send each other and drop the
 //! packet when it differs (56578 0xB62E58), so every member has to go through every step: who has nothing to do gets a 23
 //! with no slots. A step that is not the next one ends the game (0xB51C9B, 0xB5366D).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::entity::{EntitySlotMask, ENTITY_INDEX_COUNT, ENTITY_MASK_BYTES};
+use crate::shared_scripts::GIVE_BACK;
 
 /// One step of the epoch, for one member.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,18 +76,30 @@ struct Holder {
     orders: VecDeque<SlotOrder>,
 }
 
-/// How long after a game let go of an area (udt 32) its player may still be reported in it. He is there for good if he is for
-/// longer: a game also lets go of an area as a film in it ends, and gets it again.
-const WALKS_OUT: Duration = Duration::from_secs(10);
+/// How long after a game let go of an area (udt 32) with its player still reported there it is told to carry on: just before it
+/// gets the area back ([`GIVE_BACK`]). As a rule he is reported out of it before.
+const STAYS: Duration = Duration::from_millis(250);
 
-/// What a game let go of in an area and nobody carries on with yet.
+/// How long the next one in an area waits for the last one's game to let go of it.
+const LETS_GO: Duration = Duration::from_secs(1);
+
+/// The one whose game lets go of an area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LetsGo {
+    /// It has the area, and its player is still reported there.
+    Leaving,
+    /// It has the area; its player is out of it and nobody is there.
+    Away,
+    /// Another game has the area.
+    Guest,
+}
+
+/// `heir` waits for an area until `from`'s game let go of it.
 #[derive(Debug, Clone)]
-struct LeftBehind {
+struct Wait {
+    heir: usize,
     from: usize,
-    slots: EntitySlotMask,
-    since: Instant,
-    /// Its player is out of the area.
-    gone: bool,
+    until: Instant,
 }
 
 /// One shared instance's slots, by membership slot.
@@ -85,8 +107,14 @@ struct LeftBehind {
 pub struct SlotLedger {
     epoch: u8,
     holders: BTreeMap<usize, Holder>,
-    /// By area and who let go of it: two may walk out of one area, one after the other.
-    left_behind: BTreeMap<(usize, usize), LeftBehind>,
+    /// By area and member: what his game just let go of (udt 32), and when. Two may walk out of one area, one after the other.
+    let_go: BTreeMap<(usize, usize), (EntitySlotMask, Instant)>,
+    /// By area and member: what his game was told to carry on with though it had let go of it.
+    kept: BTreeMap<(usize, usize), EntitySlotMask>,
+    /// By area and member: when his game last let go of it.
+    last: BTreeMap<(usize, usize), Instant>,
+    /// By area.
+    waits: BTreeMap<usize, Wait>,
 }
 
 impl SlotLedger {
@@ -106,41 +134,108 @@ impl SlotLedger {
         (self.epoch, slots)
     }
 
-    /// `member` left the instance. `heir` carries on with all it had, if its games hand slots over at all.
-    pub fn leave(&mut self, member: usize, heir: Option<usize>) {
-        let Some(had) = self.holders.remove(&member) else { return };
-        self.left_behind.retain(|_, l| l.from != member);
-        if let Some(heir) = heir {
-            self.claim(heir, &had.slots);
+    /// `member` left the instance. What it had in an area is for the one `owner` names, who has that area now, and the rest for
+    /// `heir`; for nobody, if its games hand no slots over at all.
+    pub fn leave(&mut self, member: usize, heir: Option<usize>, owner: impl Fn(usize) -> Option<usize>) {
+        let Some(mut had) = self.holders.remove(&member) else { return };
+        let mut theirs: BTreeMap<usize, EntitySlotMask> = BTreeMap::new();
+        let let_go = std::mem::take(&mut self.let_go).into_iter().map(|(k, (slots, since))| (k, slots, Some(since)));
+        let kept = std::mem::take(&mut self.kept).into_iter().map(|(k, slots)| (k, slots, None));
+        for (k, slots, since) in let_go.chain(kept).collect::<Vec<_>>() {
+            match since {
+                _ if k.1 == member => theirs.entry(k.0).or_default().union_with(&slots),
+                Some(since) => _ = self.let_go.insert(k, (slots, since)),
+                None => _ = self.kept.insert(k, slots),
+            }
+        }
+        self.last.retain(|(_, m), _| *m != member);
+        self.waits.retain(|_, w| w.from != member);
+        // Who waited is gone: the one who has the area now does.
+        self.waits.retain(|area, w| {
+            w.heir = if w.heir == member { owner(*area).unwrap_or(member) } else { w.heir };
+            w.heir != member
+        });
+        let Some(heir) = heir else { return };
+        for (area, slots) in theirs {
+            had.slots.subtract(&slots);
+            let next = owner(area).unwrap_or(heir);
+            self.claim(next, &slots);
+            self.kept.entry((area, next)).or_default().union_with(&slots);
+        }
+        self.claim(heir, &had.slots);
+    }
+
+    /// udt 32: `from`'s game let go of `slots` in `area`.
+    pub fn let_go(&mut self, from: usize, area: usize, slots: &EntitySlotMask, who: LetsGo, now: Instant) {
+        self.last.insert((area, from), now);
+        self.kept.remove(&(area, from));
+        let heir = self.waits.get(&area).filter(|w| w.from == from).map(|w| w.heir);
+        if heir.is_some() {
+            self.waits.remove(&area);
+        }
+        if slots.count() == 0 {
+            return;
+        }
+        match (heir, who) {
+            (Some(heir), _) => self.hand_on(area, from, heir, slots),
+            (None, LetsGo::Leaving) => {
+                self.let_go.insert((area, from), (slots.clone(), now));
+            }
+            (None, LetsGo::Away) => self.hand_on(area, from, from, slots),
+            // Too late: the other game has its own already.
+            (None, LetsGo::Guest) => self.purge(slots),
         }
     }
 
-    /// udt 32: `from`'s game let go of `slots` in `area`. Its player is still in the area, as a rule.
-    pub fn let_go(&mut self, from: usize, area: usize, slots: &EntitySlotMask, gone: bool, now: Instant) {
-        if slots.count() > 0 {
-            self.left_behind.insert((area, from), LeftBehind { from, slots: slots.clone(), since: now, gone });
+    /// `heir`'s game is told to carry on in `area` with `slots`, which `from`'s let go of. Until it lets go of the area itself, it is
+    /// known what it has there.
+    fn hand_on(&mut self, area: usize, from: usize, heir: usize, slots: &EntitySlotMask) {
+        self.abandon(from, heir, slots);
+        self.kept.entry((area, heir)).or_default().union_with(slots);
+    }
+
+    /// `area` passes from `from`, who is out of it, to `heir`.
+    pub fn pass(&mut self, area: usize, from: usize, heir: usize, now: Instant) {
+        if let Some(w) = self.waits.get_mut(&area).filter(|w| w.heir == from) {
+            // It never got the area: the one it waited for has yet to let go.
+            (w.heir, w.until) = (heir, now + LETS_GO);
+        } else if let Some((slots, _)) = self.let_go.remove(&(area, from)) {
+            self.hand_on(area, from, heir, &slots);
+        } else if self.last.get(&(area, from)).is_none_or(|t| now.saturating_duration_since(*t) >= GIVE_BACK) {
+            self.waits.insert(area, Wait { heir, from, until: now + LETS_GO });
+        } else if let Some(slots) = self.kept.remove(&(area, from)) {
+            // It carries on there and did not get the area back yet, so it will not let go of it again.
+            self.purge(&slots);
         }
     }
 
-    /// The areas `member` let go of and is out of now that it is in `area`. Back in one, it has everything there again.
-    pub fn walked(&mut self, member: usize, area: usize, now: Instant) -> Vec<usize> {
-        self.left_behind.retain(|(a, _), l| l.from != member || (*a != area && (l.gone || now.saturating_duration_since(l.since) < WALKS_OUT)));
-        for l in self.left_behind.values_mut().filter(|l| l.from == member) {
-            l.gone = true;
-        }
-        self.left_behind.iter().filter(|(_, l)| l.gone).map(|((a, _), _)| *a).collect::<BTreeSet<_>>().into_iter().collect()
-    }
-
-    /// `heir` is in `area`, whose last game let go of it: how much it carries on with.
-    pub fn take_up(&mut self, area: usize, heir: usize) -> usize {
-        let left: Vec<_> = self.left_behind.iter().filter(|((a, _), l)| *a == area && l.gone).map(|(k, _)| *k).collect();
-        let mut n = 0;
+    /// `member` is out of the areas his game let go of, and nobody is there: it carries on with them.
+    pub fn walked_out(&mut self, member: usize, area: usize) {
+        let left: Vec<_> = self.let_go.keys().filter(|(a, m)| *m == member && *a != area).copied().collect();
         for k in left {
-            let Some(l) = self.left_behind.remove(&k) else { continue };
-            self.abandon(l.from, heir, &l.slots);
-            n += l.slots.count();
+            if let Some((slots, _)) = self.let_go.remove(&k) {
+                self.hand_on(k.0, member, member, &slots);
+            }
         }
-        n
+    }
+
+    /// To be asked all the time: whoever let go of an area and is there yet carries on, and nobody waits for ever.
+    pub fn tick(&mut self, member: usize, now: Instant) {
+        let due = |since: &Instant| now.saturating_duration_since(*since) >= STAYS;
+        let stays: Vec<_> = self.let_go.iter().filter(|((_, m), (_, since))| *m == member && due(since)).map(|(k, _)| *k).collect();
+        for k in stays {
+            if let Some((slots, _)) = self.let_go.remove(&k) {
+                self.hand_on(k.0, member, member, &slots);
+            }
+        }
+        let late: Vec<_> = self.waits.iter().filter(|(_, w)| w.heir == member && now >= w.until).map(|(a, w)| (*a, w.from)).collect();
+        for (area, from) in late {
+            self.waits.remove(&area);
+            // (Back before he was told of it, the last one still has the area.)
+            if let Some(slots) = self.kept.remove(&(area, from)).filter(|_| from != member) {
+                self.purge(&slots);
+            }
+        }
     }
 
     /// Up to `count` more slots for `member`, from the end that no member's own range comes to.
@@ -163,11 +258,15 @@ impl SlotLedger {
         self.empty(slots);
     }
 
-    /// Whatever was left behind in `slots` is not there any more.
+    /// Whatever was in `slots` is not there any more.
     fn empty(&mut self, slots: &EntitySlotMask) {
-        self.left_behind.retain(|_, l| {
-            l.slots.subtract(slots);
-            l.slots.count() > 0
+        self.let_go.retain(|_, (l, _)| {
+            l.subtract(slots);
+            l.count() > 0
+        });
+        self.kept.retain(|_, k| {
+            k.subtract(slots);
+            k.count() > 0
         });
     }
 
@@ -206,9 +305,9 @@ impl SlotLedger {
         self.step(|_, epoch| SlotOrder::Purge { epoch, slots: slots.clone() });
     }
 
-    /// Whether `member`'s connection has steps to send.
+    /// Whether `member`'s connection has steps to send, or waits for one.
     pub fn due(&self, member: usize) -> bool {
-        self.holders.get(&member).is_some_and(|h| !h.orders.is_empty())
+        self.holders.get(&member).is_some_and(|h| !h.orders.is_empty()) || self.waits.values().any(|w| w.heir == member)
     }
 
     /// The steps `member`'s connection has to send, in order.
@@ -259,13 +358,13 @@ mod tests {
         l.join(1, 500..1000);
         l.abandon(0, 1, &set([3, 4, 5]));
         l.purge(&set([5]));
-        l.leave(0, None);
+        l.leave(0, None, |_| None);
         let last = ENTITY_INDEX_COUNT - 1;
         assert_eq!(l.join(0, 0..500).1, set((0..3).chain(5..500).chain([last - 1, last])), "3 and 4 are still the other's");
         l.give_back(1, &set([3]));
         assert_eq!(l.more(0, 2), set([last - 3, last - 2]));
         assert_eq!(l.more(1, 1), set([last - 4]));
-        l.leave(0, None);
+        l.leave(0, None, |_| None);
         assert_eq!(l.join(0, 0..500).1, set((0..4).chain(5..500).chain([last])));
     }
 
@@ -274,59 +373,62 @@ mod tests {
         let mut l = SlotLedger::default();
         l.join(0, 0..500);
         l.join(1, 500..1000);
-        l.leave(0, Some(1));
+        l.leave(0, Some(1), |_| Some(1));
         assert_eq!(l.take(1), [SlotOrder::Claim { epoch: 1, slots: set(0..500) }]);
         let (epoch, slots) = l.join(0, 0..500);
         assert_eq!((epoch, slots), (1, set(ENTITY_INDEX_COUNT - 500..ENTITY_INDEX_COUNT)), "the other's game still has things in its old ones");
         l.purge(&set(10..500)); // all but ten enemies
         assert_eq!(l.take(0), l.take(1));
-        l.leave(0, Some(1));
+        l.leave(0, Some(1), |_| Some(1));
         l.purge(&set(ENTITY_INDEX_COUNT - 500..ENTITY_INDEX_COUNT));
         assert_eq!(l.join(0, 0..500).1, set((10..500).chain(ENTITY_INDEX_COUNT - 10..ENTITY_INDEX_COUNT)));
     }
 
     #[test]
-    fn what_a_game_lets_go_of_waits_for_the_next_one_there() {
+    fn what_a_game_lets_go_of_is_always_somebodys() {
         let now = Instant::now();
-        let later = |s| now + Duration::from_secs(s);
+        let later = |ms| now + Duration::from_millis(ms);
+        let claim = |epoch, slots: EntitySlotMask| vec![SlotOrder::Claim { epoch, slots }];
         let mut l = SlotLedger::default();
         l.join(0, 0..500);
         l.join(1, 500..1000);
-        l.let_go(0, 7, &set([1, 2, 3]), false, now);
-        l.let_go(0, 7, &set([]), false, now);
+        // The other one is there and gets the area: with the enemies, less what is not there any more.
+        l.let_go(0, 7, &set([1, 2, 3]), LetsGo::Leaving, now);
+        l.tick(0, later(100));
         assert!(!l.due(0) && !l.due(1), "its player is still there");
-        assert_eq!(l.walked(1, 7, now), [0; 0]);
-        assert_eq!(l.walked(0, 13, later(1)), [7]);
         l.give_back(0, &set([2]));
-        assert_eq!(l.take_up(7, 1), 2);
-        assert_eq!(l.take(1), [SlotOrder::Claim { epoch: 1, slots: set([1, 3]) }]);
-        assert_eq!((l.take_up(7, 1), l.take(1).len(), l.take(0).len()), (0, 0, 1), "once");
-        // Nobody came: the one who left has it again.
-        l.let_go(1, 7, &set([1]), false, later(2));
-        assert_eq!(l.walked(1, 13, later(3)), [7]);
-        assert_eq!(l.walked(1, 13, later(60)), [7], "as long as it takes");
-        assert_eq!(l.walked(1, 7, later(61)), [0; 0]);
-        // A film ended and the game got the area again: its player walks on much later.
-        l.let_go(1, 7, &set([1]), false, later(70));
-        assert_eq!(l.walked(1, 13, later(100)), [0; 0]);
-        l.let_go(1, 13, &set([1]), true, later(101));
-        l.purge(&set([1]));
-        assert_eq!(l.take_up(13, 0), 0, "nothing is left of it");
-    }
-
-    #[test]
-    fn two_who_walk_out_of_one_area_leave_both_their_parts() {
-        let now = Instant::now();
-        let mut l = SlotLedger::default();
-        l.join(0, 0..500);
-        l.join(1, 500..1000);
-        l.join(2, 1000..1500);
-        l.let_go(0, 7, &set([1, 2]), false, now);
-        l.let_go(1, 7, &set([501]), false, now);
-        assert_eq!(l.walked(0, 13, now), [7]);
-        assert_eq!(l.take_up(7, 2), 2, "the second one's player is still there");
-        assert_eq!(l.walked(1, 13, now), [7]);
-        assert_eq!(l.take_up(7, 2), 1);
+        l.pass(7, 0, 1, later(100));
+        assert_eq!((l.take(1), l.take(0)), (claim(1, set([1, 3])), claim(1, set([]))));
+        // Nobody is there: the leaver's own game. Who comes next waits until that has let go.
+        l.let_go(1, 7, &set([1]), LetsGo::Leaving, later(2000));
+        l.walked_out(1, 13);
+        assert_eq!((l.take(1), l.take(0)), (claim(2, set([1])), claim(2, set([]))));
+        l.pass(7, 1, 0, later(3000));
+        assert!(l.due(0) && l.take(0).is_empty() && !l.due(1));
+        l.let_go(1, 7, &set([1]), LetsGo::Guest, later(3100));
+        assert_eq!((l.take(0), l.take(1)), (claim(3, set([1])), claim(3, set([]))));
+        // It has nothing any more, or does not answer: not for ever.
+        for (answers, t) in [(true, 5000), (false, 6000)] {
+            l.pass(7, 1, 0, later(t));
+            assert!(l.due(0));
+            if answers {
+                l.let_go(1, 7, &set([]), LetsGo::Guest, later(t + 100));
+            } else {
+                l.tick(0, later(t + 1000));
+            }
+            assert!(!l.due(0));
+        }
+        // A film ended: its player stays, and it gets the area back.
+        l.let_go(0, 7, &set([1]), LetsGo::Leaving, later(8000));
+        l.tick(0, later(8300));
+        assert_eq!((l.take(0), l.take(1)), (claim(4, set([1])), claim(4, set([]))));
+        // Somebody comes before it does: it would not let go again, so they come anew.
+        l.pass(7, 0, 1, later(8350));
+        let gone = vec![SlotOrder::Purge { epoch: 5, slots: set([1]) }];
+        assert_eq!((l.take(0), l.take(1)), (gone.clone(), gone));
+        // Too late: the other one has his own.
+        l.let_go(0, 7, &set([4]), LetsGo::Guest, later(9000));
+        assert_eq!(l.take(1), [SlotOrder::Purge { epoch: 6, slots: set([4]) }]);
     }
 
     #[test]
